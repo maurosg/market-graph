@@ -644,6 +644,7 @@ export class CandleChart {
     ctx.textBaseline = 'middle';
     ctx.fillText(time, left + 8, plotHeight + TIME_HEIGHT / 2);
     const price = this.range.max - (this.range.max - this.range.min) * y / plotHeight;
-    ctx.fillText(formatPrice(price, this.digits), plotWidth + 8, labelY + 10);
+    const cursorDigits = Math.max(2, this.digits || 2);
+    ctx.fillText(formatPrice(price, cursorDigits), plotWidth + 8, labelY + 10);
   }
 }
