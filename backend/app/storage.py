@@ -15,6 +15,23 @@ CREATE TABLE IF NOT EXISTS chart_configs (
 )
 """
 
+SETTINGS_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)
+"""
+
+
+def default_global_config() -> dict[str, Any]:
+    return {
+        "schema_version": 1,
+        "line_styles": {},
+        "updated_at": None,
+    }
+
 
 def default_chart_config(ticker: str) -> dict[str, Any]:
     return {
@@ -41,6 +58,7 @@ class ChartConfigStore:
     def __init__(self, dsn: str | None = None):
         self.dsn = (dsn or "").strip()
         self._memory: dict[str, dict[str, Any]] = {}
+        self._global_memory: dict[str, Any] | None = None
         self._schema_ready = False
 
     def _connect(self):
@@ -53,12 +71,12 @@ class ChartConfigStore:
             return
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT to_regclass('public.chart_configs')"
-                )
-                exists = cur.fetchone()[0] is not None
-                if not exists:
+                cur.execute("SELECT to_regclass('public.chart_configs')")
+                if cur.fetchone()[0] is None:
                     cur.execute(SCHEMA_SQL)
+                cur.execute("SELECT to_regclass('public.app_settings')")
+                if cur.fetchone()[0] is None:
+                    cur.execute(SETTINGS_SCHEMA_SQL)
             conn.commit()
         self._schema_ready = True
 
@@ -144,3 +162,66 @@ class ChartConfigStore:
         drawings: list[dict[str, Any]],
     ) -> dict[str, Any]:
         return await asyncio.to_thread(self._save_sync, ticker, schema_version, options, drawings)
+
+    def _get_global_sync(self) -> dict[str, Any]:
+        if not self.dsn:
+            return dict(self._global_memory) if self._global_memory else default_global_config()
+        self._ensure_schema_sync()
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT schema_version, payload, updated_at FROM app_settings WHERE key = 'global'"
+                )
+                row = cur.fetchone()
+        if not row:
+            return default_global_config()
+        schema_version, payload, updated_at = row
+        line_styles = payload.get("line_styles", {}) if isinstance(payload, dict) else {}
+        return {
+            "schema_version": int(schema_version or 1),
+            "line_styles": line_styles if isinstance(line_styles, dict) else {},
+            "updated_at": updated_at.isoformat() if updated_at else None,
+        }
+
+    def _save_global_sync(self, schema_version: int, line_styles: dict[str, Any]) -> dict[str, Any]:
+        if not self.dsn:
+            from datetime import datetime, timezone
+
+            record = {
+                "schema_version": schema_version,
+                "line_styles": dict(line_styles),
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            self._global_memory = record
+            return dict(record)
+        self._ensure_schema_sync()
+        payload = {"line_styles": line_styles}
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO app_settings (key, schema_version, payload, updated_at)
+                    VALUES ('global', %s, %s::jsonb, NOW())
+                    ON CONFLICT (key) DO UPDATE
+                    SET schema_version = EXCLUDED.schema_version,
+                        payload = EXCLUDED.payload,
+                        updated_at = NOW()
+                    RETURNING schema_version, payload, updated_at
+                    """,
+                    (schema_version, json.dumps(payload)),
+                )
+                row = cur.fetchone()
+            conn.commit()
+        ver, saved_payload, updated_at = row
+        saved_styles = saved_payload.get("line_styles", {}) if isinstance(saved_payload, dict) else {}
+        return {
+            "schema_version": int(ver or 1),
+            "line_styles": saved_styles if isinstance(saved_styles, dict) else {},
+            "updated_at": updated_at.isoformat() if updated_at else None,
+        }
+
+    async def get_global(self) -> dict[str, Any]:
+        return await asyncio.to_thread(self._get_global_sync)
+
+    async def save_global(self, schema_version: int, line_styles: dict[str, Any]) -> dict[str, Any]:
+        return await asyncio.to_thread(self._save_global_sync, schema_version, line_styles)

@@ -1,5 +1,6 @@
 import { CandleChart, candleTime } from './chart.js';
 import { PositionLevels } from './levels.js';
+import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
 import { WatchlistPrices } from './watchlist.js';
 
@@ -64,6 +65,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
 
 const positionLevels = new PositionLevels(chart);
 setupPreferences(chart);
+setupLineConfigDialog(chart);
 const watchlistPrices = new WatchlistPrices(tickerList);
 
 function remember() {

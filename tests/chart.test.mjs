@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime } from '../frontend/chart.js';
+import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
   time: Date.UTC(2024, 0, index + 1), open: index + 5,
@@ -127,4 +128,21 @@ test('volume profile state updates POC all and high toggles independently', () =
   chart.setVolumeProfile(undefined, { poc_all: true, poc_high: true });
   assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: true });
   assert.equal(chart.volumeProfile.poch_price, 25);
+});
+
+test('POC/POCH default to solid lines and custom line styles override color, width and dash', () => {
+  const defaults = resolveLineStyles({}, 'light');
+  assert.equal(defaults.poc_all.dash, 'solid');
+  assert.equal(defaults.poc_high.dash, 'solid');
+  assert.deepEqual(DASH_PATTERNS[defaults.poc_all.dash], []);
+  assert.equal(defaults.stop.dash, 'dashed');
+  assert.equal(defaults.live.dash, 'dotted');
+
+  const custom = resolveLineStyles({
+    stop: { color: '#ff0000', width: 2.5, dash: 'solid' },
+    poc_all: { color: '#112233', width: 3, dash: 'dashdot' },
+  }, 'dark');
+  assert.deepEqual(custom.stop, { color: '#ff0000', width: 2.5, dash: 'solid' });
+  assert.deepEqual(custom.poc_all, { color: '#112233', width: 3, dash: 'dashdot' });
+  assert.equal(custom.entry.color, '#81b8fa');
 });

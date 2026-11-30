@@ -337,6 +337,20 @@ class ChartConfigPayload(BaseModel):
     drawings: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
 
 
+class LineStylePayload(BaseModel):
+    color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+    width: Annotated[float, Field(ge=0.5, le=5.0)] = 1.5
+    dash: Literal["solid", "dashed", "dotted", "dashdot"] = "solid"
+
+
+ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "poc_high"}
+
+
+class GlobalConfigPayload(BaseModel):
+    schema_version: Annotated[int, Field(ge=1, le=100)] = 1
+    line_styles: dict[str, LineStylePayload] = Field(default_factory=dict)
+
+
 @app.get("/api/volume-profile")
 async def volume_profile(
     request: Request,
@@ -415,6 +429,27 @@ async def put_chart_config(
         )
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
+
+
+@app.get("/api/global-config")
+async def get_global_config(request: Request):
+    try:
+        return await request.app.state.config_store.get_global()
+    except Exception as exc:
+        raise HTTPException(503, "Configurazione globale temporaneamente non disponibile.") from exc
+
+
+@app.put("/api/global-config")
+async def put_global_config(request: Request, payload: GlobalConfigPayload):
+    filtered = {
+        key: style.model_dump()
+        for key, style in payload.line_styles.items()
+        if key in ALLOWED_LINE_KEYS
+    }
+    try:
+        return await request.app.state.config_store.save_global(payload.schema_version, filtered)
+    except Exception as exc:
+        raise HTTPException(503, "Impossibile salvare la configurazione globale.") from exc
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

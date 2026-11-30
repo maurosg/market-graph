@@ -1,3 +1,5 @@
+import { DASH_PATTERNS, resolveLineStyles } from './lineConfig.js';
+
 const AXIS_WIDTH = 88;
 const TIME_HEIGHT = 29;
 const DEFAULT_SPACING = 7;
@@ -36,6 +38,14 @@ const formatters = {
 };
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+function hexToRgba(hex, alpha) {
+  if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return `rgba(100, 116, 139, ${alpha})`;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 // D/W retain market-date labels. Market Data stores modern H timestamps in UTC.
 export function candleTime(key) {
@@ -77,6 +87,7 @@ export class CandleChart {
     this.levelsVisible = true;
     this.volumeProfile = null;
     this.pocOptions = { poc_all: false, poc_high: false };
+    this.lineStyles = {};
     this.spacing = DEFAULT_SPACING;
     this.right = 0;
     this.frame = 0;
@@ -178,6 +189,16 @@ export class CandleChart {
       this.pocOptions = { poc_all: Boolean(options.poc_all), poc_high: Boolean(options.poc_high) };
     }
     this.schedule(true);
+  }
+
+  setLineStyles(styles) {
+    this.lineStyles = styles && typeof styles === 'object' ? styles : {};
+    this.schedule(true);
+  }
+
+  resolvedLineStyles() {
+    const theme = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark' ? 'dark' : 'light';
+    return resolveLineStyles(this.lineStyles, theme);
   }
 
   fitLevels() {
@@ -350,14 +371,18 @@ export class CandleChart {
       ctx.fillRect(x - Math.floor(bodyWidth / 2), Math.round(top), bodyWidth, Math.max(1, Math.round(bottom) - Math.round(top)));
     }
     if (this.levelsVisible) {
+      const styles = this.resolvedLineStyles();
       let previousLabelY = -Infinity;
       const visible = this.levels.filter(level => this.yAt(level.price) >= 0 && this.yAt(level.price) <= plotHeight)
         .sort((a, b) => b.price - a.price);
       for (const [index, level] of visible.entries()) {
         const y = this.yAt(level.price);
         if (y < 0 || y > plotHeight) continue;
-        ctx.strokeStyle = this.colors[level.kind] || level.color;
-        ctx.setLineDash(level.live ? [2, 4] : [7, 4]);
+        const style = styles[level.kind];
+        const color = style?.color || this.colors[level.kind] || level.color;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = style?.width ?? 1;
+        ctx.setLineDash(style ? (DASH_PATTERNS[style.dash] ?? []) : (level.live ? [2, 4] : [7, 4]));
         ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(plotWidth, y);
@@ -367,10 +392,11 @@ export class CandleChart {
         const text = level.label + ' ' + formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
         ctx.fillStyle = this.colors.overlay;
         ctx.fillRect(5, labelY - 9, ctx.measureText(text).width + 10, 18);
-        ctx.fillStyle = this.colors[level.kind] || level.color;
+        ctx.fillStyle = color;
         ctx.fillText(text, 10, labelY);
       }
       ctx.setLineDash([]);
+      ctx.lineWidth = 1;
     }
     ctx.restore();
     if (first < 65) this.onNearStart();
@@ -389,11 +415,11 @@ export class CandleChart {
       }
     }
     const { ctx, plotWidth, plotHeight } = this;
-    const dark = document.documentElement?.dataset?.theme === 'dark';
-    const pocColor = dark ? '#94a3b8' : '#64748b';
-    const pocFill = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.18)';
-    const pochColor = dark ? '#fb923c' : '#c2410c';
-    const pochFill = dark ? 'rgba(251, 146, 60, 0.22)' : 'rgba(194, 65, 12, 0.18)';
+    const styles = this.resolvedLineStyles();
+    const pocStyle = styles.poc_all;
+    const pochStyle = styles.poc_high;
+    const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
+    const fillAlpha = dark ? 0.22 : 0.18;
 
     const drawArea = (rows, originX, direction, maxWidth, stroke, fill) => {
       if (!rows.length || maxVolume <= 0) return;
@@ -419,17 +445,17 @@ export class CandleChart {
       ctx.stroke();
     };
 
-    drawArea(allRows, 0, 1, plotWidth * 0.18, pocColor, pocFill);
-    drawArea(highRows, plotWidth, -1, plotWidth * 0.18, pochColor, pochFill);
+    drawArea(allRows, 0, 1, plotWidth * 0.18, pocStyle.color, hexToRgba(pocStyle.color, fillAlpha));
+    drawArea(highRows, plotWidth, -1, plotWidth * 0.18, pochStyle.color, hexToRgba(pochStyle.color, fillAlpha));
 
-    const drawPocLine = (price, label, color, alignRight) => {
+    const drawPocLine = (price, label, style, alignRight) => {
       if (!Number.isFinite(price) || price <= 0) return;
       const y = Math.round(this.yAt(price)) + 0.5;
       if (y < 0 || y > plotHeight) return;
       ctx.save();
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.25;
+      ctx.setLineDash(DASH_PATTERNS[style.dash] ?? []);
+      ctx.strokeStyle = style.color;
+      ctx.lineWidth = style.width;
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(plotWidth, y);
@@ -443,15 +469,15 @@ export class CandleChart {
       const boxY = Math.max(2, Math.min(plotHeight - 18, y - 16));
       ctx.fillStyle = this.colors.overlay;
       ctx.fillRect(boxX, boxY, tw + 8, 15);
-      ctx.fillStyle = color;
+      ctx.fillStyle = style.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, boxX + 4, boxY + 8);
       ctx.restore();
     };
 
-    if (opts.poc_all) drawPocLine(Number(profile.poc_price), 'POC', pocColor, false);
-    if (opts.poc_high) drawPocLine(Number(profile.poch_price), 'POCH', pochColor, true);
+    if (opts.poc_all) drawPocLine(Number(profile.poc_price), 'POC', pocStyle, false);
+    if (opts.poc_high) drawPocLine(Number(profile.poch_price), 'POCH', pochStyle, true);
   }
 
   yAt(price) {

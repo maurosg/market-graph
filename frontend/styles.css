@@ -209,8 +209,11 @@ button:disabled { opacity: .5; cursor: default; }
 [data-theme="dark"] .chart-footer button, [data-theme="dark"] .ticker-message button,
 [data-theme="dark"] .watchlist select { background: var(--surface); border-color: var(--border); }
 .topbar { justify-content: space-between; }
+.topbar-actions { display: flex; align-items: center; gap: 6px; }
 .brand-icon { border-radius: 6px; }
+.icon-toggle,
 .theme-toggle { display: grid; place-items: center; padding: 4px; border-radius: 6px; border: 1px solid #526278; background: transparent; color: #fff; }
+.icon-toggle svg,
 .theme-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .theme-toggle .sun, [data-theme="dark"] .theme-toggle .moon { display: none; }
 [data-theme="dark"] .theme-toggle .sun { display: block; }
@@ -241,3 +244,35 @@ button:disabled { opacity: .5; cursor: default; }
 .summary-toggle .summary-icon-panel { stroke: none; fill: currentColor; opacity: .25; }
 .summary-toggle[aria-expanded="true"] { color: var(--accent); }
 .summary-toggle[aria-expanded="false"] .summary-icon-panel { opacity: 0; }
+
+.config-dialog {
+  width: min(520px, calc(100vw - 24px));
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: inherit;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .28);
+}
+.config-dialog::backdrop { background: rgba(10, 18, 28, .5); }
+.config-dialog-header,
+.config-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+}
+.config-dialog-header { border-bottom: 1px solid var(--border); }
+.config-dialog-footer { border-top: 1px solid var(--border); }
+.config-close { border: 0; background: transparent; padding: 4px 6px; color: var(--muted); font-size: 15px; }
+.config-dialog-body { padding: 10px 14px; overflow-x: auto; }
+.config-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.config-table th, .config-table td { padding: 6px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+.config-table tr:last-child td { border-bottom: 0; }
+.config-table input[type="color"] { width: 34px; height: 26px; padding: 1px; border: 1px solid var(--border); border-radius: 5px; background: transparent; cursor: pointer; }
+.config-table select { padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
+.config-dialog-footer button { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 5px 10px; font-size: 13px; }
+.config-dialog-footer .config-save { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
+[data-theme="dark"] .config-dialog-footer .config-save { color: #0f1b24; }
+#config-status { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }

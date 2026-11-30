@@ -231,3 +231,27 @@ class WatchlistTest(GraphTestCase):
         body = response.json()
         self.assertEqual(body['poc_price'], 100.0)
         self.assertEqual(body['poch_price'], 110.0)
+
+    def test_global_config_persists_validated_line_styles(self):
+        with TestClient(graph.app) as client:
+            initial = client.get('/api/global-config')
+            self.assertEqual(initial.status_code, 200)
+            self.assertEqual(initial.json()['line_styles'], {})
+
+            saved = client.put('/api/global-config', json={
+                'schema_version': 1,
+                'line_styles': {
+                    'stop': {'color': '#ff0000', 'width': 2.5, 'dash': 'solid'},
+                    'poc_all': {'color': '#112233', 'width': 2.0, 'dash': 'solid'},
+                    'unknown_key': {'color': '#000000', 'width': 1.0, 'dash': 'solid'},
+                },
+            })
+            self.assertEqual(saved.status_code, 200)
+            styles = saved.json()['line_styles']
+            self.assertEqual(styles['stop'], {'color': '#ff0000', 'width': 2.5, 'dash': 'solid'})
+            self.assertEqual(styles['poc_all'], {'color': '#112233', 'width': 2.0, 'dash': 'solid'})
+            self.assertNotIn('unknown_key', styles)
+
+            reloaded = client.get('/api/global-config')
+            self.assertEqual(reloaded.status_code, 200)
+            self.assertEqual(reloaded.json()['line_styles']['stop']['color'], '#ff0000')
