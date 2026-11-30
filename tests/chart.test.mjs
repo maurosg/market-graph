@@ -112,3 +112,19 @@ test('disabling auto scale locks range and allows free 2D mouse panning', () => 
   assert.equal(chart.manualRange, null);
   assert.deepEqual(states, [false, true]);
 });
+
+test('volume profile state updates POC all and high toggles independently', () => {
+  const chart = atLatest();
+  const profile = {
+    volume_profile: [[10, 100], [20, 250]],
+    volume_high_profile: [[15, 80], [25, 190]],
+    poc_price: 20,
+    poch_price: 25,
+  };
+  chart.setVolumeProfile(profile, { poc_all: true, poc_high: false });
+  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: false });
+  assert.equal(chart.volumeProfile.poc_price, 20);
+  chart.setVolumeProfile(undefined, { poc_all: true, poc_high: true });
+  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: true });
+  assert.equal(chart.volumeProfile.poch_price, 25);
+});

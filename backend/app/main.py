@@ -1,14 +1,25 @@
 import asyncio
+import importlib.util
 import os
 from math import isfinite
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
+
+try:
+    from app.storage import ChartConfigStore
+except ImportError:
+    _storage_spec = importlib.util.spec_from_file_location(
+        "market_graph_storage", Path(__file__).resolve().with_name("storage.py")
+    )
+    _storage_mod = importlib.util.module_from_spec(_storage_spec)
+    _storage_spec.loader.exec_module(_storage_mod)
+    ChartConfigStore = _storage_mod.ChartConfigStore
 
 
 SERVICE = "market-graph"
@@ -17,12 +28,14 @@ CONFIG_URL = os.getenv("CONFIG_SERVICE_URL", "http://config-router:8001").rstrip
 LONG_POSITION_URL = os.getenv("LONG_POSITION_SERVICE_URL", "http://market-long-position-engine:8015").rstrip("/")
 LIVE_PRICING_URL = os.getenv("LIVE_PRICING_SERVICE_URL", "http://live-pricing-service:8008").rstrip("/")
 MARKET_DATA_URL = os.getenv("MARKET_DATA_SERVICE_URL", "http://market-data-router:8003").rstrip("/")
+GRAPH_DATABASE_URL = os.getenv("GRAPH_DATABASE_URL", "")
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 PAGE_SIZE = 1000
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.config_store = ChartConfigStore(os.getenv("GRAPH_DATABASE_URL", GRAPH_DATABASE_URL))
     async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
         app.state.client = client
         yield
@@ -122,6 +135,7 @@ async def tickers(request: Request):
             "name": row.get("shortName") or "",
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
+            "tick_size": row.get("tick_size"),
             "brokers": brokers.get(symbol.strip().upper(), []),
         })
     return {"statuses": states + sorted(extra_states, key=str.casefold), "tickers": items}
@@ -308,6 +322,99 @@ async def ticker_prices(request: Request, payload: TickerPricesRequest):
         raise HTTPException(502, "Variazioni live temporaneamente non disponibili.") from exc
     return {"rows": [{"ticker": symbol, "change_pct": open_session_change(rows.get(symbol, {}))}
                      for symbol in symbols]}
+
+
+class ChartOptionsPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    poc_all: bool = False
+    poc_high: bool = False
+
+
+class ChartConfigPayload(BaseModel):
+    schema_version: Annotated[int, Field(ge=1, le=100)] = 1
+    options: ChartOptionsPayload = Field(default_factory=ChartOptionsPayload)
+    drawings: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+@app.get("/api/volume-profile")
+async def volume_profile(
+    request: Request,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    tick_size: Annotated[float | None, Query(gt=0)] = None,
+):
+    """Read server-calculated all-horizon (POC) and from-max (POCH) volume profiles."""
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    distribution = "min-max"
+    try:
+        market_cfg = await upstream(request, f"{CONFIG_URL}/config/market")
+        configured = (market_cfg.get("payload") or {}).get("volume_profile_distribution")
+        if configured in ("min-max", "open-close", "close"):
+            distribution = configured
+    except HTTPException:
+        pass
+    params: dict[str, Any] = {"ticker": symbol, "volume_distribution": distribution}
+    if tick_size is not None and isfinite(tick_size) and tick_size > 0:
+        params["tick_size"] = tick_size
+    try:
+        response = await request.app.state.client.get(
+            f"{MARKET_DATA_URL}/market-data/weekly-volume-profile", params=params
+        )
+        if response.status_code == 404:
+            return {
+                "ticker": symbol,
+                "volume_profile": [],
+                "volume_high_profile": [],
+                "poc_price": None,
+                "poch_price": None,
+            }
+        response.raise_for_status()
+        payload = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Volume profile temporaneamente non disponibile.") from exc
+    return {
+        "ticker": symbol,
+        "volume_profile": payload.get("volume_profile") or [],
+        "volume_high_profile": payload.get("volume_high_profile") or [],
+        "poc_price": payload.get("poc_price"),
+        "poch_price": payload.get("poch_price"),
+    }
+
+
+@app.get("/api/chart-config")
+async def get_chart_config(
+    request: Request,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    try:
+        return await request.app.state.config_store.get(symbol)
+    except Exception as exc:
+        raise HTTPException(503, "Archivio configurazioni grafico temporaneamente non disponibile.") from exc
+
+
+@app.put("/api/chart-config")
+async def put_chart_config(
+    request: Request,
+    payload: ChartConfigPayload,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    try:
+        return await request.app.state.config_store.save(
+            symbol,
+            payload.schema_version,
+            payload.options.model_dump(),
+            payload.drawings,
+        )
+    except Exception as exc:
+        raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

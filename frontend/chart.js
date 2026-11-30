@@ -75,6 +75,8 @@ export class CandleChart {
     this.bars = [];
     this.levels = [];
     this.levelsVisible = true;
+    this.volumeProfile = null;
+    this.pocOptions = { poc_all: false, poc_high: false };
     this.spacing = DEFAULT_SPACING;
     this.right = 0;
     this.frame = 0;
@@ -167,6 +169,14 @@ export class CandleChart {
   setLevels(levels, visible = true) {
     this.levels = levels.filter(level => Number.isFinite(level.price) && level.price > 0);
     this.levelsVisible = visible;
+    this.schedule(true);
+  }
+
+  setVolumeProfile(profile, options) {
+    if (profile !== undefined) this.volumeProfile = profile;
+    if (options !== undefined) {
+      this.pocOptions = { poc_all: Boolean(options.poc_all), poc_high: Boolean(options.poc_high) };
+    }
     this.schedule(true);
   }
 
@@ -328,6 +338,7 @@ export class CandleChart {
     ctx.beginPath();
     ctx.rect(0, 0, plotWidth, plotHeight);
     ctx.clip();
+    this.drawVolumeProfiles();
     const bodyWidth = Math.max(1, Math.floor(this.spacing * 0.72));
     for (let index = first; index <= last; index += 1) {
       const bar = bars[index];
@@ -363,6 +374,84 @@ export class CandleChart {
     }
     ctx.restore();
     if (first < 65) this.onNearStart();
+  }
+
+  drawVolumeProfiles() {
+    const profile = this.volumeProfile;
+    const opts = this.pocOptions || {};
+    if (!profile || (!opts.poc_all && !opts.poc_high)) return;
+    const allRows = opts.poc_all && Array.isArray(profile.volume_profile) ? profile.volume_profile : [];
+    const highRows = opts.poc_high && Array.isArray(profile.volume_high_profile) ? profile.volume_high_profile : [];
+    let maxVolume = 0;
+    for (const rows of [allRows, highRows]) {
+      for (const [, vol] of rows) {
+        if (Number.isFinite(vol) && vol > maxVolume) maxVolume = vol;
+      }
+    }
+    const { ctx, plotWidth, plotHeight } = this;
+    const dark = document.documentElement?.dataset?.theme === 'dark';
+    const pocColor = dark ? '#94a3b8' : '#64748b';
+    const pocFill = dark ? 'rgba(148, 163, 184, 0.22)' : 'rgba(100, 116, 139, 0.18)';
+    const pochColor = dark ? '#fb923c' : '#c2410c';
+    const pochFill = dark ? 'rgba(251, 146, 60, 0.22)' : 'rgba(194, 65, 12, 0.18)';
+
+    const drawArea = (rows, originX, direction, maxWidth, stroke, fill) => {
+      if (!rows.length || maxVolume <= 0) return;
+      ctx.beginPath();
+      ctx.moveTo(originX, this.yAt(rows[0][0]));
+      for (const [price, vol] of rows) {
+        ctx.lineTo(originX + direction * (vol / maxVolume) * maxWidth, this.yAt(price));
+      }
+      ctx.lineTo(originX, this.yAt(rows[rows.length - 1][0]));
+      ctx.closePath();
+      ctx.fillStyle = fill;
+      ctx.fill();
+
+      ctx.beginPath();
+      rows.forEach(([price, vol], idx) => {
+        const x = originX + direction * (vol / maxVolume) * maxWidth;
+        const y = this.yAt(price);
+        if (idx === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    };
+
+    drawArea(allRows, 0, 1, plotWidth * 0.18, pocColor, pocFill);
+    drawArea(highRows, plotWidth, -1, plotWidth * 0.18, pochColor, pochFill);
+
+    const drawPocLine = (price, label, color, alignRight) => {
+      if (!Number.isFinite(price) || price <= 0) return;
+      const y = Math.round(this.yAt(price)) + 0.5;
+      if (y < 0 || y > plotHeight) return;
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(plotWidth, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const digits = Math.min(12, Math.max(this.digits || 2, 2));
+      const text = `${label} ${formatPrice(price, digits)}`;
+      ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+      const tw = ctx.measureText(text).width;
+      const boxX = alignRight ? plotWidth - tw - 14 : 6;
+      const boxY = Math.max(2, Math.min(plotHeight - 18, y - 16));
+      ctx.fillStyle = this.colors.overlay;
+      ctx.fillRect(boxX, boxY, tw + 8, 15);
+      ctx.fillStyle = color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, boxX + 4, boxY + 8);
+      ctx.restore();
+    };
+
+    if (opts.poc_all) drawPocLine(Number(profile.poc_price), 'POC', pocColor, false);
+    if (opts.poc_high) drawPocLine(Number(profile.poch_price), 'POCH', pochColor, true);
   }
 
   yAt(price) {

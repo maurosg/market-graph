@@ -7,6 +7,8 @@ const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
 const brokerFilter = byId('broker-filter');
+const pocAllButton = byId('toggle-poc-all');
+const pocHighButton = byId('toggle-poc-high');
 const autoScaleButton = byId('toggle-auto-scale');
 const timeframeButtons = document.querySelectorAll('[data-timeframe]');
 const dateFormats = {
@@ -18,10 +20,13 @@ const collator = new Intl.Collator('it');
 const CACHE_AGE = 120_000;
 const MAX_CACHED_SERIES = 12;
 const cache = new Map();
+const profileCache = new Map();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
 const ALL_BROKERS = '__all__';
 const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
+
+const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
 
 let saved = {};
 try {
@@ -34,6 +39,9 @@ let tickers = [];
 let selected;
 let active;
 let loadController;
+let configController;
+let loadedConfigTicker = null;
+let chartConfig = emptyChartConfig();
 let requestedAnchor;
 let hoverBar;
 
@@ -124,6 +132,103 @@ function putCache(key, series) {
   if (cache.size > MAX_CACHED_SERIES) cache.delete(cache.keys().next().value);
 }
 
+function syncPocButtons() {
+  const allOn = Boolean(chartConfig.options?.poc_all);
+  const highOn = Boolean(chartConfig.options?.poc_high);
+  pocAllButton.setAttribute('aria-pressed', String(allOn));
+  pocAllButton.setAttribute('aria-label', (allOn ? 'Disattiva' : 'Attiva') + " Volume Profile e POC su tutto l'orizzonte");
+  pocHighButton.setAttribute('aria-pressed', String(highOn));
+  pocHighButton.setAttribute('aria-label', (highOn ? 'Disattiva' : 'Attiva') + ' Volume Profile e POC dal massimo ad oggi');
+}
+
+async function ensureVolumeProfile(item, signal) {
+  if (!item) return;
+  const cached = profileCache.get(item.ticker);
+  if (cached && Date.now() - cached.loadedAt <= CACHE_AGE) {
+    chart.setVolumeProfile(cached.data, chartConfig.options);
+    return;
+  }
+  const params = new URLSearchParams({ ticker: item.ticker });
+  if (Number.isFinite(Number(item.tick_size)) && Number(item.tick_size) > 0) {
+    params.set('tick_size', String(item.tick_size));
+  }
+  try {
+    const data = await getJson('/api/volume-profile?' + params, signal);
+    if (signal?.aborted || selected?.ticker !== item.ticker) return;
+    profileCache.set(item.ticker, { data, loadedAt: Date.now() });
+    chart.setVolumeProfile(data, chartConfig.options);
+  } catch {
+    // Profile overlay is optional and must not block candles.
+  }
+}
+
+async function loadChartConfig(item) {
+  configController?.abort();
+  if (!item) {
+    loadedConfigTicker = null;
+    chartConfig = emptyChartConfig();
+    syncPocButtons();
+    chart.setVolumeProfile(null, chartConfig.options);
+    return;
+  }
+  if (loadedConfigTicker === item.ticker) {
+    syncPocButtons();
+    if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
+      ensureVolumeProfile(item, configController?.signal);
+    }
+    return;
+  }
+  loadedConfigTicker = item.ticker;
+  chartConfig = emptyChartConfig();
+  syncPocButtons();
+  chart.setVolumeProfile(null, chartConfig.options);
+  const controller = configController = new AbortController();
+  try {
+    const remote = await getJson('/api/chart-config?' + new URLSearchParams({ ticker: item.ticker }), controller.signal);
+    if (controller.signal.aborted || selected?.ticker !== item.ticker) return;
+    chartConfig = {
+      schema_version: remote.schema_version || 1,
+      options: { poc_all: false, poc_high: false, ...(remote.options || {}) },
+      drawings: Array.isArray(remote.drawings) ? remote.drawings : [],
+    };
+    syncPocButtons();
+    chart.setVolumeProfile(undefined, chartConfig.options);
+    if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
+      await ensureVolumeProfile(item, controller.signal);
+    }
+  } catch {
+    // Keep defaults if config storage is temporarily unavailable.
+  }
+}
+
+async function saveChartConfig(item) {
+  if (!item) return;
+  try {
+    await fetch('/api/chart-config?' + new URLSearchParams({ ticker: item.ticker }), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        schema_version: chartConfig.schema_version || 1,
+        options: chartConfig.options,
+        drawings: chartConfig.drawings || [],
+      }),
+    });
+  } catch {
+    // Non-blocking persistence failure.
+  }
+}
+
+function togglePoc(key) {
+  if (!selected) return;
+  chartConfig.options[key] = !chartConfig.options[key];
+  syncPocButtons();
+  chart.setVolumeProfile(undefined, chartConfig.options);
+  if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
+    ensureVolumeProfile(selected, configController?.signal);
+  }
+  saveChartConfig(selected);
+}
+
 async function selectSeries(anchor = null) {
   requestedAnchor = anchor;
   loadController?.abort();
@@ -131,6 +236,7 @@ async function selectSeries(anchor = null) {
   const { signal } = loadController;
   const item = selected;
   positionLevels.select(item);
+  loadChartConfig(item);
   const interval = timeframe;
   active = null;
   showMessage('history');
@@ -285,6 +391,8 @@ tickerList.addEventListener('click', event => {
 });
 statusFilter.addEventListener('change', () => applyStatus(selected?.ticker));
 brokerFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
+pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
 autoScaleButton.addEventListener('click', () => chart.setAutoScale(!chart.isAutoScale()));
 timeframeButtons.forEach(button => button.addEventListener('click', () => {
   if (timeframe === button.dataset.timeframe) return;

@@ -177,3 +177,57 @@ class WatchlistTest(GraphTestCase):
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
+
+    def test_chart_config_defaults_and_persistence_preserve_drawings(self):
+        with TestClient(graph.app) as client:
+            initial = client.get('/api/chart-config', params={'ticker': 'aapl'})
+            self.assertEqual(initial.status_code, 200)
+            self.assertEqual(initial.json()['ticker'], 'AAPL')
+            self.assertEqual(initial.json()['options'], {'poc_all': False, 'poc_high': False})
+            self.assertEqual(initial.json()['drawings'], [])
+
+            saved = client.put('/api/chart-config', params={'ticker': 'AAPL'}, json={
+                'schema_version': 1,
+                'options': {'poc_all': True, 'poc_high': False},
+                'drawings': [{'id': 'd1', 'type': 'line', 'y': 150}],
+            })
+            self.assertEqual(saved.status_code, 200)
+            self.assertTrue(saved.json()['options']['poc_all'])
+            self.assertEqual(saved.json()['drawings'], [{'id': 'd1', 'type': 'line', 'y': 150}])
+
+            reloaded = client.get('/api/chart-config', params={'ticker': 'AAPL'})
+            self.assertEqual(reloaded.status_code, 200)
+            self.assertTrue(reloaded.json()['options']['poc_all'])
+            self.assertFalse(reloaded.json()['options']['poc_high'])
+            self.assertEqual(reloaded.json()['drawings'], [{'id': 'd1', 'type': 'line', 'y': 150}])
+
+    def test_volume_profile_proxies_market_data_with_config_distribution(self):
+        def handler(request):
+            if request.url.path == '/config/market':
+                return httpx.Response(200, json={'payload': {'volume_profile_distribution': 'open-close'}})
+            if request.url.path == '/market-data/weekly-volume-profile':
+                self.assertEqual(request.url.params['ticker'], 'AAPL')
+                self.assertEqual(request.url.params['volume_distribution'], 'open-close')
+                self.assertEqual(request.url.params['tick_size'], '0.05')
+                return httpx.Response(200, json={
+                    'ticker': 'AAPL',
+                    'volume_profile': [[100.0, 500.0]],
+                    'volume_high_profile': [[110.0, 200.0]],
+                    'poc_price': 100.0,
+                    'poch_price': 110.0,
+                })
+            return httpx.Response(404)
+
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                response = client.get('/api/volume-profile', params={'ticker': 'aapl', 'tick_size': '0.05'})
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body['poc_price'], 100.0)
+        self.assertEqual(body['poch_price'], 110.0)
