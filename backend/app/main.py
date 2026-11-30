@@ -121,6 +121,14 @@ async def candles(
     }
 
 
+def positive_float(value: object) -> float | None:
+    try:
+        number = float(value) if not isinstance(value, bool) else 0.0
+        return number if isfinite(number) and number > 0 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 @app.get("/api/levels")
 async def levels(
     request: Request,
@@ -163,15 +171,59 @@ async def levels(
         fields = ("current_price", "price_source", "price_as_of", "data_status")
         return {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
 
+    async def fallback_fx(use_live_summary: bool) -> dict | None:
+        if use_live_summary:
+            try:
+                response = await request.app.state.client.post(
+                    f"{LIVE_PRICING_URL}/live-prices/summary",
+                    json={"tickers": ["EURUSD=X"]},
+                )
+                response.raise_for_status()
+                for row in response.json().get("rows", []):
+                    if (row.get("ticker") or "").strip().upper() == "EURUSD=X":
+                        price = positive_float(row.get("live_price"))
+                        if price is not None:
+                            return {
+                                "current_price": price,
+                                "price_source": "last_known_quote",
+                                "price_as_of": row.get("regularMarketTime") or row.get("live_market_updated_at"),
+                                "data_status": "ok",
+                            }
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
+        try:
+            response = await request.app.state.client.get(
+                f"{MARKET_DATA_URL}/market-data/prices/history",
+                params={"ticker": "EURUSD=X", "timeframe": "D", "limit": 1, "sort_dir": "desc"},
+            )
+            response.raise_for_status()
+            rows = response.json().get("rows", [])
+            if rows:
+                price = positive_float(rows[0].get("close"))
+                if price is not None:
+                    as_of = str(rows[0].get("datetime") or "")[:10] or None
+                    return {
+                        "current_price": price,
+                        "price_source": "daily_close",
+                        "price_as_of": as_of,
+                        "data_status": "ok",
+                    }
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            pass
+        return None
+
     plan, quotes = await asyncio.gather(position(), prices(), return_exceptions=True)
     plan_failed = isinstance(plan, Exception)
     prices_failed = isinstance(quotes, Exception)
     quotes = {} if prices_failed else quotes
+    fx = quotes.get("EURUSD=X")
+    if positive_float((fx or {}).get("current_price")) is None:
+        fx = await fallback_fx(use_live_summary=not prices_failed)
     return {
         "position": None if plan_failed else plan,
         "position_status": "unavailable" if plan_failed else "ok",
         "quote": quotes.get(symbol),
-        "fx": quotes.get("EURUSD=X"),
+        "fx": fx,
         "prices_status": "unavailable" if prices_failed else "ok",
     }
 

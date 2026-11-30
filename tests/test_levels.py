@@ -69,6 +69,38 @@ class LevelsTest(GraphTestCase):
         with TestClient(graph.app) as client:
             self.assertEqual(client.get("/api/levels?ticker=").status_code, 422)
 
+    def test_fx_falls_back_to_live_summary_then_daily_close(self):
+        def live_summary_handler(request):
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [
+                    {"ticker": "A", "current_price": 42, "price_source": "live"},
+                    {"ticker": "EURUSD=X", "current_price": None},
+                ]})
+            if request.url.path == "/live-prices/summary":
+                return httpx.Response(200, json={"rows": [
+                    {"ticker": "EURUSD=X", "live_price": 1.16, "live_market_updated_at": "2026-11-30T12:00:00Z"},
+                ]})
+            return httpx.Response(200, json={"rows": [], "total": 0})
+
+        data = self.request(live_summary_handler).json()
+        self.assertEqual(data["fx"]["current_price"], 1.16)
+        self.assertEqual(data["fx"]["price_source"], "last_known_quote")
+        self.assertEqual(data["fx"]["price_as_of"], "2026-11-30T12:00:00Z")
+
+        def daily_close_handler(request):
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
+            if request.url.path == "/live-prices/summary":
+                return httpx.Response(200, json={"rows": []})
+            if request.url.path == "/market-data/prices/history":
+                return httpx.Response(200, json={"rows": [{"datetime": "2026-11-28 00:00:00", "close": 1.15}]})
+            return httpx.Response(200, json={"rows": [], "total": 0})
+
+        data = self.request(daily_close_handler).json()
+        self.assertEqual(data["fx"]["current_price"], 1.15)
+        self.assertEqual(data["fx"]["price_source"], "daily_close")
+        self.assertEqual(data["fx"]["price_as_of"], "2026-11-28")
+
 
 class WatchlistTest(GraphTestCase):
     def test_only_verified_open_live_prices_produce_percentages(self):

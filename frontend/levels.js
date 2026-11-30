@@ -1,11 +1,15 @@
 const byId = id => document.getElementById(id);
 const number = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 10 });
 const amount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const signedAmount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2, signDisplay: 'exceptZero' });
+const signedPercent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const dateTime = new Intl.DateTimeFormat('it-IT', {
   dateStyle: 'short', timeStyle: 'medium', timeZone: 'Europe/Rome',
 });
 const sources = { live: 'Live', daily_close: 'Chiusura giornaliera', last_known_quote: 'Ultima quotazione' };
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+export const formatSignedAmount = value => signedAmount.format(Math.abs(value) < 0.005 ? 0 : value);
+export const formatSignedPercent = value => signedPercent.format(Math.abs(value) < 0.05 ? 0 : value) + '%';
 
 /** Format the source time without inventing a clock time for daily candles. */
 export function sourceTime(snapshot) {
@@ -22,6 +26,9 @@ export function sourceTime(snapshot) {
 export function levelRows(payload, currency) {
   const plan = payload.position;
   const rows = [];
+  const entryPrice = plan && plan.currency === currency && positive(Number(plan.entry_price))
+    ? Number(plan.entry_price)
+    : null;
   if (plan && plan.currency === currency) {
     for (const [prefix, label, color] of [
       ['entry', 'Acquisto', '#2166b1'], ['stop', 'Stop loss', '#bd3345'],
@@ -34,6 +41,7 @@ export function levelRows(payload, currency) {
         label: label + (reached ? ' · raggiunto' : ''), price,
         quantity: positive(quantity) ? quantity : null, color: reached ? '#737b86' : color,
         kind: reached ? 'reached' : prefix === 'entry' ? 'entry' : prefix === 'stop' ? 'stop' : 'target',
+        isEntry: prefix === 'entry',
       });
     }
   }
@@ -41,14 +49,21 @@ export function levelRows(payload, currency) {
   if (positive(quote?.current_price)) rows.push({
     label: sources[quote.price_source] || 'Prezzo corrente', price: quote.current_price,
     quantity: plan?.currency === currency && positive(plan.entry_quantity) ? plan.entry_quantity : null,
-    color: '#8044af', live: true, kind: 'live',
+    color: '#8044af', live: true, kind: 'live', isEntry: false,
   });
   const fx = payload.fx;
-  // A conversion must carry provenance, rather than silently claiming a current rate.
-  const rate = positive(fx?.current_price) && fx.price_as_of && sources[fx.price_source] ? fx.current_price : null;
+  const rate = positive(fx?.current_price) ? fx.current_price : null;
   return rows.map(row => {
     const value = row.quantity === null ? null : row.price * row.quantity;
-    return { ...row, value, euro: currency === 'EUR' ? value : currency === 'USD' && rate && value !== null ? value / rate : null };
+    const euro = currency === 'EUR' ? value : currency === 'USD' && rate && value !== null ? value / rate : null;
+    const changePct = row.isEntry || entryPrice === null ? null : ((row.price - entryPrice) / entryPrice) * 100;
+    const variation = row.isEntry || entryPrice === null || row.quantity === null
+      ? null
+      : (row.price - entryPrice) * row.quantity;
+    const variationEuro = variation === null
+      ? null
+      : currency === 'EUR' ? variation : currency === 'USD' && rate ? variation / rate : null;
+    return { ...row, value, euro, changePct, variation, variationEuro };
   });
 }
 
@@ -140,15 +155,22 @@ export class PositionLevels {
     byId('levels-status').textContent = messages.join(' ');
     const fx = payload.fx;
     byId('fx-status').textContent = item.currency === 'USD'
-      ? positive(fx?.current_price) && sources[fx.price_source] && fx.price_as_of
-        ? 'Cambio EUR/USD: ' + number.format(fx.current_price) + ' · ' + sources[fx.price_source] + ' · ' + sourceTime(fx)
-          + (fx.data_status === 'partial' ? ' · dati parziali' : '') + '. Conversione al cambio disponibile, non storico.'
+      ? positive(fx?.current_price)
+        ? 'Cambio EUR/USD: ' + number.format(fx.current_price) + ' · Aggiornato: ' + sourceTime(fx)
+          + (sources[fx.price_source] ? ' (' + sources[fx.price_source] + ')' : '')
+          + (fx.data_status === 'partial' ? ' · dati parziali' : '')
         : 'Cambio EUR/USD non disponibile: controvalori in euro non calcolabili.'
       : item.currency !== 'EUR' ? 'Conversione EUR disponibile solo per titoli EUR e USD.' : '';
     const table = document.createElement('table');
-    table.setAttribute('aria-label', 'Prezzi, quantità e controvalori dei livelli');
+    table.setAttribute('aria-label', 'Prezzi, quantità, controvalori e variazioni dei livelli');
     const head = table.createTHead().insertRow();
-    for (const label of ['Livello', 'Prezzo ' + item.currency, 'Qtà', 'Valore ' + item.currency, ...(item.currency === 'EUR' ? [] : ['Valore EUR'])]) {
+    const headers = [
+      'Livello', 'Prezzo ' + item.currency, 'Qtà', 'Valore ' + item.currency,
+      ...(item.currency === 'EUR' ? [] : ['Valore EUR']),
+      'Var %', 'Variazione ' + item.currency,
+      ...(item.currency === 'EUR' ? [] : ['Variazione EUR']),
+    ];
+    for (const label of headers) {
       const th = document.createElement('th');
       th.scope = 'col';
       th.textContent = label;
@@ -158,9 +180,19 @@ export class PositionLevels {
     for (const row of this.rows) {
       const tr = body.insertRow();
       tr.style.color = 'var(--level-' + row.kind + ', ' + row.color + ')';
-      const cells = [row.label, number.format(row.price), row.quantity === null ? '—' : number.format(row.quantity),
-        row.value === null ? '—' : amount.format(row.value)];
+      const cells = [
+        row.label, number.format(row.price),
+        row.quantity === null ? '—' : number.format(row.quantity),
+        row.value === null ? '—' : amount.format(row.value),
+      ];
       if (item.currency !== 'EUR') cells.push(row.euro === null ? '—' : amount.format(row.euro));
+      cells.push(
+        row.isEntry ? '' : row.changePct === null ? '—' : formatSignedPercent(row.changePct),
+        row.isEntry ? '' : row.variation === null ? '—' : formatSignedAmount(row.variation),
+      );
+      if (item.currency !== 'EUR') {
+        cells.push(row.isEntry ? '' : row.variationEuro === null ? '—' : formatSignedAmount(row.variationEuro));
+      }
       for (const text of cells) tr.insertCell().textContent = text;
       if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
     }

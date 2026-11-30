@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { levelRows, sourceTime } from '../frontend/levels.js';
+import { formatSignedAmount, formatSignedPercent, levelRows, sourceTime } from '../frontend/levels.js';
 
 const payload = {
   position: { currency: 'USD', entry_price: '100.25', entry_quantity: 10,
@@ -50,4 +50,38 @@ test('source time preserves date-only candles and handles absent and ambiguous t
   assert.match(sourceTime(payload.fx), /11:00:00 Europe\/Rome/);
   assert.match(sourceTime({ price_as_of: '2026-11-30T10:00:00' }), /non disponibili/);
   assert.match(sourceTime(null), /non disponibili/);
+});
+
+test('variations, percentages and EUR conversions leave entry empty and keep +/- signs', () => {
+  const rows = levelRows(payload, 'USD');
+  assert.equal(rows[0].isEntry, true);
+  assert.equal(rows[0].changePct, null);
+  assert.equal(rows[0].variation, null);
+  assert.equal(rows[0].variationEuro, null);
+
+  // Stop loss: (90 - 100.25) * 5 = -51.25 USD, / 1.25 = -41 EUR
+  assert.equal(rows[1].isEntry, false);
+  assert.ok(Math.abs(rows[1].changePct - ((90 - 100.25) / 100.25) * 100) < 1e-9);
+  assert.equal(rows[1].variation, -51.25);
+  assert.equal(rows[1].variationEuro, -41);
+
+  // TP1: (120 - 100.25) * 3 = +59.25 USD, / 1.25 = +47.4 EUR
+  assert.equal(rows[2].variation, 59.25);
+  assert.equal(rows[2].variationEuro, 47.4);
+
+  // TP2: no quantity -> changePct present, monetary variation null
+  assert.ok(Math.abs(rows[3].changePct - ((140 - 100.25) / 100.25) * 100) < 1e-9);
+  assert.equal(rows[3].variation, null);
+  assert.equal(rows[3].variationEuro, null);
+
+  // Live: (110 - 100.25) * 10 = +97.5 USD, / 1.25 = +78 EUR
+  assert.equal(rows[4].variation, 97.5);
+  assert.equal(rows[4].variationEuro, 78);
+
+  assert.equal(formatSignedAmount(97.5), '+97,50');
+  assert.equal(formatSignedAmount(-51.25), '-51,25');
+  assert.equal(formatSignedAmount(0), '0,00');
+  assert.equal(formatSignedPercent(19.7007), '+19,7%');
+  assert.equal(formatSignedPercent(-10.2244), '-10,2%');
+  assert.equal(formatSignedPercent(0), '0,0%');
 });

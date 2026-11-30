@@ -56,6 +56,7 @@
         </div>
       </div>
       <section id="levels-panel" class="levels-panel" aria-label="Livelli Long Position e prezzo live">
+        <p id="fx-status" class="fx-status"></p>
         <div class="levels-actions">
           <button id="toggle-levels" type="button" aria-pressed="true">Livelli e prezzo live</button>
           <button id="fit-levels" type="button" disabled>Inquadra livelli</button>
@@ -63,10 +64,10 @@
         </div>
         <p id="levels-status" role="status"></p>
         <div id="levels-summary"></div>
-        <p id="fx-status"></p>
         <details><summary>Come leggere i livelli</summary>
           <p>I livelli provengono dalla posizione attiva di Long Position. Quelli raggiunti sono grigi.
-          Il controvalore è prezzo × quantità del singolo livello, al lordo di costi e imposte: non è il profitto.
+          Il controvalore è prezzo × quantità del singolo livello, al lordo di costi e imposte.
+          Var % è la variazione percentuale rispetto al prezzo di acquisto; la variazione è (prezzo − acquisto) × quantità.
           La riga live usa la quantità di ingresso, non una ricostruzione delle azioni ancora detenute.
           I valori USD sono convertiti dividendo per EUR/USD al cambio disponibile, anche per l’acquisto:
           non rappresentano il costo storico in euro. Senza cambio il valore EUR resta vuoto.
