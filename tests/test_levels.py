@@ -1,0 +1,114 @@
+"""Verify Graph integration through real ASGI requests and isolated upstream mocks."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+import httpx
+from fastapi.testclient import TestClient
+
+spec = importlib.util.spec_from_file_location("graph", Path(__file__).parents[1] / "backend/app/main.py")
+graph = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(graph)
+
+
+class GraphTestCase(unittest.TestCase):
+    def request(self, handler, ticker="A", batch=None):
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                if batch is not None:
+                    return client.post("/api/ticker-prices", json={"tickers": batch})
+                return client.get("/api/levels", params={"ticker": ticker})
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+
+
+class LevelsTest(GraphTestCase):
+    def test_exact_ticker_after_pagination_and_minimal_payload(self):
+        def handler(request):
+            if request.method == "POST":
+                return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
+            offset = int(request.url.params["offset"])
+            rows = [{"ticker": "AA", "active": True}] if not offset else [
+                {"ticker": "A", "active": True, "currency": "USD", "entry_price": "41.25", "notes": "private"}]
+            return httpx.Response(200, json={"rows": rows, "total": 1001})
+        response = self.request(handler)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["position"]["entry_price"], "41.25")
+        self.assertNotIn("notes", data["position"])
+        self.assertEqual(data["quote"]["current_price"], 42)
+
+    def test_plan_outage_does_not_hide_quote(self):
+        def handler(request):
+            return httpx.Response(503) if request.method == "GET" else httpx.Response(200, json={
+                "rows": [{"ticker": "A", "current_price": 42}]})
+        data = self.request(handler).json()
+        self.assertEqual(data["position_status"], "unavailable")
+        self.assertEqual(data["quote"]["current_price"], 42)
+
+    def test_price_outage_does_not_hide_plan(self):
+        def handler(request):
+            return httpx.Response(503) if request.method == "POST" else httpx.Response(200, json={
+                "rows": [{"ticker": "A", "active": True, "entry_price": "10"}], "total": 1})
+        data = self.request(handler).json()
+        self.assertEqual(data["prices_status"], "unavailable")
+        self.assertEqual(data["position"]["entry_price"], "10")
+
+    def test_no_exact_position_is_distinct_from_an_error(self):
+        def handler(request):
+            return httpx.Response(200, json={"rows": [], "total": 0})
+        data = self.request(handler).json()
+        self.assertEqual(data["position_status"], "ok")
+        self.assertIsNone(data["position"])
+
+    def test_invalid_query(self):
+        with TestClient(graph.app) as client:
+            self.assertEqual(client.get("/api/levels?ticker=").status_code, 422)
+
+
+class WatchlistTest(GraphTestCase):
+    def test_only_verified_open_live_prices_produce_percentages(self):
+        row = dict(market_state='open', price_source='live', current_price=105, previous_close=100)
+        self.assertAlmostEqual(graph.open_session_change(row), 5)
+        self.assertAlmostEqual(graph.open_session_change({**row, 'current_price': 95}), -5)
+        self.assertEqual(graph.open_session_change({**row, 'current_price': 100}), 0)
+        for changes in [dict(market_state='closed'), dict(market_state='unknown'),
+                        dict(price_source='last_known_quote'), dict(price_source='daily_close'),
+                        dict(previous_close=None), dict(previous_close=0),
+                        dict(current_price=float('nan')), dict(current_price=float('inf'))]:
+            self.assertIsNone(graph.open_session_change({**row, **changes}))
+
+    def test_batch_contract_normalizes_deduplicates_and_keeps_missing_closed_empty(self):
+        def handler(request):
+            import json
+            self.assertEqual(json.loads(request.content)['tickers'], ['A', 'B', 'C'])
+            return httpx.Response(200, json={'rows': [
+                dict(ticker='A', market_state='open', price_source='live', current_price=102, previous_close=100),
+                dict(ticker='B', market_state='closed', price_source='live', current_price=102, previous_close=100)]})
+        response = self.request(handler, batch=[' a ', 'A', 'B', 'C'])
+        self.assertEqual(response.status_code, 200)
+        rows = response.json()['rows']
+        self.assertAlmostEqual(rows[0]['change_pct'], 2)
+        self.assertIsNone(rows[1]['change_pct'])
+        self.assertIsNone(rows[2]['change_pct'])
+
+    def test_batch_failure_is_explicit_and_inputs_are_bounded(self):
+        self.assertEqual(self.request(lambda _: httpx.Response(503), batch=['A']).status_code, 502)
+        with TestClient(graph.app) as client:
+            self.assertEqual(client.post('/api/ticker-prices', json={'tickers': ['A'] * 251}).status_code, 422)
+            self.assertEqual(client.get('/api/levels', params={'ticker': '   '}).status_code, 422)
+
+    def test_home_icons_and_manifest_are_served(self):
+        import struct
+        with TestClient(graph.app) as client:
+            self.assertEqual(client.get('/manifest.webmanifest').json()['display'], 'standalone')
+            for name, size in [('favicon-32.png', 32), ('apple-touch-icon.png', 180),
+                               ('icon-192.png', 192), ('icon-512.png', 512)]:
+                response = client.get('/' + name)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.content[:8], b'\x89PNG\r\n\x1a\n')
+                self.assertEqual(struct.unpack('>II', response.content[16:24]), (size, size))

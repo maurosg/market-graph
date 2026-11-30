@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { levelRows, sourceTime } from '../frontend/levels.js';
+
+const payload = {
+  position: { currency: 'USD', entry_price: '100.25', entry_quantity: 10,
+    stop_price: '90', stop_quantity: 5, stop_reached: true,
+    profit_1_price: '120', profit_1_quantity: 3, profit_1_reached: true,
+    profit_2_price: '140', profit_2_quantity: null },
+  quote: { current_price: 110, price_source: 'live' },
+  fx: { current_price: 1.25, price_source: 'last_known_quote', price_as_of: '2026-11-30T10:00:00Z' },
+};
+
+test('Decimal wire prices, per-level quantities, reached flags and USD/EUR conversion', () => {
+  const rows = levelRows(payload, 'USD');
+  assert.equal(rows.length, 5);
+  assert.equal(rows[0].value, 1002.5);
+  assert.equal(rows[0].euro, 802);
+  assert.equal(rows[1].value, 450);
+  assert.equal(rows[1].color, '#737b86');
+  assert.match(rows[2].label, /raggiunto/);
+  assert.equal(rows[3].quantity, null);
+  assert.equal(rows[3].euro, null);
+  assert.equal(rows[4].value, 1100);
+});
+
+test('missing FX retains USD and missing plan retains current price without quantity', () => {
+  const rows = levelRows({ ...payload, fx: null }, 'USD');
+  assert.equal(rows[0].value, 1002.5);
+  assert.equal(rows[0].euro, null);
+  const live = levelRows({ ...payload, position: null }, 'USD');
+  assert.equal(live.length, 1);
+  assert.equal(live[0].value, null);
+});
+
+test('mismatched currencies never overlay plan prices on a different price axis', () => {
+  const rows = levelRows(payload, 'EUR');
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].quantity, null);
+});
+
+test('EUR needs no FX; other currencies never pretend to be EUR', () => {
+  const position = { ...payload.position, currency: 'EUR' };
+  assert.equal(levelRows({ ...payload, position, fx: null }, 'EUR')[0].euro, 1002.5);
+  assert.equal(levelRows({ ...payload, position: { ...position, currency: 'GBP' } }, 'GBP')[0].euro, null);
+});
+
+test('source time preserves date-only candles and handles absent and ambiguous times', () => {
+  assert.match(sourceTime({ price_as_of: '2026-11-30' }), /ora non disponibile/);
+  assert.match(sourceTime(payload.fx), /11:00:00 Europe\/Rome/);
+  assert.match(sourceTime({ price_as_of: '2026-11-30T10:00:00' }), /non disponibili/);
+  assert.match(sourceTime(null), /non disponibili/);
+});

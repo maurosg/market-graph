@@ -69,3 +69,23 @@ test('stored market dates and hourly timestamps are parsed without a local zone 
   assert.equal(candleTime('2026-11-29'), Date.UTC(2026, 10, 29));
   assert.equal(candleTime('2026-11-29 16:30:00'), Date.UTC(2026, 10, 29, 16, 30));
 });
+
+
+test('fitting overlays includes all levels without changing time viewport; hidden overlays do not fit', () => {
+  const chart = atLatest();
+  const right = chart.right;
+  chart.setLevels([{ price: 2 }, { price: 300 }, { price: NaN }]);
+  assert.equal(chart.levels.length, 2);
+  chart.fitLevels();
+  assert.ok(chart.manualRange.min < 2 && chart.manualRange.max > 300);
+  assert.equal(chart.right, right);
+  assert.equal(chart.spacing, 7);
+  const fitted = { ...chart.manualRange };
+  chart.range = chart.manualRange;
+  chart.fitLevels();
+  assert.deepEqual(chart.manualRange, fitted);
+  chart.manualRange = null;
+  chart.setLevels(chart.levels, false);
+  chart.fitLevels();
+  assert.equal(chart.manualRange, null);
+});

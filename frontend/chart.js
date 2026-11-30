@@ -6,7 +6,7 @@ const MAX_SPACING = 48;
 const RIGHT_MARGIN = 28;
 const FONT = '12px "Segoe UI", system-ui, sans-serif';
 const COLORS = {
-  grid: '#edf1f5', border: '#dce4ed', text: '#506277',
+  surface: '#ffffff', overlay: '#ffffffdd', grid: '#edf1f5', border: '#dce4ed', text: '#506277',
   up: '#008477', down: '#cb4d59', crosshair: '#71859a', label: '#243447',
 };
 const priceFormats = new Map();
@@ -70,7 +70,10 @@ export class CandleChart {
     this.cursorCtx = overlay.getContext('2d');
     this.onHover = onHover;
     this.onNearStart = onNearStart;
+    this.colors = { ...COLORS };
     this.bars = [];
+    this.levels = [];
+    this.levelsVisible = true;
     this.spacing = DEFAULT_SPACING;
     this.right = 0;
     this.frame = 0;
@@ -95,6 +98,17 @@ export class CandleChart {
       }
     });
     this.resize();
+  }
+
+  setTheme() {
+    const style = getComputedStyle(document.documentElement);
+    for (const key of Object.keys(COLORS)) {
+      this.colors[key] = style.getPropertyValue('--chart-' + key).trim() || COLORS[key];
+    }
+    for (const key of ['entry', 'stop', 'target', 'reached', 'live']) {
+      this.colors[key] = style.getPropertyValue('--level-' + key).trim();
+    }
+    this.schedule(true);
   }
 
   resize() {
@@ -131,6 +145,26 @@ export class CandleChart {
     this.drag = null;
     this.wheels.length = 0;
     this.container.style.cursor = '';
+    this.schedule(true);
+  }
+
+  // Overlay changes preserve time zoom, scrolling and the manual price scale.
+  setLevels(levels, visible = true) {
+    this.levels = levels.filter(level => Number.isFinite(level.price) && level.price > 0);
+    this.levelsVisible = visible;
+    this.schedule(true);
+  }
+
+  fitLevels() {
+    if (!this.range || !this.levelsVisible || !this.levels.length) return;
+    const prices = this.levels.map(level => level.price);
+    const first = clamp(Math.floor(this.indexAt(0)), 0, this.bars.length - 1);
+    const last = clamp(Math.ceil(this.indexAt(this.plotWidth)), first, this.bars.length - 1);
+    const candles = this.bars.slice(first, last + 1);
+    const min = Math.min(...candles.map(bar => bar.low), ...prices);
+    const max = Math.max(...candles.map(bar => bar.high), ...prices);
+    const padding = Math.max((max - min) * 0.05, max * 0.00001);
+    this.manualRange = { min: min - padding, max: max + padding };
     this.schedule(true);
   }
 
@@ -248,7 +282,7 @@ export class CandleChart {
 
   drawPlot() {
     const { ctx, width, height, plotWidth, plotHeight, bars } = this;
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = this.colors.surface;
     ctx.fillRect(0, 0, width, height);
     if (!bars.length) return;
 
@@ -274,9 +308,32 @@ export class CandleChart {
       const x = Math.round(this.xAt(index));
       const top = this.yAt(Math.max(bar.open, bar.close));
       const bottom = this.yAt(Math.min(bar.open, bar.close));
-      ctx.fillStyle = bar.close >= bar.open ? COLORS.up : COLORS.down;
+      ctx.fillStyle = bar.close >= bar.open ? this.colors.up : this.colors.down;
       ctx.fillRect(x, Math.floor(this.yAt(bar.high)), 1, Math.max(1, Math.ceil(this.yAt(bar.low)) - Math.floor(this.yAt(bar.high))));
       ctx.fillRect(x - Math.floor(bodyWidth / 2), Math.round(top), bodyWidth, Math.max(1, Math.round(bottom) - Math.round(top)));
+    }
+    if (this.levelsVisible) {
+      let previousLabelY = -Infinity;
+      const visible = this.levels.filter(level => this.yAt(level.price) >= 0 && this.yAt(level.price) <= plotHeight)
+        .sort((a, b) => b.price - a.price);
+      for (const [index, level] of visible.entries()) {
+        const y = this.yAt(level.price);
+        if (y < 0 || y > plotHeight) continue;
+        ctx.strokeStyle = this.colors[level.kind] || level.color;
+        ctx.setLineDash(level.live ? [2, 4] : [7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(plotWidth, y);
+        ctx.stroke();
+        const labelY = Math.max(10, previousLabelY + 19, Math.min(y, plotHeight - 10 - (visible.length - index - 1) * 19));
+        previousLabelY = labelY;
+        const text = level.label + ' ' + formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
+        ctx.fillStyle = this.colors.overlay;
+        ctx.fillRect(5, labelY - 9, ctx.measureText(text).width + 10, 18);
+        ctx.fillStyle = this.colors[level.kind] || level.color;
+        ctx.fillText(text, 10, labelY);
+      }
+      ctx.setLineDash([]);
     }
     ctx.restore();
     if (first < 65) this.onNearStart();
@@ -299,9 +356,9 @@ export class CandleChart {
       const price = tick * step;
       const y = Math.round(this.yAt(price));
       if (y < 8 || y > plotHeight - 8) continue;
-      ctx.fillStyle = COLORS.grid;
+      ctx.fillStyle = this.colors.grid;
       ctx.fillRect(0, y, plotWidth, 1);
-      ctx.fillStyle = COLORS.text;
+      ctx.fillStyle = this.colors.text;
       ctx.fillText(formatPrice(price, this.digits), plotWidth + 8, y);
     }
 
@@ -317,13 +374,13 @@ export class CandleChart {
       const label = formatter.format(bars[index].time);
       if (x < 50 || x > plotWidth - 48 || previousLabel === label) continue;
       previousLabel = label;
-      ctx.fillStyle = COLORS.grid;
+      ctx.fillStyle = this.colors.grid;
       ctx.fillRect(x, 0, 1, plotHeight);
-      ctx.fillStyle = COLORS.text;
+      ctx.fillStyle = this.colors.text;
       ctx.fillText(label, x, plotHeight + TIME_HEIGHT / 2);
     }
     ctx.textAlign = 'left';
-    ctx.fillStyle = COLORS.border;
+    ctx.fillStyle = this.colors.border;
     ctx.fillRect(plotWidth, 0, 1, plotHeight);
     ctx.fillRect(0, plotHeight, this.width, 1);
   }
@@ -340,7 +397,7 @@ export class CandleChart {
     this.onHover(bar);
     const x = Math.round(this.xAt(index));
     const y = Math.round(hover.y);
-    ctx.strokeStyle = COLORS.crosshair;
+    ctx.strokeStyle = this.colors.crosshair;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(x + 0.5, 0);
@@ -354,7 +411,7 @@ export class CandleChart {
     const labelWidth = ctx.measureText(time).width + 16;
     const left = clamp(x - labelWidth / 2, 0, Math.max(0, plotWidth - labelWidth));
     const labelY = clamp(y - 10, 0, plotHeight - 20);
-    ctx.fillStyle = COLORS.label;
+    ctx.fillStyle = this.colors.label;
     ctx.fillRect(left, plotHeight + 1, labelWidth, TIME_HEIGHT - 1);
     ctx.fillRect(plotWidth + 1, labelY, AXIS_WIDTH - 1, 20);
     ctx.fillStyle = '#fff';

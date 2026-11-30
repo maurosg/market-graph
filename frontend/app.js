@@ -1,4 +1,7 @@
 import { CandleChart, candleTime } from './chart.js';
+import { PositionLevels } from './levels.js';
+import { setupPreferences } from './preferences.js';
+import { WatchlistPrices } from './watchlist.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
@@ -34,6 +37,10 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onHover: showCandle,
   onNearStart: loadOlder,
 });
+
+const positionLevels = new PositionLevels(chart);
+setupPreferences(chart);
+const watchlistPrices = new WatchlistPrices(tickerList);
 
 function remember() {
   try {
@@ -107,6 +114,7 @@ async function selectSeries(anchor = null) {
   loadController = new AbortController();
   const { signal } = loadController;
   const item = selected;
+  positionLevels.select(item);
   const interval = timeframe;
   active = null;
   showMessage('history');
@@ -203,6 +211,7 @@ function applyStatus(preferredTicker) {
     fragment.append(row);
   }
   tickerList.replaceChildren(fragment);
+  watchlistPrices.select(visible);
   tickerList.scrollTop = 0;
   byId('ticker-count').textContent = String(visible.length);
   if (!tickers.length) {

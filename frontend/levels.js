@@ -1,0 +1,169 @@
+const byId = id => document.getElementById(id);
+const number = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 10 });
+const amount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const dateTime = new Intl.DateTimeFormat('it-IT', {
+  dateStyle: 'short', timeStyle: 'medium', timeZone: 'Europe/Rome',
+});
+const sources = { live: 'Live', daily_close: 'Chiusura giornaliera', last_known_quote: 'Ultima quotazione' };
+const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
+
+/** Format the source time without inventing a clock time for daily candles. */
+export function sourceTime(snapshot) {
+  const value = snapshot?.price_as_of;
+  if (!value) return 'data/ora non disponibili';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value + ' · ora non disponibile';
+  // Only timestamps with an explicit offset have an unambiguous clock time.
+  if (!/(Z|[+-]\d{2}:\d{2})$/.test(value)) return 'data/ora non disponibili';
+  const parsed = new Date(value);
+  return Number.isFinite(parsed.getTime()) ? dateTime.format(parsed) + ' Europe/Rome' : 'data/ora non disponibili';
+}
+
+/** Build presentation rows from the saved plan; quantities never infer executions. */
+export function levelRows(payload, currency) {
+  const plan = payload.position;
+  const rows = [];
+  if (plan && plan.currency === currency) {
+    for (const [prefix, label, color] of [
+      ['entry', 'Acquisto', '#2166b1'], ['stop', 'Stop loss', '#bd3345'],
+      ['profit_1', 'TP1', '#008477'], ['profit_2', 'TP2', '#008477'], ['profit_3', 'TP3', '#008477'],
+    ]) {
+      const price = Number(plan[prefix + '_price']);
+      const quantity = Number(plan[prefix + '_quantity']);
+      const reached = plan[prefix + '_reached'] === true;
+      if (positive(price)) rows.push({
+        label: label + (reached ? ' · raggiunto' : ''), price,
+        quantity: positive(quantity) ? quantity : null, color: reached ? '#737b86' : color,
+        kind: reached ? 'reached' : prefix === 'entry' ? 'entry' : prefix === 'stop' ? 'stop' : 'target',
+      });
+    }
+  }
+  const quote = payload.quote;
+  if (positive(quote?.current_price)) rows.push({
+    label: sources[quote.price_source] || 'Prezzo corrente', price: quote.current_price,
+    quantity: plan?.currency === currency && positive(plan.entry_quantity) ? plan.entry_quantity : null,
+    color: '#8044af', live: true, kind: 'live',
+  });
+  const fx = payload.fx;
+  // A conversion must carry provenance, rather than silently claiming a current rate.
+  const rate = positive(fx?.current_price) && fx.price_as_of && sources[fx.price_source] ? fx.current_price : null;
+  return rows.map(row => {
+    const value = row.quantity === null ? null : row.price * row.quantity;
+    return { ...row, value, euro: currency === 'EUR' ? value : currency === 'USD' && rate && value !== null ? value / rate : null };
+  });
+}
+
+/** Own read-only overlay loading, cancellation, visible-page refresh and controls. */
+export class PositionLevels {
+  constructor(chart) {
+    this.chart = chart;
+    this.visible = true;
+    this.rows = [];
+    byId('toggle-levels').addEventListener('click', () => {
+      this.visible = !this.visible;
+      byId('toggle-levels').setAttribute('aria-pressed', String(this.visible));
+      this.updateChart();
+    });
+    byId('fit-levels').addEventListener('click', () => chart.fitLevels());
+    byId('refresh-levels').addEventListener('click', () => this.load());
+    setInterval(() => {
+      if (!document.hidden && !this.pending) this.load();
+    }, 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && !this.pending) this.load();
+    });
+  }
+
+  select(item) {
+    if (this.item?.ticker === item?.ticker && this.item?.currency === item?.currency) return;
+    this.controller?.abort();
+    this.item = item;
+    this.rows = [];
+    this.updateChart();
+    byId('levels-summary').replaceChildren();
+    byId('fx-status').textContent = '';
+    byId('levels-status').textContent = '';
+    this.load();
+  }
+
+  updateChart() {
+    this.chart.setLevels(this.rows, this.visible);
+    byId('fit-levels').disabled = !this.visible || !this.rows.length;
+  }
+
+  async load() {
+    this.controller?.abort();
+    if (!this.item) {
+      byId('refresh-levels').disabled = true;
+      return;
+    }
+    const controller = this.controller = new AbortController();
+    this.pending = true;
+    byId('refresh-levels').disabled = true;
+    byId('levels-status').textContent = 'Caricamento livelli e prezzo live…';
+    const item = this.item;
+    try {
+      const response = await fetch('/api/levels?' + new URLSearchParams({ ticker: item.ticker }), {
+        signal: controller.signal, headers: { Accept: 'application/json' },
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      if (controller.signal.aborted) return;
+      this.rows = levelRows(payload, item.currency);
+      this.render(payload, item);
+    } catch {
+      if (controller.signal.aborted) return;
+      this.rows = [];
+      byId('levels-summary').replaceChildren();
+      byId('fx-status').textContent = '';
+      byId('levels-status').textContent = 'Livelli e prezzo live non disponibili. Usa Aggiorna livelli e live per riprovare.';
+    } finally {
+      if (!controller.signal.aborted) {
+        this.pending = false;
+        byId('refresh-levels').disabled = false;
+        this.updateChart();
+      }
+    }
+  }
+
+  render(payload, item) {
+    const messages = [];
+    if (payload.position_status !== 'ok') messages.push('Long Position non disponibile.');
+    else if (!payload.position) messages.push('Nessuna posizione attiva.');
+    else if (payload.position.currency !== item.currency) messages.push('Valuta Long Position diversa dal grafico: livelli non visualizzati.');
+    else if (!this.rows.some(row => !row.live)) messages.push('Nessun prezzo configurato in Long Position.');
+    const quote = payload.quote;
+    if (!positive(quote?.current_price)) messages.push('Prezzo live non disponibile.');
+    else {
+      messages.push((sources[quote.price_source] || 'Prezzo corrente') + ': ' + sourceTime(quote) + '.');
+      if (quote.data_status === 'partial') messages.push('Dati prezzo parziali.');
+    }
+    byId('levels-status').textContent = messages.join(' ');
+    const fx = payload.fx;
+    byId('fx-status').textContent = item.currency === 'USD'
+      ? positive(fx?.current_price) && sources[fx.price_source] && fx.price_as_of
+        ? 'Cambio EUR/USD: ' + number.format(fx.current_price) + ' · ' + sources[fx.price_source] + ' · ' + sourceTime(fx)
+          + (fx.data_status === 'partial' ? ' · dati parziali' : '') + '. Conversione al cambio disponibile, non storico.'
+        : 'Cambio EUR/USD non disponibile: controvalori in euro non calcolabili.'
+      : item.currency !== 'EUR' ? 'Conversione EUR disponibile solo per titoli EUR e USD.' : '';
+    const table = document.createElement('table');
+    table.setAttribute('aria-label', 'Prezzi, quantità e controvalori dei livelli');
+    const head = table.createTHead().insertRow();
+    for (const label of ['Livello', 'Prezzo ' + item.currency, 'Qtà', 'Valore ' + item.currency, ...(item.currency === 'EUR' ? [] : ['Valore EUR'])]) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.textContent = label;
+      head.append(th);
+    }
+    const body = table.createTBody();
+    for (const row of this.rows) {
+      const tr = body.insertRow();
+      tr.style.color = 'var(--level-' + row.kind + ', ' + row.color + ')';
+      const cells = [row.label, number.format(row.price), row.quantity === null ? '—' : number.format(row.quantity),
+        row.value === null ? '—' : amount.format(row.value)];
+      if (item.currency !== 'EUR') cells.push(row.euro === null ? '—' : amount.format(row.euro));
+      for (const text of cells) tr.insertCell().textContent = text;
+      if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
+    }
+    byId('levels-summary').replaceChildren(...(this.rows.length ? [table] : []));
+  }
+}

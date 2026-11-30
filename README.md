@@ -1,6 +1,6 @@
 # Market Graph
 
-Grafico a candele Canvas 2D con storico H/D/W di Market Data, anagrafica di Market Ticker e stati configurati in Market Config. Il backend serve la pagina e due API di sola lettura. Il frontend usa JavaScript nativo.
+Grafico a candele Canvas 2D con storico H/D/W di Market Data, anagrafica di Market Ticker e stati configurati in Market Config. Il backend serve la pagina e API di sola lettura. Il frontend usa JavaScript nativo.
 
 La rotella sul grafico scala il tempo attorno al puntatore. La rotella sull’asse destro scala i prezzi, con doppio clic per ripristinare la scala automatica. Trascina il grafico per scorrere lo storico. Le candele precedenti vengono accodate al lato sinistro mantenendo la posizione della vista.
 
@@ -26,3 +26,80 @@ L’host previsto è `market-graph.zsolver.it`, con backend su `127.0.0.1:18140`
 Dalla directory della release su server, avvia `docker compose -f compose.prod.yaml up --build -d --wait`. Il solo NGINX comune inoltra HTTPS al backend, che serve direttamente pagina e API e verifica il token Cloudflare Access. Installa il virtual host con `sudo /usr/local/sbin/zsolver-nginx install-sites market-graph.zsolver.it=/var/www/market-graph/production/nginx/market-graph.zsolver.it.conf`, adattando il percorso alla directory della release.
 
 Verifica via HTTPS la pagina, la lista ticker e una serie H/D/W dopo l’accesso. Conferma che l’API rifiuti richieste senza sessione e che il Compose avvii solo il backend. Per tornare a una release precedente, conserva l’immagine con il tag `RELEASE_ID` e riavviala con il Compose della stessa release usando `--no-build`.
+
+## Livelli Long Position e prezzo live
+
+Il grafico H/D/W sovrappone il piano della posizione attiva con ticker esatto:
+acquisto blu, stop rosso, TP1–TP3 verdi e livelli raggiunti grigi. I flag raggiunti
+restano quelli manuali di Long Position. La linea viola è il prezzo corrente;
+fonte e istante distinguono live, ultima quotazione e chiusura giornaliera.
+Nessuna lettura scrive posizioni, scarica prezzi dal provider o modifica le candele.
+
+La tabella riporta prezzo, quantità specifica del livello e controvalore lordo
+prezzo × quantità, non il profitto. La riga corrente usa la quantità di ingresso,
+non le azioni residue effettivamente detenute. Prezzi assenti non generano linee;
+quantità assenti lasciano vuoto il controvalore. Una valuta del piano diversa da
+quella del grafico impedisce la sovrapposizione del piano.
+
+Per USD si mostrano USD ed EUR (`valore USD / EURUSD=X`), con fonte e data/ora
+del cambio disponibile. È una conversione corrente indicativa anche per l'acquisto,
+non il suo costo storico. Una chiusura riporta solo la data e dichiara l'ora assente.
+Senza cambio non si inventano valori EUR; altre valute mantengono il valore originale.
+
+**Livelli e prezzo live** nasconde/mostra le linee lasciando la tabella leggibile.
+**Inquadra livelli** amplia la scala verticale corrente per contenerle tutte senza
+cambiare zoom temporale e scorrimento; doppio clic sull'asse prezzi torna automatico.
+**Aggiorna livelli e live** rilegge subito il piano e i prezzi. Le letture avvengono
+anche al cambio ticker, ogni minuto a pagina visibile e al ritorno sulla pagina.
+Errori del piano o prezzi sono indipendenti e non impediscono lo storico.
+
+### Contratto e dipendenze
+
+`GET /api/levels?ticker=...` restituisce `position` (o null), `position_status`
+(`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Le quote
+contengono `current_price`, `price_source`, `price_as_of`, `data_status`, mantenendo
+la provenienza del servizio prezzi. `position_status=ok` con `position=null` significa
+assenza di posizione attiva, non errore. La ricerca paginata rifiuta risultati
+incompleti oltre 10.000 candidati e controlla l'identità dopo il filtro substring.
+
+Il backend legge solo le API private `GET /long-positions` e
+`POST /live-prices/resolved-summary`. Configurare `LONG_POSITION_SERVICE_URL`
+(default `http://market-long-position-engine:8015`) e `LIVE_PRICING_SERVICE_URL`
+(default `http://live-pricing-service:8008`). Fuori Docker impostare URL raggiungibili dei due servizi privati (non esposti
+sull’host dal Compose locale predefinito).
+Non viene aggiunto alcun database o dipendenza frontend.
+
+Verifiche: `node --test tests/*.test.mjs` e, con FastAPI/httpx installati,
+`python -m unittest discover -s tests -p 'test_*.py'`.
+
+## Aspetto, icone e variazioni della watchlist
+
+Il tasto con luna/sole in alto cambia tra giorno e notte, incluso il Canvas; il
+nome accessibile indica il tema da attivare. La preferenza è persistita nel browser
+(`market-graph.theme`); al primo accesso segue il tema del dispositivo. **Mostra
+nome ticker**, in alto nell’elenco, abilita/disabilita il nome esteso mantenendo
+simbolo e variazione; la scelta è locale e persistita (`market-graph.show-names`).
+
+La watchlist mostra `(prezzo live / chiusura precedente seduta - 1) × 100`, con un
+decimale e segno. Usa esclusivamente `price_source=live`, `market_state=open` e
+`previous_close` verificati da Live Pricing e dai suoi calendari. Mercati chiusi o
+incerti, prezzi di ripiego e riferimenti mancanti lasciano il campo vuoto; uno zero
+valido mostra `0,0%`. Il confronto non usa semplicemente il giorno di calendario
+precedente. Il caricamento avviene per il filtro corrente, in blocchi sequenziali
+di massimo 250 ticker; ogni minuto visibile e al ritorno sulla pagina viene riletto.
+Al cambio filtro le richieste obsolete sono annullate; gli errori sono espliciti
+con **Riprova** e non conservano le percentuali del precedente aggiornamento.
+
+`POST /api/ticker-prices` riceve `{"tickers": ["..."]}` (massimo 250 identificativi,
+120 caratteri ciascuno), normalizza e deduplica. Restituisce `rows` con `ticker` e
+`change_pct` (numero o null). È una lettura del medesimo endpoint interno risolto;
+un guasto upstream restituisce 502. Non viene introdotta una seconda interpretazione
+del calendario nel frontend.
+
+Le icone a candele sono native SVG con varianti PNG 32/180/192/512px. Il manifest
+`/manifest.webmanifest` specifica apertura standalone, nome e icone Android maskable;
+`apple-touch-icon` fornisce l’icona per Aggiungi alla schermata Home su iOS. Non si
+aggiungono cache offline o un service worker: dati e autenticazione restano online.
+
+Verifica visuale isolata con Playwright installato: `python tests/browser_check.py`.
+Le dipendenze HTTP sono sintetiche e nessun database Market viene contattato.

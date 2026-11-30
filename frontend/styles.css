@@ -165,3 +165,60 @@ h2 { font-size: 15px; }
   .chart-panel { height: max(390px, 62dvh); }
   .watchlist { max-height: 390px; }
 }
+
+.levels-panel { padding: 8px 14px; border-top: 1px solid var(--border); font-size: 12px; max-height: 325px; overflow: auto; flex: none; }
+.levels-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.levels-actions button { border: 1px solid var(--border); border-radius: 5px; background: white; padding: 4px 8px; }
+.levels-actions button[aria-pressed="true"] { background: #d8eee7; }
+button:disabled { opacity: .5; cursor: default; }
+.levels-panel p { margin: 5px 0; color: var(--muted); }
+.levels-panel table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.levels-panel th, .levels-panel td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--border); }
+.levels-panel th:first-child, .levels-panel td:first-child { text-align: left; }
+#levels-summary { overflow-x: auto; }
+.levels-panel details { margin-top: 5px; }
+.levels-panel summary { cursor: pointer; color: var(--muted); }
+@media (max-width: 700px) { .chart-panel { height: max(650px, 85dvh); } .toolbar { flex-wrap: wrap; } }
+
+:root {
+  --chart-surface: #fff; --chart-overlay: #ffffffeb;
+  --level-entry: #2166b1; --level-stop: #bd3345; --level-target: #008477;
+  --level-reached: #737b86; --level-live: #8044af;
+  --positive: #008477; --negative: #bd3345;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark; color: #e2eaf4; background: #101925;
+  --muted: #a4b5c9; --border: #334458; --accent: #81d9c6; --surface: #192636;
+  --chart-surface: #192636; --chart-overlay: #192636eb; --chart-grid: #25364a;
+  --chart-border: #334458; --chart-text: #a4b5c9; --chart-up: #4fc6ad;
+  --chart-down: #f27a8a; --chart-crosshair: #98aac0;
+  --level-entry: #81b8fa; --level-stop: #ff8897; --level-target: #67dac2;
+  --level-reached: #a4adba; --level-live: #c49aff;
+  --positive: #67dac2; --negative: #ff8897;
+}
+[data-theme="dark"] .timeframes { background: #24364a; }
+[data-theme="dark"] .timeframes button:hover, [data-theme="dark"] .watchlist li button:hover { background: #293e50; }
+[data-theme="dark"] .timeframes button[aria-pressed="true"],
+[data-theme="dark"] .levels-actions button[aria-pressed="true"],
+[data-theme="dark"] .watchlist li button[aria-pressed="true"] { color: #a7efdf; background: #23443f; }
+[data-theme="dark"] .levels-actions button, [data-theme="dark"] .chart-message button,
+[data-theme="dark"] .chart-footer button, [data-theme="dark"] .ticker-message button,
+[data-theme="dark"] .watchlist select { background: var(--surface); border-color: var(--border); }
+.topbar { justify-content: space-between; }
+.brand-icon { border-radius: 6px; }
+.theme-toggle { display: grid; place-items: center; padding: 7px; border-radius: 7px; border: 1px solid #526278; background: transparent; color: #fff; }
+.theme-toggle svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.theme-toggle .sun, [data-theme="dark"] .theme-toggle .moon { display: none; }
+[data-theme="dark"] .theme-toggle .sun { display: block; }
+.watchlist .name-option { display: flex; align-items: center; gap: 6px; margin-bottom: 12px; }
+[data-show-ticker-names="false"] #ticker-list button > span { display: none; }
+.watchlist li button { position: relative; padding-right: 80px; min-height: 35px; }
+.watchlist li .ticker-change { position: absolute; right: 12px; top: 9px; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ticker-change[data-direction="up"] { color: var(--positive); }
+.ticker-change[data-direction="down"] { color: var(--negative); }
+.ticker-change[data-direction="flat"] { color: var(--muted); }
+.watchlist-prices { padding: 0 14px; font-size: 12px; color: var(--muted); }
+.watchlist-prices button { border: 1px solid var(--border); background: var(--surface); border-radius: 4px; margin-left: 5px; }
+.watchlist-prices:has(span:empty):has(button[hidden]) { display: none; }
+
+.watchlist li .ticker-change { font-style: normal; }

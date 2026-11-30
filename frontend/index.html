@@ -5,12 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#111e2d">
   <title>Market Graph · Zsolver</title>
+  <link rel="icon" type="image/svg+xml" sizes="any" href="/icon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="manifest" crossorigin="use-credentials" href="/manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Market Graph">
+  <script>
+    try { document.documentElement.dataset.theme = localStorage.getItem('market-graph.theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'); } catch {}
+  </script>
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brand-mark" aria-hidden="true">Z</span><h1>Market Graph</h1></div>
+    <div class="brand"><img class="brand-icon" src="/icon.svg" alt="" width="28" height="28"><h1>Market Graph</h1></div>
+    <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Attiva tema notte" title="Attiva tema notte">
+      <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>
+      <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+    </button>
   </header>
   <main class="workspace">
     <section class="chart-panel" aria-label="Grafico storico">
@@ -36,6 +50,25 @@
           <button id="retry-chart" type="button" hidden>Riprova</button>
         </div>
       </div>
+      <section class="levels-panel" aria-label="Livelli Long Position e prezzo live">
+        <div class="levels-actions">
+          <button id="toggle-levels" type="button" aria-pressed="true">Livelli e prezzo live</button>
+          <button id="fit-levels" type="button" disabled>Inquadra livelli</button>
+          <button id="refresh-levels" type="button" disabled>Aggiorna livelli e live</button>
+        </div>
+        <p id="levels-status" role="status"></p>
+        <div id="levels-summary"></div>
+        <p id="fx-status"></p>
+        <details><summary>Come leggere i livelli</summary>
+          <p>I livelli provengono dalla posizione attiva di Long Position. Quelli raggiunti sono grigi.
+          Il controvalore è prezzo × quantità del singolo livello, al lordo di costi e imposte: non è il profitto.
+          La riga live usa la quantità di ingresso, non una ricostruzione delle azioni ancora detenute.
+          I valori USD sono convertiti dividendo per EUR/USD al cambio disponibile, anche per l’acquisto:
+          non rappresentano il costo storico in euro. Senza cambio il valore EUR resta vuoto.
+          Prezzi, piano e cambio vengono riletti ogni minuto mentre la pagina è visibile; le candele restano storiche.
+          “Inquadra livelli” include i livelli nella scala; doppio clic sull’asse prezzi ripristina la scala automatica.</p>
+        </details>
+      </section>
       <footer class="chart-footer">
         <span id="history-status" role="status"></span>
         <button id="retry-history" type="button" hidden>Riprova</button>
@@ -44,6 +77,7 @@
     <aside class="watchlist" aria-labelledby="watchlist-title">
       <header>
         <h2 id="watchlist-title">Ticker <span id="ticker-count"></span></h2>
+        <label class="name-option"><input id="show-ticker-names" type="checkbox" checked> Mostra nome ticker</label>
         <label for="status-filter">Stato</label>
         <select id="status-filter" disabled><option>Caricamento…</option></select>
       </header>
@@ -51,6 +85,7 @@
         <span id="ticker-status" role="status"></span>
         <button id="retry-ticker" type="button" hidden>Riprova</button>
       </div>
+      <div class="watchlist-prices"><span id="watchlist-price-status" role="status"></span><button id="retry-ticker-prices" type="button" hidden>Riprova</button></div>
       <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
     </aside>
   </main>

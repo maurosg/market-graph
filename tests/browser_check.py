@@ -1,0 +1,104 @@
+"""Exercise Graph overlays against synthetic reads; never contact Market services."""
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+import json
+import threading
+from playwright.sync_api import sync_playwright, expect
+
+ROOT = Path(__file__).resolve().parents[1]
+server = ThreadingHTTPServer(('127.0.0.1', 0), partial(SimpleHTTPRequestHandler, directory=str(ROOT / 'frontend')))
+threading.Thread(target=server.serve_forever, daemon=True).start()
+with sync_playwright() as pw:
+    browser = pw.chromium.launch()
+    page = browser.new_page(viewport={'width': 1360, 'height': 950}, color_scheme='light')
+    errors = []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+    fail = False
+    no_position = False
+    watchlist_mode = 'open'
+    def api(route):
+        path = route.request.url
+        if '/api/tickers' in path:
+            payload = {'statuses': ['Acquistato'], 'tickers': [
+                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato'},
+                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato'}]}
+        elif '/api/ticker-prices' in path:
+            if watchlist_mode == 'error':
+                route.fulfill(status=503, body='unavailable'); return
+            payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
+        elif '/api/candles' in path:
+            payload = {'candles': [[f'2026-10-{d:02}', 98+d/10, 103+d/10, 97+d/10, 100+d/10] for d in range(1,32)], 'before': None}
+        elif fail:
+            route.fulfill(status=503, body='unavailable'); return
+        else:
+            eur = 'ticker=B' in path
+            payload = {'position_status': 'ok', 'prices_status': 'ok', 'position': None if no_position else {
+                'currency': 'EUR' if eur else 'USD', 'entry_price': '100', 'entry_quantity': 10,
+                'stop_price': '90', 'stop_quantity': 10, 'stop_reached': True,
+                'profit_1_price': '110', 'profit_1_quantity': 3, 'profit_1_reached': True,
+                'profit_2_price': '120', 'profit_2_quantity': 4,
+                'profit_3_price': '130', 'profit_3_quantity': 3},
+                'quote': {'current_price': 105, 'price_source': 'live', 'price_as_of': '2026-11-30T10:00:00Z'},
+                'fx': {'current_price': 1.25, 'price_source': 'last_known_quote', 'price_as_of': '2026-11-30T10:00:00Z'}}
+        route.fulfill(json=payload)
+    page.clock.install()
+    page.route('**/api/**', api)
+    page.goto(f'http://127.0.0.1:{server.server_port}')
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
+    expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
+    page.locator('#show-ticker-names').uncheck()
+    expect(page.locator('[data-ticker=\"A\"] > span')).not_to_be_visible()
+    page.locator('#show-ticker-names').check()
+    page.get_by_role('button', name='Attiva tema notte', exact=True).click()
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    page.screenshot(path='/tmp/graph-levels-dark.png')
+    page.reload()
+    expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
+    page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
+    watchlist_mode = 'closed'
+    page.clock.fast_forward(60_000)
+    expect(page.locator('[data-ticker="A"] .ticker-change')).to_be_empty()
+    watchlist_mode = 'error'
+    page.clock.fast_forward(60_000)
+    expect(page.locator('#retry-ticker-prices')).to_be_visible()
+    expect(page.locator('[data-ticker="A"] .ticker-change')).to_be_empty()
+    watchlist_mode = 'open'
+    page.locator('#retry-ticker-prices').click()
+    expect(page.locator('[data-ticker="A"] .ticker-change')).to_have_text('+2,6%')
+    expect(page.locator('#fx-status')).to_contain_text('11:00:00 Europe/Rome')
+    expect(page.locator('#levels-summary tbody tr').first).to_contain_text('800,00')
+    page.get_by_role('button', name='Inquadra livelli', exact=True).click()
+    page.screenshot(path='/tmp/graph-levels-desktop.png')
+    page.get_by_role('button', name='Livelli e prezzo live', exact=True).click()
+    expect(page.locator('#fit-levels')).to_be_disabled()
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    page.locator('#toggle-levels').click()
+    page.get_by_role('button', name='Orario', exact=True).click()
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    page.locator('[data-ticker="B"]').click()
+    expect(page.locator('#levels-summary thead')).not_to_contain_text('USD')
+    expect(page.locator('#fx-status')).to_be_empty()
+    no_position = True
+    page.locator('#refresh-levels').click()
+    expect(page.locator('#levels-status')).to_contain_text('Nessuna posizione attiva')
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(1)
+    fail = True
+    page.locator('#refresh-levels').click()
+    expect(page.locator('#levels-status')).to_contain_text('non disponibili')
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(0)
+    fail = no_position = False
+    page.locator('#refresh-levels').click()
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    page.set_viewport_size({'width': 390, 'height': 844})
+    page.locator('#fit-levels').click()
+    page.screenshot(path='/tmp/graph-levels-mobile.png')
+    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+    page.locator('#levels-summary').scroll_into_view_if_needed()
+    page.get_by_role('button', name='Attiva tema notte', exact=True).click()
+    page.screenshot(path='/tmp/graph-levels-mobile-dark.png')
+    assert not errors, errors
+    browser.close()
+server.shutdown()
+print('Browser workflows passed: theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')

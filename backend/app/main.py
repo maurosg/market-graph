@@ -1,5 +1,6 @@
 import asyncio
 import os
+from math import isfinite
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -7,11 +8,14 @@ from typing import Annotated, Literal
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 
 SERVICE = "market-graph"
 TICKER_URL = os.getenv("TICKER_SERVICE_URL", "http://ticker-router:8002").rstrip("/")
 CONFIG_URL = os.getenv("CONFIG_SERVICE_URL", "http://config-router:8001").rstrip("/")
+LONG_POSITION_URL = os.getenv("LONG_POSITION_SERVICE_URL", "http://market-long-position-engine:8015").rstrip("/")
+LIVE_PRICING_URL = os.getenv("LIVE_PRICING_SERVICE_URL", "http://live-pricing-service:8008").rstrip("/")
 MARKET_DATA_URL = os.getenv("MARKET_DATA_SERVICE_URL", "http://market-data-router:8003").rstrip("/")
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 PAGE_SIZE = 1000
@@ -115,6 +119,108 @@ async def candles(
         ],
         "before": selected[-1]["datetime"] if has_more else None,
     }
+
+
+@app.get("/api/levels")
+async def levels(
+    request: Request,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    """Read a ticker's active plan and effective price/FX snapshots independently.
+
+    Exact identity is checked after the upstream substring search. Pagination is
+    bounded and ambiguity never silently chooses a different position. No writes
+    or provider downloads occur; source timestamps retain their original meaning.
+    """
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+
+    async def position():
+        offset = 0
+        while offset < 10000:
+            payload = await upstream(request, f"{LONG_POSITION_URL}/long-positions",
+                                     ticker=symbol, active="true", limit=1000, offset=offset)
+            for row in payload["rows"]:
+                if row["ticker"].upper() == symbol and row["active"]:
+                    fields = ["currency", "entry_price", "entry_quantity", "stop_price",
+                              "stop_quantity", "stop_reached", "updated_at"]
+                    fields += [f"profit_{n}_{field}" for n in (1, 2, 3)
+                               for field in ("price", "quantity", "reached")]
+                    return {field: row.get(field) for field in fields}
+            offset += 1000
+            if offset >= payload["total"]:
+                return None
+        raise HTTPException(502, "Ricerca posizione troppo ampia.")
+
+    async def prices():
+        response = await request.app.state.client.post(
+            f"{LIVE_PRICING_URL}/live-prices/resolved-summary",
+            json={"tickers": list(dict.fromkeys([symbol, "EURUSD=X"]))},
+        )
+        response.raise_for_status()
+        rows = response.json()["rows"]
+        fields = ("current_price", "price_source", "price_as_of", "data_status")
+        return {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
+
+    plan, quotes = await asyncio.gather(position(), prices(), return_exceptions=True)
+    plan_failed = isinstance(plan, Exception)
+    prices_failed = isinstance(quotes, Exception)
+    quotes = {} if prices_failed else quotes
+    return {
+        "position": None if plan_failed else plan,
+        "position_status": "unavailable" if plan_failed else "ok",
+        "quote": quotes.get(symbol),
+        "fx": quotes.get("EURUSD=X"),
+        "prices_status": "unavailable" if prices_failed else "ok",
+    }
+
+
+class TickerPricesRequest(BaseModel):
+    """Bound one read-only price batch and each requested ticker identifier."""
+
+    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=250)
+
+
+def open_session_change(row: dict) -> float | None:
+    """Compare verified live prices with the preceding exchange-session close.
+
+    Live Pricing owns calendar/session resolution. Closed/unknown sessions, fallback
+    quotes and missing/non-positive facts cannot produce an intraday percentage.
+    """
+    if row.get("market_state") != "open" or row.get("price_source") != "live":
+        return None
+    try:
+        price = float(row.get("current_price"))
+        close = float(row.get("previous_close"))
+        if not all(isfinite(value) and value > 0 for value in (price, close)):
+            return None
+        change = (price / close - 1) * 100
+        return change if isfinite(change) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+@app.post("/api/ticker-prices")
+async def ticker_prices(request: Request, payload: TickerPricesRequest):
+    """Return only intraday percentage changes for at most 250 ticker identities.
+
+    The endpoint reads cached/resolved service snapshots and never fetches provider
+    quotes or writes data. Upstream failure is explicit; closed markets return null.
+    """
+    symbols = list(dict.fromkeys(t.strip().upper() for t in payload.tickers if t.strip()))
+    if not symbols:
+        return {"rows": []}
+    try:
+        response = await request.app.state.client.post(
+            f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json={"tickers": symbols},
+        )
+        response.raise_for_status()
+        rows = {row["ticker"]: row for row in response.json()["rows"]}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(502, "Variazioni live temporaneamente non disponibili.") from exc
+    return {"rows": [{"ticker": symbol, "change_pct": open_session_change(rows.get(symbol, {}))}
+                     for symbol in symbols]}
 
 
 app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")

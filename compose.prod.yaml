@@ -13,6 +13,8 @@ services:
       TICKER_SERVICE_URL: ${TICKER_SERVICE_URL:-http://ticker-router:8002}
       CONFIG_SERVICE_URL: ${CONFIG_SERVICE_URL:-http://config-router:8001}
       MARKET_DATA_SERVICE_URL: ${MARKET_DATA_SERVICE_URL:-http://market-data-router:8003}
+      LONG_POSITION_SERVICE_URL: ${LONG_POSITION_SERVICE_URL:-http://market-long-position-engine:8015}
+      LIVE_PRICING_SERVICE_URL: ${LIVE_PRICING_SERVICE_URL:-http://live-pricing-service:8008}
       RELEASE_ID: ${RELEASE_ID:-local}
     networks: [market]
     read_only: true
