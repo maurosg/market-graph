@@ -87,12 +87,28 @@ class LevelsTest(GraphTestCase):
         self.assertEqual(data["fx"]["price_source"], "last_known_quote")
         self.assertEqual(data["fx"]["price_as_of"], "2026-11-30T12:00:00Z")
 
+        def hourly_close_handler(request):
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
+            if request.url.path == "/live-prices/summary":
+                return httpx.Response(200, json={"rows": []})
+            if request.url.path == "/market-data/prices/history" and request.url.params.get("timeframe") == "H":
+                return httpx.Response(200, json={"rows": [{"datetime": "2026-11-30 13:00:00", "close": 1.0897}]})
+            return httpx.Response(200, json={"rows": [], "total": 0})
+
+        data = self.request(hourly_close_handler).json()
+        self.assertEqual(data["fx"]["current_price"], 1.0897)
+        self.assertEqual(data["fx"]["price_source"], "last_known_quote")
+        self.assertEqual(data["fx"]["price_as_of"], "2026-11-30T13:00:00Z")
+
         def daily_close_handler(request):
             if request.url.path == "/live-prices/resolved-summary":
                 return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
             if request.url.path == "/live-prices/summary":
                 return httpx.Response(200, json={"rows": []})
             if request.url.path == "/market-data/prices/history":
+                if request.url.params.get("timeframe") == "H":
+                    return httpx.Response(200, json={"rows": []})
                 return httpx.Response(200, json={"rows": [{"datetime": "2026-11-28 00:00:00", "close": 1.15}]})
             return httpx.Response(200, json={"rows": [], "total": 0})
 

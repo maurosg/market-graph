@@ -240,25 +240,30 @@ async def levels(
                             }
             except (httpx.HTTPError, ValueError, KeyError, TypeError):
                 pass
-        try:
-            response = await request.app.state.client.get(
-                f"{MARKET_DATA_URL}/market-data/prices/history",
-                params={"ticker": "EURUSD=X", "timeframe": "D", "limit": 1, "sort_dir": "desc"},
-            )
-            response.raise_for_status()
-            rows = response.json().get("rows", [])
-            if rows:
-                price = positive_float(rows[0].get("close"))
-                if price is not None:
-                    as_of = str(rows[0].get("datetime") or "")[:10] or None
-                    return {
-                        "current_price": price,
-                        "price_source": "daily_close",
-                        "price_as_of": as_of,
-                        "data_status": "ok",
-                    }
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            pass
+        for timeframe, source in (("H", "last_known_quote"), ("D", "daily_close")):
+            try:
+                response = await request.app.state.client.get(
+                    f"{MARKET_DATA_URL}/market-data/prices/history",
+                    params={"ticker": "EURUSD=X", "timeframe": timeframe, "limit": 1, "sort_dir": "desc"},
+                )
+                response.raise_for_status()
+                rows = response.json().get("rows", [])
+                if rows:
+                    price = positive_float(rows[0].get("close"))
+                    if price is not None:
+                        raw_dt = str(rows[0].get("datetime") or "").strip()
+                        if timeframe == "H" and len(raw_dt) >= 19:
+                            as_of = raw_dt[:19].replace(" ", "T") + "Z"
+                        else:
+                            as_of = raw_dt[:10] or None
+                        return {
+                            "current_price": price,
+                            "price_source": source,
+                            "price_as_of": as_of,
+                            "data_status": "ok",
+                        }
+            except (httpx.HTTPError, ValueError, KeyError, TypeError):
+                pass
         return None
 
     plan, quotes = await asyncio.gather(position(), prices(), return_exceptions=True)
