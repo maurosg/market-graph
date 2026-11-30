@@ -33,10 +33,15 @@
           <strong id="symbol">—</strong>
           <span id="instrument-name"></span>
         </div>
+        <div class="chart-controls">
+          <button id="toggle-summary" class="summary-toggle" type="button" aria-label="Nascondi prezzi e valori" title="Nascondi prezzi e valori" aria-expanded="true" aria-controls="levels-panel">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 14h18"/><path class="summary-icon-panel" d="M4 15h16v5H4z"/></svg>
+          </button>
         <div class="timeframes" role="group" aria-label="Intervallo delle candele">
           <button type="button" data-timeframe="H" title="Orario" aria-label="Orario" aria-pressed="false">H</button>
           <button type="button" data-timeframe="D" title="Giornaliero" aria-label="Giornaliero" aria-pressed="true">D</button>
           <button type="button" data-timeframe="W" title="Settimanale" aria-label="Settimanale" aria-pressed="false">W</button>
+        </div>
         </div>
       </header>
       <div class="chart-meta">
@@ -50,7 +55,7 @@
           <button id="retry-chart" type="button" hidden>Riprova</button>
         </div>
       </div>
-      <section class="levels-panel" aria-label="Livelli Long Position e prezzo live">
+      <section id="levels-panel" class="levels-panel" aria-label="Livelli Long Position e prezzo live">
         <div class="levels-actions">
           <button id="toggle-levels" type="button" aria-pressed="true">Livelli e prezzo live</button>
           <button id="fit-levels" type="button" disabled>Inquadra livelli</button>

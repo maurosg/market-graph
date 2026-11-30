@@ -3,6 +3,8 @@ export function setupPreferences(chart) {
   const root = document.documentElement;
   const button = document.getElementById('theme-toggle');
   const names = document.getElementById('show-ticker-names');
+  const summary = document.getElementById('toggle-summary');
+  const panel = document.getElementById('levels-panel');
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   try { names.checked = localStorage.getItem('market-graph.show-names') !== 'false'; } catch {}
   const applyTheme = () => {
@@ -21,6 +23,19 @@ export function setupPreferences(chart) {
     applyNames();
     store('market-graph.show-names', String(names.checked));
   });
+  try { panel.hidden = localStorage.getItem('market-graph.show-summary') === 'false'; } catch {}
+  const applySummary = () => {
+    const label = panel.hidden ? 'Mostra prezzi e valori' : 'Nascondi prezzi e valori';
+    summary.setAttribute('aria-label', label);
+    summary.setAttribute('aria-expanded', String(!panel.hidden));
+    summary.title = label;
+  };
+  summary.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    store('market-graph.show-summary', String(!panel.hidden));
+    applySummary();
+  });
+  applySummary();
   applyNames();
   applyTheme();
 }

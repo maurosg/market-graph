@@ -222,3 +222,10 @@ button:disabled { opacity: .5; cursor: default; }
 .watchlist-prices:has(span:empty):has(button[hidden]) { display: none; }
 
 .watchlist li .ticker-change { font-style: normal; }
+
+.chart-controls { display: flex; align-items: center; gap: 8px; flex: none; }
+.summary-toggle { display: grid; place-items: center; width: 34px; height: 34px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.summary-toggle svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.summary-toggle .summary-icon-panel { stroke: none; fill: currentColor; opacity: .25; }
+.summary-toggle[aria-expanded="true"] { color: var(--accent); }
+.summary-toggle[aria-expanded="false"] .summary-icon-panel { opacity: 0; }

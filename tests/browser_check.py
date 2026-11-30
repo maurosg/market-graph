@@ -75,6 +75,16 @@ with sync_playwright() as pw:
     expect(page.locator('#fit-levels')).to_be_disabled()
     expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
     page.locator('#toggle-levels').click()
+    chart_height = page.locator('#chart').bounding_box()['height']
+    page.get_by_role('button', name='Nascondi prezzi e valori', exact=True).click()
+    expect(page.locator('#levels-panel')).not_to_be_visible()
+    expect(page.locator('#toggle-summary')).to_have_attribute('aria-expanded', 'false')
+    expect(page.locator('#toggle-levels')).to_have_attribute('aria-pressed', 'true')
+    assert page.locator('#chart').bounding_box()['height'] > chart_height
+    page.reload()
+    expect(page.locator('#levels-panel')).not_to_be_visible()
+    page.get_by_role('button', name='Mostra prezzi e valori', exact=True).click()
+    expect(page.locator('#levels-panel')).to_be_visible()
     page.get_by_role('button', name='Orario', exact=True).click()
     expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
     page.locator('[data-ticker="B"]').click()
@@ -98,6 +108,10 @@ with sync_playwright() as pw:
     page.locator('#levels-summary').scroll_into_view_if_needed()
     page.get_by_role('button', name='Attiva tema notte', exact=True).click()
     page.screenshot(path='/tmp/graph-levels-mobile-dark.png')
+    page.get_by_role('button', name='Nascondi prezzi e valori', exact=True).click()
+    expect(page.locator('#levels-panel')).not_to_be_visible()
+    page.get_by_role('button', name='Mostra prezzi e valori', exact=True).click()
+    expect(page.locator('#levels-panel')).to_be_visible()
     assert not errors, errors
     browser.close()
 server.shutdown()

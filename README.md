@@ -103,3 +103,10 @@ aggiungono cache offline o un service worker: dati e autenticazione restano onli
 
 Verifica visuale isolata con Playwright installato: `python tests/browser_check.py`.
 Le dipendenze HTTP sono sintetiche e nessun database Market viene contattato.
+
+Il pulsante con l’icona di un pannello, accanto a H/D/W, mostra o nasconde l’intera
+sezione **prezzi e valori** sotto il grafico, inclusi comandi, cambio e guida. È
+inizialmente visibile e la scelta è salvata nel browser (`market-graph.show-summary`).
+Le linee sul grafico restano visibili e i dati continuano ad aggiornarsi; nascondere
+il riepilogo libera spazio verticale per le candele. Tooltip e nome accessibile
+indicano **Mostra prezzi e valori** o **Nascondi prezzi e valori**.
