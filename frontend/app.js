@@ -63,7 +63,9 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onAutoScaleChange: syncAutoScale,
 });
 
-const positionLevels = new PositionLevels(chart);
+const positionLevels = new PositionLevels(chart, {
+  onQuoteUpdate: handleQuoteUpdate,
+});
 setupPreferences(chart);
 setupLineConfigDialog(chart);
 const watchlistPrices = new WatchlistPrices(tickerList);
@@ -78,8 +80,25 @@ function remember() {
   }
 }
 
-function showCandle(bar) {
-  if (bar === hoverBar) return;
+function formatProvisionalSource(source) {
+  if (!source) return 'Provvisoria';
+  const label = String(source).split('+').map(part => (part === 'live' ? 'Live' : part)).join(' + ');
+  return 'Provvisoria (' + label + ')';
+}
+
+function handleQuoteUpdate(quote, item) {
+  if (!active || !item || active.item.ticker !== item.ticker) return;
+  if (active.interval !== 'D' && active.interval !== 'W') return;
+  if (chart.applyLiveQuote(quote)) {
+    const latest = active.series.bars.at(-1);
+    if (latest && (hoverBar === latest || !hoverBar)) {
+      showCandle(latest, true);
+    }
+  }
+}
+
+function showCandle(bar, force = false) {
+  if (!force && bar === hoverBar) return;
   hoverBar = bar;
   const details = byId('candle-details');
   if (!bar) {
@@ -88,8 +107,11 @@ function showCandle(bar) {
   }
   const date = (timeframe === 'H' ? dateFormats.hour : dateFormats.date).format(bar.time);
   const values = [['A', bar.open], ['M', bar.high], ['m', bar.low], ['C', bar.close]];
-  details.textContent = date + '  ·  ' + values.map(([label, value]) => label + ' ' + numberFormat.format(value)).join('   ');
-  details.title = 'Apertura, massimo, minimo e chiusura';
+  const suffix = bar.provisional ? '  ·  ' + formatProvisionalSource(bar.provisionalSource) : '';
+  details.textContent = date + '  ·  ' + values.map(([label, value]) => label + ' ' + numberFormat.format(value)).join('   ') + suffix;
+  details.title = bar.provisional
+    ? 'Apertura, massimo, minimo e chiusura (candela provvisoria in formazione)'
+    : 'Apertura, massimo, minimo e chiusura';
 }
 
 function showMessage(area, message = '', retry = false) {
@@ -117,12 +139,15 @@ async function getCandles(ticker, interval, signal, before, limit) {
   const params = new URLSearchParams({ ticker, timeframe: interval, limit: String(limit) });
   if (before) params.set('before', before);
   const payload = await getJson('/api/candles?' + params, signal);
+  const provisional = payload.provisional;
   const bars = payload.candles.map(([key, open, high, low, close]) => ({
     time: candleTime(key),
     open: Number(open),
     high: Number(high),
     low: Number(low),
     close: Number(close),
+    provisional: Boolean(provisional && key === provisional.datetime),
+    provisionalSource: provisional && key === provisional.datetime ? provisional.source : null,
     valid: [open, high, low, close].every(value => value != null && value !== ''),
   })).filter(bar => bar.valid && [bar.time, bar.open, bar.high, bar.low, bar.close].every(Number.isFinite));
   return { bars, before: payload.before };

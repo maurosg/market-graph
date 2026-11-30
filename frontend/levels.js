@@ -69,8 +69,9 @@ export function levelRows(payload, currency) {
 
 /** Own read-only overlay loading, cancellation, visible-page refresh and controls. */
 export class PositionLevels {
-  constructor(chart) {
+  constructor(chart, { onQuoteUpdate } = {}) {
     this.chart = chart;
+    this.onQuoteUpdate = onQuoteUpdate;
     this.visible = true;
     this.rows = [];
     byId('toggle-levels').addEventListener('click', () => {
@@ -125,6 +126,7 @@ export class PositionLevels {
       if (controller.signal.aborted) return;
       this.rows = levelRows(payload, item.currency);
       this.render(payload, item);
+      this.onQuoteUpdate?.(payload.quote, item);
     } catch {
       if (controller.signal.aborted) return;
       this.rows = [];

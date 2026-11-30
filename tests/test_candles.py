@@ -1,0 +1,227 @@
+"""Verify provisional D and W candle aggregation in /api/candles."""
+import importlib.util
+from pathlib import Path
+import unittest
+
+import httpx
+from fastapi.testclient import TestClient
+
+spec = importlib.util.spec_from_file_location("graph", Path(__file__).parents[1] / "backend/app/main.py")
+graph = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(graph)
+
+
+class CandlesProvisionalTest(unittest.TestCase):
+    def get_candles(self, handler, **params):
+        query = {"ticker": "AAPL", "timeframe": "D", **params}
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                return client.get("/api/candles", params=query)
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+
+    def test_daily_provisional_aggregates_exchange_session_hours_and_live(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "D":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    # 2026-11-27 20:00 UTC is 15:00 NY (prev session); 2026-11-30 14:30/15:30 UTC is NY morning.
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-30 15:30:00", "open": 107, "high": 110, "low": 106, "close": 108},
+                        {"datetime": "2026-11-30 14:30:00", "open": 105, "high": 108, "low": 104.5, "close": 107},
+                        {"datetime": "2026-11-27 20:00:00", "open": 103, "high": 105, "low": 102, "close": 104},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 111.5,
+                    "price_source": "live",
+                    "price_session_date": "2026-11-30",
+                    "market_state": "open",
+                    "exchangeTimezoneName": "America/New_York",
+                    "live_open": 105,
+                }]})
+            return httpx.Response(404)
+
+        response = self.get_candles(handler)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertEqual(data["provisional"], {"datetime": "2026-11-30", "source": "H+live"})
+        self.assertEqual(len(data["candles"]), 2)
+        self.assertEqual(data["candles"][-1], ["2026-11-30", 105.0, 111.5, 104.5, 111.5])
+
+    def test_no_provisional_when_daily_already_covers_session(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "D":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-30", "open": 105, "high": 112, "low": 104, "close": 111},
+                    ]})
+                if tf == "H":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-30 15:30:00", "open": 107, "high": 110, "low": 106, "close": 108},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 111,
+                    "price_source": "daily_close",
+                    "price_session_date": "2026-11-30",
+                    "market_state": "closed",
+                    "exchangeTimezoneName": "America/New_York",
+                }]})
+            return httpx.Response(404)
+
+        data = self.get_candles(handler).json()
+        self.assertIsNone(data["provisional"])
+        self.assertEqual(len(data["candles"]), 1)
+
+    def test_daily_provisional_from_hourly_only_when_live_unavailable(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "D":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-30 10:00:00", "open": 106, "high": 109, "low": 105.5, "close": 108},
+                        {"datetime": "2026-11-30 09:00:00", "open": 104.5, "high": 106.5, "low": 104, "close": 106},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(503)
+            return httpx.Response(404)
+
+        data = self.get_candles(handler).json()
+        self.assertEqual(data["provisional"], {"datetime": "2026-11-30", "source": "H"})
+        self.assertEqual(data["candles"][-1], ["2026-11-30", 104.5, 109.0, 104.0, 108.0])
+
+    def test_daily_provisional_from_live_only_before_first_hourly_bar(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "D":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    return httpx.Response(200, json={"rows": []})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 106.5,
+                    "price_source": "live",
+                    "price_session_date": "2026-11-30",
+                    "market_state": "open",
+                    "exchangeTimezoneName": "America/New_York",
+                    "live_open": 105.0,
+                }]})
+            return httpx.Response(404)
+
+        data = self.get_candles(handler).json()
+        self.assertEqual(data["provisional"], {"datetime": "2026-11-30", "source": "live"})
+        self.assertEqual(data["candles"][-1], ["2026-11-30", 105.0, 106.5, 105.0, 106.5])
+
+    def test_closed_market_weekend_produces_no_provisional(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "D":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27 20:00:00", "open": 103, "high": 105, "low": 102, "close": 104},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 104,
+                    "price_source": "daily_close",
+                    "price_session_date": "2026-11-27",
+                    "market_state": "closed",
+                    "exchangeTimezoneName": "America/New_York",
+                }]})
+            return httpx.Response(404)
+
+        data = self.get_candles(handler).json()
+        self.assertIsNone(data["provisional"])
+        self.assertEqual(len(data["candles"]), 1)
+
+    def test_weekly_provisional_aggregates_current_week_daily_and_intraday(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "W":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-27", "open": 95, "high": 105, "low": 94, "close": 104},
+                    ]})
+                if tf == "D":
+                    # Monday and Tuesday of the new week (Friday is 2026-12-04)
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-12-01", "open": 107, "high": 112, "low": 106, "close": 110},
+                        {"datetime": "2026-11-30", "open": 105, "high": 108, "low": 103, "close": 107},
+                        {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    # Wednesday intraday
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-12-02 15:00:00", "open": 110, "high": 114, "low": 109, "close": 113},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 115.0,
+                    "price_source": "live",
+                    "price_session_date": "2026-12-02",
+                    "market_state": "open",
+                    "exchangeTimezoneName": "America/New_York",
+                    "live_open": 110.0,
+                }]})
+            return httpx.Response(404)
+
+        data = self.get_candles(handler, timeframe="W").json()
+        self.assertEqual(data["provisional"], {"datetime": "2026-12-04", "source": "D+H+live"})
+        self.assertEqual(len(data["candles"]), 2)
+        self.assertEqual(data["candles"][-1], ["2026-12-04", 105.0, 115.0, 103.0, 115.0])
+
+    def test_upstream_failures_do_not_break_historical_candles(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history" and request.url.params.get("timeframe") == "D":
+                return httpx.Response(200, json={"rows": [
+                    {"datetime": "2026-11-27", "open": 100, "high": 105, "low": 99, "close": 104},
+                ]})
+            return httpx.Response(503)
+
+        response = self.get_candles(handler)
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIsNone(data["provisional"])
+        self.assertEqual(len(data["candles"]), 1)
+
+    def test_pagination_before_never_appends_provisional(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history" and request.url.params.get("timeframe") == "D":
+                return httpx.Response(200, json={"rows": [
+                    {"datetime": "2026-11-26", "open": 98, "high": 101, "low": 97, "close": 100},
+                ]})
+            raise AssertionError(f"Unexpected upstream call on paginated request: {request.url}")
+
+        data = self.get_candles(handler, before="2026-11-27").json()
+        self.assertIsNone(data["provisional"])
+        self.assertEqual(len(data["candles"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

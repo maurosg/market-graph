@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CandleChart, candleTime } from '../frontend/chart.js';
+import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
@@ -145,4 +145,93 @@ test('POC/POCH default to solid lines and custom line styles override color, wid
   assert.deepEqual(custom.stop, { color: '#ff0000', width: 2.5, dash: 'solid' });
   assert.deepEqual(custom.poc_all, { color: '#112233', width: 3, dash: 'dashdot' });
   assert.equal(custom.entry.color, '#81b8fa');
+});
+
+test('applyLiveQuote updates an existing provisional D bar and preserves manual range', () => {
+  const series = [
+    { time: candleTime('2026-11-27'), open: 100, high: 105, low: 99, close: 104 },
+    {
+      time: candleTime('2026-11-30'), open: 105, high: 108, low: 104, close: 107,
+      provisional: true, provisionalSource: 'H',
+    },
+  ];
+  const chart = Object.create(CandleChart.prototype);
+  let redraws = 0;
+  Object.assign(chart, {
+    bars: series, timeframe: 'D', spacing: 7, plotWidth: 880, plotHeight: 500,
+    manualRange: { min: 90, max: 120 }, wheels: [],
+    schedule(flag) { if (flag) redraws += 1; },
+  });
+  chart.right = chart.latestRight();
+  const initialRight = chart.right;
+
+  const updated = chart.applyLiveQuote({
+    current_price: 110,
+    price_source: 'live',
+    price_session_date: '2026-11-30',
+  });
+  assert.equal(updated, true);
+  assert.equal(redraws, 1);
+  assert.equal(chart.bars.length, 2);
+  assert.equal(chart.bars[1].close, 110);
+  assert.equal(chart.bars[1].high, 110);
+  assert.equal(chart.bars[1].low, 104);
+  assert.equal(chart.bars[1].provisionalSource, 'H+live');
+  assert.equal(chart.right, initialRight);
+  assert.deepEqual(chart.manualRange, { min: 90, max: 120 });
+});
+
+test('applyLiveQuote appends a new provisional bar when session opens and ignores completed bars', () => {
+  const series = [
+    { time: candleTime('2026-11-27'), open: 100, high: 105, low: 99, close: 104 },
+  ];
+  const chart = Object.create(CandleChart.prototype);
+  Object.assign(chart, {
+    bars: series, timeframe: 'D', spacing: 7, plotWidth: 880, plotHeight: 500,
+    wheels: [], schedule() {},
+  });
+  chart.right = chart.latestRight();
+
+  // Closed daily_close quote for same day does nothing
+  assert.equal(chart.applyLiveQuote({
+    current_price: 104, price_source: 'daily_close', price_session_date: '2026-11-27',
+  }), false);
+  assert.equal(chart.bars.length, 1);
+
+  // New live session appends provisional bar and keeps pinned to latest
+  assert.equal(chart.applyLiveQuote({
+    current_price: 106.5, live_open: 105, price_source: 'live', price_session_date: '2026-11-30',
+  }), true);
+  assert.equal(chart.bars.length, 2);
+  assert.equal(chart.bars[1].provisional, true);
+  assert.equal(chart.bars[1].open, 105);
+  assert.equal(chart.bars[1].high, 106.5);
+  assert.equal(chart.bars[1].low, 105);
+  assert.equal(chart.bars[1].close, 106.5);
+  assert.equal(chart.right, chart.latestRight());
+});
+
+test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates weekly provisional bar', () => {
+  assert.equal(weeklyBusinessDate('2026-11-30'), '2026-12-04');
+  assert.equal(weeklyBusinessDate('2026-12-02'), '2026-12-04');
+  const series = [
+    { time: candleTime('2026-11-27'), open: 95, high: 105, low: 94, close: 104 },
+    {
+      time: candleTime('2026-12-04'), open: 105, high: 112, low: 103, close: 110,
+      provisional: true, provisionalSource: 'D',
+    },
+  ];
+  const chart = Object.create(CandleChart.prototype);
+  Object.assign(chart, {
+    bars: series, timeframe: 'W', spacing: 7, plotWidth: 880, plotHeight: 500,
+    wheels: [], schedule() {},
+  });
+  chart.right = chart.latestRight();
+
+  assert.equal(chart.applyLiveQuote({
+    current_price: 101.5, price_source: 'live', price_session_date: '2026-12-02',
+  }), true);
+  assert.equal(chart.bars[1].low, 101.5);
+  assert.equal(chart.bars[1].close, 101.5);
+  assert.equal(chart.bars[1].provisionalSource, 'D+live');
 });

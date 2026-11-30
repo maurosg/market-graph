@@ -1,10 +1,12 @@
 import asyncio
 import importlib.util
 import os
+from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -141,6 +143,217 @@ async def tickers(request: Request):
     return {"statuses": states + sorted(extra_states, key=str.casefold), "tickers": items}
 
 
+def parse_iso_date(value: object) -> date | None:
+    raw = str(value or "").strip()[:10]
+    if len(raw) != 10:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        return None
+
+
+def parse_utc_datetime(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    normalized = raw.replace(" ", "T")
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def resolve_zone(name: object) -> timezone | ZoneInfo:
+    raw = str(name or "").strip()
+    if raw:
+        try:
+            return ZoneInfo(raw)
+        except (ZoneInfoNotFoundError, KeyError, ValueError):
+            pass
+    return timezone.utc
+
+
+def valid_ohlc(row: dict[str, Any]) -> tuple[float, float, float, float] | None:
+    vals = [positive_float(row.get(key)) for key in ("open", "high", "low", "close")]
+    if any(value is None for value in vals):
+        return None
+    o, h, l, c = vals
+    return o, max(o, h, l, c), min(o, h, l, c), c
+
+
+def weekly_business_date(day: date) -> date:
+    """Return the Friday of the ISO week containing `day` (matches market-data weekly labels)."""
+    return day + timedelta(days=4 - day.weekday())
+
+
+def build_provisional_daily(
+    last_daily_date: date | None,
+    hourly_rows: list[dict[str, Any]],
+    quote: dict[str, Any] | None,
+) -> tuple[list[Any], str] | None:
+    """Synthesize today's provisional daily bar from session H candles and/or live quote."""
+    zone = resolve_zone((quote or {}).get("exchangeTimezoneName"))
+    hourly_by_day: dict[date, list[tuple[datetime, tuple[float, float, float, float]]]] = {}
+    for row in hourly_rows:
+        dt = parse_utc_datetime(row.get("datetime"))
+        ohlc = valid_ohlc(row)
+        if dt is None or ohlc is None:
+            continue
+        session_day = dt.astimezone(zone).date()
+        if last_daily_date is not None and session_day <= last_daily_date:
+            continue
+        hourly_by_day.setdefault(session_day, []).append((dt, ohlc))
+
+    quote_price = positive_float((quote or {}).get("current_price"))
+    quote_source = (quote or {}).get("price_source")
+    quote_day = parse_iso_date((quote or {}).get("price_session_date"))
+    quote_usable = (
+        quote_price is not None
+        and quote_source in ("live", "last_known_quote")
+        and quote_day is not None
+        and (last_daily_date is None or quote_day > last_daily_date)
+    )
+
+    latest_hourly_day = max(hourly_by_day) if hourly_by_day else None
+    if latest_hourly_day and quote_usable:
+        target_day = max(latest_hourly_day, quote_day)
+    elif latest_hourly_day:
+        target_day = latest_hourly_day
+    elif quote_usable:
+        target_day = quote_day
+    else:
+        return None
+
+    day_hours = sorted(hourly_by_day.get(target_day, []), key=lambda item: item[0])
+    use_quote = quote_usable and quote_day == target_day
+
+    if day_hours:
+        o = day_hours[0][1][0]
+        h = max(ohlc[1] for _, ohlc in day_hours)
+        l = min(ohlc[2] for _, ohlc in day_hours)
+        c = day_hours[-1][1][3]
+        source = "H"
+        if use_quote:
+            h = max(h, quote_price)
+            l = min(l, quote_price)
+            c = quote_price
+            source = "H+live"
+        return [target_day.isoformat(), o, h, l, c], source
+
+    if use_quote:
+        open_price = positive_float((quote or {}).get("live_open")) or quote_price
+        return [
+            target_day.isoformat(),
+            open_price,
+            max(open_price, quote_price),
+            min(open_price, quote_price),
+            quote_price,
+        ], "live"
+
+    return None
+
+
+def build_provisional_weekly(
+    last_weekly_date: date | None,
+    daily_rows: list[dict[str, Any]],
+    hourly_rows: list[dict[str, Any]],
+    quote: dict[str, Any] | None,
+) -> tuple[list[Any], str] | None:
+    """Synthesize the current week's provisional bar from D candles + provisional D."""
+    daily_entries: list[tuple[date, tuple[float, float, float, float], bool]] = []
+    latest_daily_date: date | None = None
+    for row in daily_rows:
+        day = parse_iso_date(row.get("datetime"))
+        ohlc = valid_ohlc(row)
+        if day is None or ohlc is None:
+            continue
+        if latest_daily_date is None or day > latest_daily_date:
+            latest_daily_date = day
+        daily_entries.append((day, ohlc, False))
+
+    provisional_daily = build_provisional_daily(latest_daily_date, hourly_rows, quote)
+    prov_daily_source: str | None = None
+    if provisional_daily is not None:
+        bar, prov_daily_source = provisional_daily
+        prov_day = parse_iso_date(bar[0])
+        if prov_day is not None:
+            daily_entries.append((prov_day, (bar[1], bar[2], bar[3], bar[4]), True))
+
+    weeks: dict[date, list[tuple[date, tuple[float, float, float, float], bool]]] = {}
+    for entry in daily_entries:
+        week_friday = weekly_business_date(entry[0])
+        if last_weekly_date is not None and week_friday <= last_weekly_date:
+            continue
+        weeks.setdefault(week_friday, []).append(entry)
+
+    if not weeks:
+        return None
+
+    target_friday = max(weeks)
+    entries = sorted(weeks[target_friday], key=lambda item: item[0])
+    o = entries[0][1][0]
+    h = max(item[1][1] for item in entries)
+    l = min(item[1][2] for item in entries)
+    c = entries[-1][1][3]
+
+    has_completed_d = any(not item[2] for item in entries)
+    has_prov_d = any(item[2] for item in entries)
+    if has_completed_d and has_prov_d and prov_daily_source:
+        source = f"D+{prov_daily_source}"
+    elif has_prov_d and prov_daily_source:
+        source = prov_daily_source
+    else:
+        source = "D"
+
+    return [target_friday.isoformat(), o, h, l, c], source
+
+
+async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48) -> list[dict[str, Any]]:
+    try:
+        response = await request.app.state.client.get(
+            f"{MARKET_DATA_URL}/market-data/prices/history",
+            params={"ticker": ticker, "timeframe": "H", "limit": limit, "sort_dir": "desc"},
+        )
+        response.raise_for_status()
+        return list(response.json().get("rows") or [])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return []
+
+
+async def fetch_optional_daily(request: Request, ticker: str, limit: int = 7) -> list[dict[str, Any]]:
+    try:
+        response = await request.app.state.client.get(
+            f"{MARKET_DATA_URL}/market-data/prices/history",
+            params={"ticker": ticker, "timeframe": "D", "limit": limit, "sort_dir": "desc"},
+        )
+        response.raise_for_status()
+        return list(response.json().get("rows") or [])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return []
+
+
+async def fetch_optional_quote(request: Request, ticker: str) -> dict[str, Any] | None:
+    symbol = ticker.strip().upper()
+    if not symbol:
+        return None
+    try:
+        response = await request.app.state.client.post(
+            f"{LIVE_PRICING_URL}/live-prices/resolved-summary",
+            json={"tickers": [symbol]},
+        )
+        response.raise_for_status()
+        for row in response.json().get("rows") or []:
+            if (row.get("ticker") or "").strip().upper() == symbol:
+                return row
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 @app.get("/api/candles")
 async def candles(
     request: Request,
@@ -151,22 +364,54 @@ async def candles(
 ):
     # The upstream end is inclusive. Discard the boundary bar, if still present.
     boundary = (before or "").replace("T", " ")
-    history = await upstream(
+    history_task = upstream(
         request, f"{MARKET_DATA_URL}/market-data/prices/history",
         ticker=ticker, timeframe=timeframe, end=boundary,
         limit=limit + 1 + bool(boundary), sort_dir="desc",
     )
+    if not boundary and timeframe in ("D", "W"):
+        extra_tasks = [
+            fetch_optional_hourly(request, ticker),
+            fetch_optional_quote(request, ticker),
+        ]
+        if timeframe == "W":
+            extra_tasks.append(fetch_optional_daily(request, ticker))
+        results = await asyncio.gather(history_task, *extra_tasks)
+        history = results[0]
+        hourly_rows = results[1]
+        quote = results[2]
+        daily_rows = results[3] if timeframe == "W" else []
+    else:
+        history = await history_task
+        hourly_rows, quote, daily_rows = [], None, []
+
     rows = history["rows"]
     if boundary:
         rows = [row for row in rows if row["datetime"].replace("T", " ") < boundary]
     has_more = len(rows) > limit
     selected = rows[:limit]
+    bars = [
+        [row["datetime"], row["open"], row["high"], row["low"], row["close"]]
+        for row in reversed(selected)
+    ]
+
+    provisional: dict[str, str] | None = None
+    if not boundary and timeframe in ("D", "W"):
+        last_date = parse_iso_date(bars[-1][0]) if bars else None
+        built = (
+            build_provisional_daily(last_date, hourly_rows, quote)
+            if timeframe == "D"
+            else build_provisional_weekly(last_date, daily_rows, hourly_rows, quote)
+        )
+        if built is not None:
+            bar, source = built
+            bars.append(bar)
+            provisional = {"datetime": bar[0], "source": source}
+
     return {
-        "candles": [
-            [row["datetime"], row["open"], row["high"], row["low"], row["close"]]
-            for row in reversed(selected)
-        ],
+        "candles": bars,
         "before": selected[-1]["datetime"] if has_more else None,
+        "provisional": provisional,
     }
 
 
@@ -217,7 +462,10 @@ async def levels(
         )
         response.raise_for_status()
         rows = response.json()["rows"]
-        fields = ("current_price", "price_source", "price_as_of", "data_status")
+        fields = (
+            "current_price", "price_source", "price_as_of", "data_status",
+            "price_session_date", "market_state", "live_open",
+        )
         return {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
 
     async def fallback_fx(use_live_summary: bool) -> dict | None:

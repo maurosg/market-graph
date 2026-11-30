@@ -52,6 +52,15 @@ export function candleTime(key) {
   return Date.parse(key.length === 10 ? key : key.replace(' ', 'T') + 'Z');
 }
 
+export function weeklyBusinessDate(isoDate) {
+  if (typeof isoDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const parsed = new Date(isoDate + 'T00:00:00Z');
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const weekday = (parsed.getUTCDay() + 6) % 7; // Monday = 0 .. Sunday = 6
+  const friday = new Date(parsed.getTime() + (4 - weekday) * 86400000);
+  return friday.toISOString().slice(0, 10);
+}
+
 function nearestIndex(bars, time, timeframe) {
   let lo = 0;
   let hi = bars.length;
@@ -222,6 +231,55 @@ export class CandleChart {
     this.schedule(true);
   }
 
+  applyLiveQuote(quote) {
+    if ((this.timeframe !== 'D' && this.timeframe !== 'W') || !this.bars.length) return false;
+    if (!quote || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
+    const price = Number(quote.current_price);
+    const sessionDate = quote.price_session_date;
+    if (!Number.isFinite(price) || price <= 0 || typeof sessionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
+      return false;
+    }
+    const targetDate = this.timeframe === 'W' ? weeklyBusinessDate(sessionDate) : sessionDate;
+    if (!targetDate) return false;
+    const targetTime = candleTime(targetDate);
+    if (!Number.isFinite(targetTime)) return false;
+
+    const last = this.bars.at(-1);
+    if (last.provisional && last.time === targetTime) {
+      last.close = price;
+      last.high = Math.max(last.high, price);
+      last.low = Math.min(last.low, price);
+      if (last.provisionalSource && !last.provisionalSource.split('+').includes('live')) {
+        last.provisionalSource += '+live';
+      } else if (!last.provisionalSource) {
+        last.provisionalSource = 'live';
+      }
+      this.schedule(true);
+      return true;
+    }
+
+    if (targetTime > last.time) {
+      const liveOpen = Number(quote.live_open);
+      const open = Number.isFinite(liveOpen) && liveOpen > 0 ? liveOpen : price;
+      const wasLatest = Math.abs(this.right - this.latestRight()) < 0.5;
+      this.bars.push({
+        time: targetTime,
+        open,
+        high: Math.max(open, price),
+        low: Math.min(open, price),
+        close: price,
+        provisional: true,
+        provisionalSource: 'live',
+        valid: true,
+      });
+      if (wasLatest) this.right = this.latestRight();
+      this.schedule(true);
+      return true;
+    }
+
+    return false;
+  }
+
   anchor() {
     if (!this.bars.length || Math.abs(this.right - this.latestRight()) < 0.5) return null;
     const x = this.plotWidth / 2;
@@ -366,9 +424,36 @@ export class CandleChart {
       const x = Math.round(this.xAt(index));
       const top = this.yAt(Math.max(bar.open, bar.close));
       const bottom = this.yAt(Math.min(bar.open, bar.close));
-      ctx.fillStyle = bar.close >= bar.open ? this.colors.up : this.colors.down;
-      ctx.fillRect(x, Math.floor(this.yAt(bar.high)), 1, Math.max(1, Math.ceil(this.yAt(bar.low)) - Math.floor(this.yAt(bar.high))));
-      ctx.fillRect(x - Math.floor(bodyWidth / 2), Math.round(top), bodyWidth, Math.max(1, Math.round(bottom) - Math.round(top)));
+      const color = bar.close >= bar.open ? this.colors.up : this.colors.down;
+      const wickTop = Math.floor(this.yAt(bar.high));
+      const wickHeight = Math.max(1, Math.ceil(this.yAt(bar.low)) - wickTop);
+      const bodyX = x - Math.floor(bodyWidth / 2);
+      const bodyY = Math.round(top);
+      const bodyHeight = Math.max(1, Math.round(bottom) - bodyY);
+      if (bar.provisional) {
+        ctx.save();
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.35;
+        ctx.fillRect(x, wickTop, 1, wickHeight);
+        ctx.fillRect(bodyX, bodyY, bodyWidth, bodyHeight);
+        ctx.globalAlpha = 1;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([2, 2]);
+        if (bodyWidth >= 3 && bodyHeight >= 2) {
+          ctx.strokeRect(bodyX + 0.5, bodyY + 0.5, bodyWidth - 1, bodyHeight - 1);
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, wickTop);
+          ctx.lineTo(x + 0.5, wickTop + wickHeight);
+          ctx.stroke();
+        }
+        ctx.restore();
+      } else {
+        ctx.fillStyle = color;
+        ctx.fillRect(x, wickTop, 1, wickHeight);
+        ctx.fillRect(bodyX, bodyY, bodyWidth, bodyHeight);
+      }
     }
     if (this.levelsVisible) {
       const styles = this.resolvedLineStyles();
