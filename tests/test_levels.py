@@ -144,3 +144,36 @@ class WatchlistTest(GraphTestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.content[:8], b'\x89PNG\r\n\x1a\n')
                 self.assertEqual(struct.unpack('>II', response.content[16:24]), (size, size))
+
+    def test_tickers_include_active_long_position_brokers(self):
+        def handler(request):
+            if request.url.path == '/tickers':
+                return httpx.Response(200, json={
+                    'total': 2,
+                    'rows': [
+                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD'},
+                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR'},
+                    ],
+                })
+            if request.url.path == '/config/note':
+                return httpx.Response(200, json={'payload': {'note_statuses': {'Acquistato': {'order': 1}}}})
+            if request.url.path == '/long-positions':
+                return httpx.Response(200, json={
+                    'total': 1,
+                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Directa, IBKR'}],
+                })
+            return httpx.Response(404)
+
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                response = client.get('/api/tickers')
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+        self.assertEqual(response.status_code, 200)
+        by_ticker = {row['ticker']: row for row in response.json()['tickers']}
+        self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
+        self.assertEqual(by_ticker['ENI.MI']['brokers'], [])

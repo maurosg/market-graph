@@ -89,3 +89,26 @@ test('fitting overlays includes all levels without changing time viewport; hidde
   chart.fitLevels();
   assert.equal(chart.manualRange, null);
 });
+
+test('disabling auto scale locks range and allows free 2D mouse panning', () => {
+  const states = [];
+  const chart = atLatest();
+  chart.onAutoScaleChange = enabled => states.push(enabled);
+  chart.point = event => event;
+  assert.equal(chart.isAutoScale(), true);
+
+  chart.setAutoScale(false);
+  assert.equal(chart.isAutoScale(), false);
+  assert.deepEqual(chart.manualRange, { min: 5, max: 105 });
+
+  // Dragging down 50px on a 500px plot with 100 span increases min and max by +10.
+  chart.drag = { id: 1, x: 400, y: 250 };
+  chart.pointerMove({ x: 330, y: 300, pointerId: 1, isPrimary: true });
+  assert.deepEqual(chart.manualRange, { min: 15, max: 115 });
+  assert.equal(chart.drag.y, 300);
+
+  chart.setAutoScale(true);
+  assert.equal(chart.isAutoScale(), true);
+  assert.equal(chart.manualRange, null);
+  assert.deepEqual(states, [false, true]);
+});

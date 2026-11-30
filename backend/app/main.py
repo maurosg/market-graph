@@ -60,11 +60,44 @@ def version():
     return {"service": SERVICE, "release": os.getenv("RELEASE_ID", "local")}
 
 
+async def active_brokers_by_ticker(request: Request) -> dict[str, list[str]]:
+    """Read active Long Position brokers per ticker; never fail /api/tickers on outage."""
+    brokers: dict[str, set[str]] = {}
+    offset = 0
+    try:
+        while offset < 10000:
+            payload = await upstream(
+                request,
+                f"{LONG_POSITION_URL}/long-positions",
+                active="true",
+                limit=1000,
+                offset=offset,
+            )
+            for row in payload.get("rows", []):
+                if not row.get("active"):
+                    continue
+                symbol = str(row.get("ticker") or "").strip().upper()
+                raw_broker = str(row.get("broker") or "")
+                if not symbol or not raw_broker:
+                    continue
+                for part in raw_broker.split(","):
+                    name = part.strip()
+                    if name:
+                        brokers.setdefault(symbol, set()).add(name)
+            offset += 1000
+            if offset >= int(payload.get("total") or 0):
+                break
+    except (HTTPException, ValueError, TypeError, KeyError):
+        return {}
+    return {symbol: sorted(values, key=str.casefold) for symbol, values in brokers.items()}
+
+
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config = await asyncio.gather(
+    first, config, brokers = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
+        active_brokers_by_ticker(request),
     )
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
@@ -83,11 +116,13 @@ async def tickers(request: Request):
         if status and key not in canonical:
             extra_states.add(status)
             canonical[key] = status
+        symbol = row["ticker"]
         items.append({
-            "ticker": row["ticker"],
+            "ticker": symbol,
             "name": row.get("shortName") or "",
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
+            "brokers": brokers.get(symbol.strip().upper(), []),
         })
     return {"statuses": states + sorted(extra_states, key=str.casefold), "tickers": items}
 

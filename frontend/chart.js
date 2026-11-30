@@ -62,7 +62,7 @@ function niceStep(span, count) {
 }
 
 export class CandleChart {
-  constructor(container, plot, overlay, { onHover, onNearStart }) {
+  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange }) {
     this.container = container;
     this.plot = plot;
     this.overlay = overlay;
@@ -70,6 +70,7 @@ export class CandleChart {
     this.cursorCtx = overlay.getContext('2d');
     this.onHover = onHover;
     this.onNearStart = onNearStart;
+    this.onAutoScaleChange = onAutoScaleChange;
     this.colors = { ...COLORS };
     this.bars = [];
     this.levels = [];
@@ -93,11 +94,24 @@ export class CandleChart {
     });
     container.addEventListener('dblclick', event => {
       if (this.point(event).x >= this.plotWidth) {
-        this.manualRange = null;
-        this.schedule(true);
+        this.setAutoScale(true);
       }
     });
     this.resize();
+  }
+
+  isAutoScale() {
+    return !this.manualRange;
+  }
+
+  setAutoScale(enabled) {
+    if (enabled) {
+      this.manualRange = null;
+    } else if (!this.manualRange && this.range) {
+      this.manualRange = { ...this.range };
+    }
+    this.onAutoScaleChange?.(this.isAutoScale());
+    this.schedule(true);
   }
 
   setTheme() {
@@ -145,6 +159,7 @@ export class CandleChart {
     this.drag = null;
     this.wheels.length = 0;
     this.container.style.cursor = '';
+    this.onAutoScaleChange?.(true);
     this.schedule(true);
   }
 
@@ -165,6 +180,7 @@ export class CandleChart {
     const max = Math.max(...candles.map(bar => bar.high), ...prices);
     const padding = Math.max((max - min) * 0.05, max * 0.00001);
     this.manualRange = { min: min - padding, max: max + padding };
+    this.onAutoScaleChange?.(false);
     this.schedule(true);
   }
 
@@ -220,6 +236,7 @@ export class CandleChart {
         const span = (max - min) * Math.exp(delta * 0.0022);
         if (span > Math.max(Math.abs(price) * 1e-10, 1e-12) && span < Math.max(1, Math.abs(price)) * 1e8) {
           this.manualRange = { min: price - span * fraction, max: price + span * (1 - fraction) };
+          this.onAutoScaleChange?.(false);
         }
       } else {
         const index = this.indexAt(x);
@@ -234,7 +251,7 @@ export class CandleChart {
   pointerDown(event) {
     const { x, y } = this.point(event);
     if (!this.bars.length || event.button !== 0 || !event.isPrimary || x >= this.plotWidth || y >= this.plotHeight) return;
-    this.drag = { id: event.pointerId, x };
+    this.drag = { id: event.pointerId, x, y };
     this.container.setPointerCapture(event.pointerId);
     this.container.style.cursor = 'grabbing';
     this.hover = null;
@@ -248,6 +265,15 @@ export class CandleChart {
       this.right += (this.drag.x - point.x) / this.spacing;
       this.drag.x = point.x;
       this.clampRight();
+      if (this.manualRange && this.plotHeight > 0 && Number.isFinite(this.drag.y)) {
+        const span = this.manualRange.max - this.manualRange.min;
+        const deltaPrice = ((point.y - this.drag.y) / this.plotHeight) * span;
+        this.manualRange = {
+          min: this.manualRange.min + deltaPrice,
+          max: this.manualRange.max + deltaPrice,
+        };
+      }
+      this.drag.y = point.y;
       this.schedule(true);
       return;
     }

@@ -6,6 +6,8 @@ import { WatchlistPrices } from './watchlist.js';
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
+const brokerFilter = byId('broker-filter');
+const autoScaleButton = byId('toggle-auto-scale');
 const timeframeButtons = document.querySelectorAll('[data-timeframe]');
 const dateFormats = {
   date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
@@ -18,6 +20,8 @@ const MAX_CACHED_SERIES = 12;
 const cache = new Map();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
+const ALL_BROKERS = '__all__';
+const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
 
 let saved = {};
 try {
@@ -33,9 +37,21 @@ let loadController;
 let requestedAnchor;
 let hoverBar;
 
+function syncAutoScale(enabled) {
+  autoScaleButton.setAttribute('aria-pressed', String(enabled));
+  autoScaleButton.setAttribute(
+    'aria-label',
+    enabled ? 'Disattiva adattamento automatico del grafico' : 'Attiva adattamento automatico del grafico',
+  );
+  autoScaleButton.title = enabled
+    ? 'Adattamento automatico attivo (clicca per spostare il grafico liberamente)'
+    : 'Adattamento automatico disattivo (trascina il grafico liberamente; clicca per riattivare)';
+}
+
 const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onHover: showCandle,
   onNearStart: loadOlder,
+  onAutoScaleChange: syncAutoScale,
 });
 
 const positionLevels = new PositionLevels(chart);
@@ -45,7 +61,7 @@ const watchlistPrices = new WatchlistPrices(tickerList);
 function remember() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      timeframe, status: statusFilter.value, ticker: selected?.ticker,
+      timeframe, status: statusFilter.value, broker: brokerFilter.value, ticker: selected?.ticker,
     }));
   } catch {
     // Storage is optional.
@@ -190,7 +206,11 @@ async function loadOlder(retry = false) {
 
 function applyStatus(preferredTicker) {
   const status = statusFilter.value;
-  const visible = status === ALL_STATUSES ? tickers : tickers.filter(item => item.status === status);
+  const broker = brokerFilter.value;
+  const visible = tickers.filter(item =>
+    (status === ALL_STATUSES || item.status === status) &&
+    (broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === broker.toLowerCase())),
+  );
   const next = visible.find(item => item.ticker === preferredTicker) ?? visible[0];
   const fragment = document.createDocumentFragment();
   for (const item of visible) {
@@ -217,7 +237,7 @@ function applyStatus(preferredTicker) {
   if (!tickers.length) {
     showMessage('ticker', 'L’anagrafica Market è vuota.', true);
   } else {
-    showMessage('ticker', visible.length ? '' : 'Nessun ticker per questo stato.');
+    showMessage('ticker', visible.length ? '' : 'Nessun ticker per i filtri selezionati.');
   }
   if (next !== selected || !active) {
     selected = next;
@@ -242,7 +262,9 @@ async function loadTickers() {
     );
     statusFilter.value = [saved.status, 'Acquistato'].find(status => status === ALL_STATUSES || populated.has(status))
       ?? ALL_STATUSES;
+    brokerFilter.value = BROKER_OPTIONS.includes(saved.broker) ? saved.broker : ALL_BROKERS;
     statusFilter.disabled = !tickers.length;
+    brokerFilter.disabled = !tickers.length;
     applyStatus(selected?.ticker ?? saved.ticker);
     tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
   } catch {
@@ -262,6 +284,8 @@ tickerList.addEventListener('click', event => {
   selectSeries();
 });
 statusFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+brokerFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+autoScaleButton.addEventListener('click', () => chart.setAutoScale(!chart.isAutoScale()));
 timeframeButtons.forEach(button => button.addEventListener('click', () => {
   if (timeframe === button.dataset.timeframe) return;
   const anchor = active ? chart.anchor() : requestedAnchor;
