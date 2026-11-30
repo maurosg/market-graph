@@ -1,0 +1,366 @@
+const AXIS_WIDTH = 88;
+const TIME_HEIGHT = 29;
+const DEFAULT_SPACING = 7;
+const MIN_SPACING = 1.6;
+const MAX_SPACING = 48;
+const RIGHT_MARGIN = 28;
+const FONT = '12px "Segoe UI", system-ui, sans-serif';
+const COLORS = {
+  grid: '#edf1f5', border: '#dce4ed', text: '#506277',
+  up: '#008477', down: '#cb4d59', crosshair: '#71859a', label: '#243447',
+};
+const priceFormats = new Map();
+
+const formatPrice = (value, digits) => {
+  if (!priceFormats.has(digits)) {
+    priceFormats.set(digits, new Intl.NumberFormat('it-IT', {
+      minimumFractionDigits: digits, maximumFractionDigits: digits,
+    }));
+  }
+  return priceFormats.get(digits).format(value);
+};
+
+const formatters = {
+  date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
+  hour: new Intl.DateTimeFormat('it-IT', {
+    dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome',
+  }),
+  dayTick: new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', timeZone: 'UTC' }),
+  monthTick: new Intl.DateTimeFormat('it-IT', { month: 'short', year: '2-digit', timeZone: 'UTC' }),
+  hourTick: new Intl.DateTimeFormat('it-IT', {
+    day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Rome',
+  }),
+  hourDayTick: new Intl.DateTimeFormat('it-IT', {
+    day: 'numeric', month: 'short', timeZone: 'Europe/Rome',
+  }),
+};
+
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+// D/W retain market-date labels. Market Data stores modern H timestamps in UTC.
+export function candleTime(key) {
+  return Date.parse(key.length === 10 ? key : key.replace(' ', 'T') + 'Z');
+}
+
+function nearestIndex(bars, time, timeframe) {
+  let lo = 0;
+  let hi = bars.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (bars[mid].time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  if (timeframe === 'W' && lo < bars.length && bars[lo].time - time < 7 * 86400000) return lo;
+  if (lo === bars.length || (lo > 0 && time - bars[lo - 1].time <= bars[lo].time - time)) return lo - 1;
+  return lo;
+}
+
+function niceStep(span, count) {
+  const rough = span / count;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  return ([1, 2, 2.5, 5, 10].find(step => step * magnitude >= rough) ?? 10) * magnitude;
+}
+
+export class CandleChart {
+  constructor(container, plot, overlay, { onHover, onNearStart }) {
+    this.container = container;
+    this.plot = plot;
+    this.overlay = overlay;
+    this.ctx = plot.getContext('2d', { alpha: false });
+    this.cursorCtx = overlay.getContext('2d');
+    this.onHover = onHover;
+    this.onNearStart = onNearStart;
+    this.bars = [];
+    this.spacing = DEFAULT_SPACING;
+    this.right = 0;
+    this.frame = 0;
+    this.wheels = [];
+
+    new ResizeObserver(() => this.resize()).observe(container);
+    window.addEventListener('resize', () => this.resize());
+    container.addEventListener('wheel', event => this.wheel(event), { passive: false });
+    container.addEventListener('pointerdown', event => this.pointerDown(event));
+    container.addEventListener('pointermove', event => this.pointerMove(event));
+    for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      container.addEventListener(event, () => this.pointerUp());
+    }
+    container.addEventListener('pointerleave', () => {
+      this.hover = null;
+      this.schedule();
+    });
+    container.addEventListener('dblclick', event => {
+      if (this.point(event).x >= this.plotWidth) {
+        this.manualRange = null;
+        this.schedule(true);
+      }
+    });
+    this.resize();
+  }
+
+  resize() {
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    const ratio = window.devicePixelRatio || 1;
+    if (width === this.width && height === this.height && ratio === this.ratio) return;
+    this.width = width;
+    this.height = height;
+    this.ratio = ratio;
+    this.plotWidth = Math.max(0, width - AXIS_WIDTH);
+    this.plotHeight = Math.max(0, height - TIME_HEIGHT);
+    for (const [canvas, context] of [[this.plot, this.ctx], [this.overlay, this.cursorCtx]]) {
+      canvas.width = Math.round(width * ratio);
+      canvas.height = Math.round(height * ratio);
+      context.setTransform(width ? canvas.width / width : 1, 0, 0, height ? canvas.height / height : 1, 0, 0);
+      context.font = FONT;
+    }
+    this.schedule(true);
+  }
+
+  setSeries(bars, timeframe, anchor = null) {
+    this.bars = bars;
+    this.timeframe = timeframe;
+    this.spacing = DEFAULT_SPACING;
+    const latest = bars.length - 1;
+    const at = anchor && bars.length && anchor.time >= bars[0].time && anchor.time <= bars[latest].time
+      ? nearestIndex(bars, anchor.time, timeframe) : latest;
+    const offset = at === latest ? RIGHT_MARGIN : (1 - anchor.fraction) * this.plotWidth;
+    this.right = at + offset / this.spacing;
+    this.manualRange = null;
+    this.range = null;
+    this.hover = null;
+    this.drag = null;
+    this.wheels.length = 0;
+    this.container.style.cursor = '';
+    this.schedule(true);
+  }
+
+  prepend(bars) {
+    const added = bars.length - this.bars.length;
+    this.bars = bars;
+    this.right += added;
+    this.schedule(true);
+  }
+
+  anchor() {
+    if (!this.bars.length || Math.abs(this.right - this.latestRight()) < 0.5) return null;
+    const x = this.plotWidth / 2;
+    return { time: this.bars[this.barAt(x)].time, fraction: 0.5 };
+  }
+
+  point(event) {
+    const bounds = this.container.getBoundingClientRect();
+    return { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+  }
+
+  indexAt(x) { return this.right + (x - this.plotWidth) / this.spacing; }
+  xAt(index) { return this.plotWidth + (index - this.right) * this.spacing; }
+  barAt(x) { return clamp(Math.round(this.indexAt(x)), 0, this.bars.length - 1); }
+  latestRight() { return this.bars.length - 1 + RIGHT_MARGIN / this.spacing; }
+  clampRight() {
+    const earliest = Math.min(this.latestRight(), this.plotWidth / this.spacing - 0.5);
+    // Allow room on the right so zooming out can keep a bar under the pointer.
+    const latest = this.bars.length - 1 + Math.max(RIGHT_MARGIN, this.plotWidth - RIGHT_MARGIN) / this.spacing;
+    this.right = clamp(this.right, earliest, latest);
+  }
+
+  wheel(event) {
+    if (!this.bars.length || event.ctrlKey) return;
+    const { x, y } = this.point(event);
+    if (y >= this.plotHeight) return;
+    event.preventDefault();
+    const vertical = x >= this.plotWidth;
+    const delta = vertical ? event.deltaY : (event.deltaY || event.deltaX);
+    if (!delta) return;
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.plotHeight : 1;
+    this.wheels.push({ vertical, x, y, delta: clamp(delta * unit, -220, 220) });
+    this.schedule(true);
+  }
+
+  applyWheels() {
+    for (const { vertical, x, y, delta } of this.wheels) {
+      if (vertical) {
+        if (!this.range) continue;
+        const { min, max } = this.manualRange ?? this.range;
+        const fraction = clamp(1 - y / this.plotHeight, 0, 1);
+        const price = min + (max - min) * fraction;
+        const span = (max - min) * Math.exp(delta * 0.0022);
+        if (span > Math.max(Math.abs(price) * 1e-10, 1e-12) && span < Math.max(1, Math.abs(price)) * 1e8) {
+          this.manualRange = { min: price - span * fraction, max: price + span * (1 - fraction) };
+        }
+      } else {
+        const index = this.indexAt(x);
+        this.spacing = clamp(this.spacing * Math.exp(-delta * 0.0022), MIN_SPACING, MAX_SPACING);
+        this.right = index + (this.plotWidth - x) / this.spacing;
+        this.clampRight();
+      }
+    }
+    this.wheels.length = 0;
+  }
+
+  pointerDown(event) {
+    const { x, y } = this.point(event);
+    if (!this.bars.length || event.button !== 0 || !event.isPrimary || x >= this.plotWidth || y >= this.plotHeight) return;
+    this.drag = { id: event.pointerId, x };
+    this.container.setPointerCapture(event.pointerId);
+    this.container.style.cursor = 'grabbing';
+    this.hover = null;
+    this.schedule();
+  }
+
+  pointerMove(event) {
+    if (!this.bars.length || !event.isPrimary) return;
+    const point = this.point(event);
+    if (this.drag?.id === event.pointerId) {
+      this.right += (this.drag.x - point.x) / this.spacing;
+      this.drag.x = point.x;
+      this.clampRight();
+      this.schedule(true);
+      return;
+    }
+    const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
+    this.hover = inPlot ? point : null;
+    this.container.style.cursor = inPlot ? 'crosshair' : point.y < this.plotHeight ? 'ns-resize' : '';
+    this.schedule();
+  }
+
+  pointerUp() {
+    if (!this.drag) return;
+    this.drag = null;
+    this.container.style.cursor = '';
+  }
+
+  schedule(redraw = false) {
+    this.dirty ||= redraw;
+    if (!this.frame) this.frame = requestAnimationFrame(() => this.render());
+  }
+
+  render() {
+    this.frame = 0;
+    if (!this.plotWidth || !this.plotHeight) return;
+    if (this.dirty) {
+      this.dirty = false;
+      this.applyWheels();
+      this.clampRight();
+      this.drawPlot();
+    }
+    this.drawCursor();
+  }
+
+  drawPlot() {
+    const { ctx, width, height, plotWidth, plotHeight, bars } = this;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    if (!bars.length) return;
+
+    const first = clamp(Math.floor(this.indexAt(0)), 0, bars.length - 1);
+    const last = clamp(Math.ceil(this.indexAt(plotWidth)), first, bars.length - 1);
+    let low = Infinity;
+    let high = -Infinity;
+    for (let index = first; index <= last; index += 1) {
+      low = Math.min(low, bars[index].low);
+      high = Math.max(high, bars[index].high);
+    }
+    const padding = Math.max((high - low) * 0.09, Math.max(Math.abs(low), Math.abs(high)) * 0.00001, 1e-10);
+    this.range = this.manualRange ?? { min: low - padding, max: high + padding };
+    this.drawAxes(first, last);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, plotWidth, plotHeight);
+    ctx.clip();
+    const bodyWidth = Math.max(1, Math.floor(this.spacing * 0.72));
+    for (let index = first; index <= last; index += 1) {
+      const bar = bars[index];
+      const x = Math.round(this.xAt(index));
+      const top = this.yAt(Math.max(bar.open, bar.close));
+      const bottom = this.yAt(Math.min(bar.open, bar.close));
+      ctx.fillStyle = bar.close >= bar.open ? COLORS.up : COLORS.down;
+      ctx.fillRect(x, Math.floor(this.yAt(bar.high)), 1, Math.max(1, Math.ceil(this.yAt(bar.low)) - Math.floor(this.yAt(bar.high))));
+      ctx.fillRect(x - Math.floor(bodyWidth / 2), Math.round(top), bodyWidth, Math.max(1, Math.round(bottom) - Math.round(top)));
+    }
+    ctx.restore();
+    if (first < 65) this.onNearStart();
+  }
+
+  yAt(price) {
+    return (this.range.max - price) / (this.range.max - this.range.min) * this.plotHeight;
+  }
+
+  drawAxes(first, last) {
+    const { ctx, plotWidth, plotHeight, range, bars } = this;
+    const step = niceStep(range.max - range.min, Math.max(2, Math.floor(plotHeight / 51)));
+    const digits = clamp(Math.ceil(-Math.log10(step)), 0, 12);
+    const scaled = step * 10 ** digits;
+    this.digits = Math.min(12, digits + (Math.abs(scaled - Math.round(scaled)) > 1e-7 ? 1 : 0));
+    const firstTick = Math.ceil(range.min / step);
+    const lastTick = Math.floor(range.max / step);
+    ctx.textBaseline = 'middle';
+    for (let tick = firstTick; tick <= lastTick; tick += 1) {
+      const price = tick * step;
+      const y = Math.round(this.yAt(price));
+      if (y < 8 || y > plotHeight - 8) continue;
+      ctx.fillStyle = COLORS.grid;
+      ctx.fillRect(0, y, plotWidth, 1);
+      ctx.fillStyle = COLORS.text;
+      ctx.fillText(formatPrice(price, this.digits), plotWidth + 8, y);
+    }
+
+    const hop = Math.ceil(110 / this.spacing);
+    const formatter = this.timeframe === 'H'
+      ? (hop < 15 ? formatters.hourTick : formatters.hourDayTick)
+      : (hop < 21 && this.timeframe === 'D' ? formatters.dayTick : formatters.monthTick);
+    let previousLabel = '';
+    ctx.textAlign = 'center';
+    const tickOffset = (bars.length - 1) % hop;
+    for (let index = Math.ceil((first - tickOffset) / hop) * hop + tickOffset; index <= last; index += hop) {
+      const x = Math.round(this.xAt(index));
+      const label = formatter.format(bars[index].time);
+      if (x < 50 || x > plotWidth - 48 || previousLabel === label) continue;
+      previousLabel = label;
+      ctx.fillStyle = COLORS.grid;
+      ctx.fillRect(x, 0, 1, plotHeight);
+      ctx.fillStyle = COLORS.text;
+      ctx.fillText(label, x, plotHeight + TIME_HEIGHT / 2);
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = COLORS.border;
+    ctx.fillRect(plotWidth, 0, 1, plotHeight);
+    ctx.fillRect(0, plotHeight, this.width, 1);
+  }
+
+  drawCursor() {
+    const { cursorCtx: ctx, plotWidth, plotHeight, hover, bars } = this;
+    ctx.clearRect(0, 0, this.width, this.height);
+    const index = hover && bars.length && this.range ? Math.round(this.indexAt(hover.x)) : -1;
+    if (index < 0 || index >= bars.length || hover.x >= plotWidth || hover.y >= plotHeight) {
+      this.onHover(bars.at(-1));
+      return;
+    }
+    const bar = bars[index];
+    this.onHover(bar);
+    const x = Math.round(this.xAt(index));
+    const y = Math.round(hover.y);
+    ctx.strokeStyle = COLORS.crosshair;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(x + 0.5, 0);
+    ctx.lineTo(x + 0.5, plotHeight);
+    ctx.moveTo(0, y + 0.5);
+    ctx.lineTo(plotWidth, y + 0.5);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const time = (this.timeframe === 'H' ? formatters.hour : formatters.date).format(bar.time);
+    const labelWidth = ctx.measureText(time).width + 16;
+    const left = clamp(x - labelWidth / 2, 0, Math.max(0, plotWidth - labelWidth));
+    const labelY = clamp(y - 10, 0, plotHeight - 20);
+    ctx.fillStyle = COLORS.label;
+    ctx.fillRect(left, plotHeight + 1, labelWidth, TIME_HEIGHT - 1);
+    ctx.fillRect(plotWidth + 1, labelY, AXIS_WIDTH - 1, 20);
+    ctx.fillStyle = '#fff';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(time, left + 8, plotHeight + TIME_HEIGHT / 2);
+    const price = this.range.max - (this.range.max - this.range.min) * y / plotHeight;
+    ctx.fillText(formatPrice(price, this.digits), plotWidth + 8, labelY + 10);
+  }
+}

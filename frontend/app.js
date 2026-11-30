@@ -1,0 +1,267 @@
+import { CandleChart, candleTime } from './chart.js';
+
+const byId = id => document.getElementById(id);
+const tickerList = byId('ticker-list');
+const statusFilter = byId('status-filter');
+const timeframeButtons = document.querySelectorAll('[data-timeframe]');
+const dateFormats = {
+  date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
+  hour: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome' }),
+};
+const numberFormat = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 10 });
+const collator = new Intl.Collator('it');
+const CACHE_AGE = 120_000;
+const MAX_CACHED_SERIES = 12;
+const cache = new Map();
+const STORAGE_KEY = 'market-graph.selection';
+const ALL_STATUSES = '__all__';
+
+let saved = {};
+try {
+  saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
+} catch {
+  // The chart remains usable when storage is unavailable.
+}
+let timeframe = ['H', 'D', 'W'].includes(saved.timeframe) ? saved.timeframe : 'D';
+let tickers = [];
+let selected;
+let active;
+let loadController;
+let requestedAnchor;
+let hoverBar;
+
+const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
+  onHover: showCandle,
+  onNearStart: loadOlder,
+});
+
+function remember() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      timeframe, status: statusFilter.value, ticker: selected?.ticker,
+    }));
+  } catch {
+    // Storage is optional.
+  }
+}
+
+function showCandle(bar) {
+  if (bar === hoverBar) return;
+  hoverBar = bar;
+  const details = byId('candle-details');
+  if (!bar) {
+    details.textContent = '';
+    return;
+  }
+  const date = (timeframe === 'H' ? dateFormats.hour : dateFormats.date).format(bar.time);
+  const values = [['A', bar.open], ['M', bar.high], ['m', bar.low], ['C', bar.close]];
+  details.textContent = date + '  ·  ' + values.map(([label, value]) => label + ' ' + numberFormat.format(value)).join('   ');
+  details.title = 'Apertura, massimo, minimo e chiusura';
+}
+
+function showMessage(area, message = '', retry = false) {
+  byId(area + '-status').textContent = message;
+  byId('retry-' + area).hidden = !retry;
+  const wrapper = byId(area + '-message');
+  if (wrapper) wrapper.hidden = !message;
+}
+
+function displayTimeframe() {
+  timeframeButtons.forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.timeframe === timeframe));
+  });
+  byId('chart-unit').textContent = [selected?.currency, timeframe === 'H' ? 'Europe/Rome' : '']
+    .filter(Boolean).join(' · ');
+}
+
+async function getJson(path, signal) {
+  const response = await fetch(path, { signal, headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  return response.json();
+}
+
+async function getCandles(ticker, interval, signal, before, limit) {
+  const params = new URLSearchParams({ ticker, timeframe: interval, limit: String(limit) });
+  if (before) params.set('before', before);
+  const payload = await getJson('/api/candles?' + params, signal);
+  const bars = payload.candles.map(([key, open, high, low, close]) => ({
+    time: candleTime(key),
+    open: Number(open),
+    high: Number(high),
+    low: Number(low),
+    close: Number(close),
+    valid: [open, high, low, close].every(value => value != null && value !== ''),
+  })).filter(bar => bar.valid && [bar.time, bar.open, bar.high, bar.low, bar.close].every(Number.isFinite));
+  return { bars, before: payload.before };
+}
+
+function putCache(key, series) {
+  cache.delete(key);
+  cache.set(key, series);
+  if (cache.size > MAX_CACHED_SERIES) cache.delete(cache.keys().next().value);
+}
+
+async function selectSeries(anchor = null) {
+  requestedAnchor = anchor;
+  loadController?.abort();
+  loadController = new AbortController();
+  const { signal } = loadController;
+  const item = selected;
+  const interval = timeframe;
+  active = null;
+  showMessage('history');
+  showCandle(undefined);
+  chart.setSeries([], interval);
+  byId('symbol').textContent = item?.ticker ?? '—';
+  byId('instrument-name').textContent = item?.name ?? '';
+  displayTimeframe();
+  remember();
+
+  if (!item) {
+    const message = tickers.length
+      ? 'Nessun ticker per lo stato selezionato.'
+      : 'Carica un ticker e il relativo storico in Market per visualizzare il grafico.';
+    showMessage('chart', message);
+    return;
+  }
+
+  const key = JSON.stringify([item.ticker, interval]);
+  let series = cache.get(key);
+  try {
+    if (!series || Date.now() - series.loadedAt > CACHE_AGE) {
+      showMessage('chart', 'Caricamento storico…');
+      const page = await getCandles(item.ticker, interval, signal, null, 480);
+      if (signal.aborted) return;
+      series = { ...page, loadedAt: Date.now() };
+      putCache(key, series);
+    }
+    if (anchor && series.before && !(series.bars[0]?.time <= anchor.time)) {
+      showMessage('chart', 'Caricamento della data selezionata…');
+      while (series.before && !(series.bars[0]?.time <= anchor.time)) {
+        const page = await getCandles(item.ticker, interval, signal, series.before, 3000);
+        if (signal.aborted) return;
+        mergePage(series, page);
+      }
+    }
+    putCache(key, series);
+    active = { item, interval, signal, series, pending: false, failed: false };
+    chart.setSeries(series.bars, interval, anchor);
+    showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');
+  } catch {
+    if (!signal.aborted) showMessage('chart', 'Impossibile caricare lo storico.', true);
+  }
+}
+
+function mergePage(series, page) {
+  const first = series.bars[0]?.time ?? Infinity;
+  series.bars = [...page.bars.filter(bar => bar.time < first), ...series.bars];
+  series.before = page.before === series.before ? null : page.before;
+}
+
+async function loadOlder(retry = false) {
+  const request = active;
+  if (!request || !request.series.before || request.pending || (request.failed && !retry)) return;
+  const { item, interval, signal, series } = request;
+  request.pending = true;
+  request.failed = false;
+  showMessage('history', 'Caricamento candele precedenti…');
+  try {
+    const page = await getCandles(item.ticker, interval, signal, series.before, 900);
+    if (signal.aborted) return;
+    mergePage(series, page);
+    chart.prepend(series.bars);
+    showMessage('history');
+  } catch {
+    if (signal.aborted) return;
+    request.failed = true;
+    showMessage('history', 'Impossibile caricare le candele precedenti.', true);
+  } finally {
+    request.pending = false;
+  }
+}
+
+function applyStatus(preferredTicker) {
+  const status = statusFilter.value;
+  const visible = status === ALL_STATUSES ? tickers : tickers.filter(item => item.status === status);
+  const next = visible.find(item => item.ticker === preferredTicker) ?? visible[0];
+  const fragment = document.createDocumentFragment();
+  for (const item of visible) {
+    const row = document.createElement('li');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.dataset.ticker = item.ticker;
+    button.setAttribute('aria-pressed', String(item === next));
+    const symbol = document.createElement('strong');
+    symbol.textContent = item.ticker;
+    button.append(symbol);
+    if (item.name) {
+      const name = document.createElement('span');
+      name.textContent = item.name;
+      button.append(name);
+    }
+    row.append(button);
+    fragment.append(row);
+  }
+  tickerList.replaceChildren(fragment);
+  tickerList.scrollTop = 0;
+  byId('ticker-count').textContent = String(visible.length);
+  if (!tickers.length) {
+    showMessage('ticker', 'L’anagrafica Market è vuota.', true);
+  } else {
+    showMessage('ticker', visible.length ? '' : 'Nessun ticker per questo stato.');
+  }
+  if (next !== selected || !active) {
+    selected = next;
+    selectSeries();
+  } else {
+    remember();
+  }
+}
+
+async function loadTickers() {
+  showMessage('ticker', 'Caricamento ticker…');
+  showMessage('chart', 'Caricamento ticker…');
+  try {
+    const payload = await getJson('/api/tickers');
+    tickers = payload.tickers.sort((a, b) => collator.compare(a.ticker, b.ticker));
+    const statuses = [...payload.statuses];
+    const populated = new Set(tickers.map(item => item.status));
+    if (populated.has('')) statuses.push('');
+    statusFilter.replaceChildren(
+      new Option('Tutti', ALL_STATUSES),
+      ...statuses.map(status => new Option(status || 'Senza stato', status)),
+    );
+    statusFilter.value = [saved.status, 'Acquistato'].find(status => status === ALL_STATUSES || populated.has(status))
+      ?? ALL_STATUSES;
+    statusFilter.disabled = !tickers.length;
+    applyStatus(selected?.ticker ?? saved.ticker);
+    tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
+  } catch {
+    showMessage('ticker', 'Impossibile caricare i ticker.', true);
+    showMessage('chart', 'Elenco ticker non disponibile.');
+  }
+}
+
+tickerList.addEventListener('click', event => {
+  const button = event.target.closest('button[data-ticker]');
+  if (!button || selected?.ticker === button.dataset.ticker) return;
+  const item = tickers.find(row => row.ticker === button.dataset.ticker);
+  if (!item) return;
+  tickerList.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+  button.setAttribute('aria-pressed', 'true');
+  selected = item;
+  selectSeries();
+});
+statusFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+timeframeButtons.forEach(button => button.addEventListener('click', () => {
+  if (timeframe === button.dataset.timeframe) return;
+  const anchor = active ? chart.anchor() : requestedAnchor;
+  timeframe = button.dataset.timeframe;
+  displayTimeframe();
+  if (!statusFilter.disabled) selectSeries(anchor);
+}));
+byId('retry-ticker').addEventListener('click', loadTickers);
+byId('retry-chart').addEventListener('click', () => selectSeries(requestedAnchor));
+byId('retry-history').addEventListener('click', () => loadOlder(true));
+displayTimeframe();
+loadTickers();

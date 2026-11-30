@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111e2d">
+  <title>Market Graph · Zsolver</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">Z</span><h1>Market Graph</h1></div>
+  </header>
+  <main class="workspace">
+    <section class="chart-panel" aria-label="Grafico storico">
+      <header class="toolbar">
+        <div class="instrument">
+          <strong id="symbol">—</strong>
+          <span id="instrument-name"></span>
+        </div>
+        <div class="timeframes" role="group" aria-label="Intervallo delle candele">
+          <button type="button" data-timeframe="H" title="Orario" aria-label="Orario" aria-pressed="false">H</button>
+          <button type="button" data-timeframe="D" title="Giornaliero" aria-label="Giornaliero" aria-pressed="true">D</button>
+          <button type="button" data-timeframe="W" title="Settimanale" aria-label="Settimanale" aria-pressed="false">W</button>
+        </div>
+      </header>
+      <div class="chart-meta">
+        <span id="candle-details"></span><span id="chart-unit"></span>
+      </div>
+      <div class="chart" id="chart">
+        <canvas id="plot" role="img" aria-label="Grafico a candele dello storico prezzi"></canvas>
+        <canvas id="crosshair" aria-hidden="true"></canvas>
+        <div id="chart-message" class="chart-message">
+          <span id="chart-status" role="status">Caricamento ticker…</span>
+          <button id="retry-chart" type="button" hidden>Riprova</button>
+        </div>
+      </div>
+      <footer class="chart-footer">
+        <span id="history-status" role="status"></span>
+        <button id="retry-history" type="button" hidden>Riprova</button>
+      </footer>
+    </section>
+    <aside class="watchlist" aria-labelledby="watchlist-title">
+      <header>
+        <h2 id="watchlist-title">Ticker <span id="ticker-count"></span></h2>
+        <label for="status-filter">Stato</label>
+        <select id="status-filter" disabled><option>Caricamento…</option></select>
+      </header>
+      <div id="ticker-message" class="ticker-message" hidden>
+        <span id="ticker-status" role="status"></span>
+        <button id="retry-ticker" type="button" hidden>Riprova</button>
+      </div>
+      <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
+    </aside>
+  </main>
+</body>
+</html>

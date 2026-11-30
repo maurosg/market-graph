@@ -1,0 +1,34 @@
+name: market-graph
+
+services:
+  backend:
+    image: zsolver-market-graph:${RELEASE_ID:-local}
+    build: .
+    ports: ["127.0.0.1:18140:8000"]
+    restart: always
+    environment:
+      ACCESS_MODE: cloudflare
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:?Set the Cloudflare Access team hostname}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:?Set the Market Graph application AUD}
+      TICKER_SERVICE_URL: ${TICKER_SERVICE_URL:-http://ticker-router:8002}
+      CONFIG_SERVICE_URL: ${CONFIG_SERVICE_URL:-http://config-router:8001}
+      MARKET_DATA_SERVICE_URL: ${MARKET_DATA_SERVICE_URL:-http://market-data-router:8003}
+      RELEASE_ID: ${RELEASE_ID:-local}
+    networks: [market]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    logging:
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  market:
+    external: true
+    name: ${MARKET_NETWORK:-market-dashboard-v2_default}
