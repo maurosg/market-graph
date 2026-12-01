@@ -243,9 +243,9 @@ button:disabled { opacity: .5; cursor: default; }
 .volume-profile-opacity { display: flex; align-items: center; gap: 8px; }
 .volume-profile-opacity input { flex: 1; min-width: 0; max-width: 9rem; }
 .volume-profile-opacity output { min-width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
-.custom-poc-fields select { padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
+.custom-poc-fields :is(select, input[type="date"], input[type="datetime-local"]) { padding: 3px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--surface); }
 #custom-poc-defaults { margin: 12px 0 0; border: 1px solid var(--border); border-radius: 6px; }
-#config-dialog .config-dialog-body { max-height: calc(100dvh - 130px); overflow: auto; }
+#config-dialog .config-dialog-body, #custom-poc-form .config-dialog-body { max-height: calc(100dvh - 130px); overflow: auto; }
 .custom-poc-fields p { margin: 0 0 4px; }
 .custom-poc-row { flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .custom-poc-row:last-child { border-bottom: 0; }

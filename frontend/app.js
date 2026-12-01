@@ -64,7 +64,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onNearStart: loadOlder,
   onAutoScaleChange: syncAutoScale,
 });
-const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true));
+const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), readLatestPocCandle);
 
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
@@ -154,6 +154,25 @@ async function getCandles(ticker, interval, signal, before, limit) {
     valid: [open, high, low, close].every(value => value != null && value !== ''),
   })).filter(bar => bar.valid && [bar.time, bar.open, bar.high, bar.low, bar.close].every(Number.isFinite));
   return { bars, before: payload.before };
+}
+
+async function readLatestPocCandle(item, interval, signal) {
+  const request = active;
+  const displayed = request?.item === item && request.interval === interval;
+  const elapsedHours = displayed ? Math.ceil((Date.now() - request.series.loadedAt) / 3_600_000) : 0;
+  const limit = displayed ? Math.max(2, Math.min(480, elapsedHours + 2)) : 1;
+  const { bars } = await getCandles(item.ticker, interval, signal, null, limit);
+  const latest = bars.at(-1);
+  if (!displayed || signal.aborted || request !== active || !latest) return latest?.time;
+  const { series } = request;
+  const previous = series.bars.at(-1);
+  series.loadedAt = Date.now();
+  if (latest.time > previous.time || (latest.time === previous.time && previous.provisional && !latest.provisional)) {
+    const first = bars[0].time;
+    series.bars = series.bars.filter(bar => bar.time < first).concat(bars);
+    chart.updateLatest(series.bars);
+  }
+  return latest.time;
 }
 
 function putCache(key, series) {

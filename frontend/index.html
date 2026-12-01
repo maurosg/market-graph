@@ -167,6 +167,9 @@
     <form id="custom-poc-form" hidden>
       <div class="config-dialog-body custom-poc-fields">
         <p id="custom-poc-range"></p>
+        <label><span id="custom-poc-start-label">Inizio</span> <input name="start" type="date" required></label>
+        <label><span id="custom-poc-end-label">Fine</span> <input name="end" type="date" required></label>
+        <label><input name="extend_to_latest" type="checkbox"> Estendi all’ultima candela</label>
         <label>Colore <input name="color" type="color"></label>
         <label><input name="progressive" type="checkbox"> POC progressivo</label>
         <label><input name="fixed" type="checkbox"> POC fisso (tratteggiato)</label>

@@ -17,6 +17,7 @@ with sync_playwright() as pw:
     fail = False
     no_position = False
     watchlist_mode = 'open'
+    last_candle = 31
     custom_poc = {
         'id': 'e3729bba-da7a-4bdb-b7a3-4fcee7f70946', 'type': 'custom_poc',
         'timeframe': 'D', 'start': '2026-10-10', 'end': '2026-10-20',
@@ -35,7 +36,11 @@ with sync_playwright() as pw:
                 route.fulfill(status=503, body='unavailable'); return
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
         elif '/api/candles' in path:
-            payload = {'candles': [[f'2026-10-{d:02}', 98+d/10, 103+d/10, 97+d/10, 100+d/10] for d in range(1,32)], 'before': None}
+            days = [f'2026-10-{d:02}' for d in range(1, 32)]
+            if last_candle == 32:
+                days.append('2026-11-01')
+            payload = {'candles': [[day, 98+d/10, 103+d/10, 97+d/10, 100+d/10]
+                                   for d, day in enumerate(days, 1)], 'before': None}
         elif '/api/chart-config?' in path:
             if route.request.method == 'PATCH':
                 poc_saves.append(route.request.post_data_json['custom_poc'])
@@ -77,6 +82,36 @@ with sync_playwright() as pw:
     assert [(poc['start'], poc['end']) for poc in poc_saves] == [('2026-10-08', '2026-10-20')]
     assert poc_saves[0]['color'] == '#7c3aed'
     assert ('2026-10-08', '2026-10-20') in poc_calculations
+    page.get_by_role('button', name='Gestisci POC').click()
+    dialog = page.locator('#custom-poc-dialog')
+    dialog.get_by_role('button', name='Modifica').click()
+    dialog.get_by_label('Inizio', exact=True).fill('2026-10-09')
+    dialog.get_by_label('Fine', exact=True).fill('2026-10-22')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    assert (poc_saves[-1]['start'], poc_saves[-1]['end']) == ('2026-10-09', '2026-10-22')
+    dialog.get_by_role('button', name='Modifica').click()
+    toggle_end = dialog.get_by_label('Estendi all’ultima candela')
+    toggle_end.check()
+    end = dialog.get_by_label('Fine', exact=True)
+    expect(end).to_be_disabled()
+    expect(end).to_have_value('2026-10-31')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    assert poc_saves[-1]['extend_to_latest']
+    dialog.get_by_role('button', name='Modifica').click()
+    last_candle = 32
+    page.clock.fast_forward(60_000)
+    expect(end).to_have_value('2026-11-01')
+    toggle_end.uncheck()
+    expect(end).to_be_enabled()
+    expect(end).to_have_value('2026-11-01')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    assert poc_saves[-1]['end'] == '2026-11-01'
+    assert not poc_saves[-1]['extend_to_latest']
+    assert ('2026-10-09', '2026-11-01') in poc_calculations
+    dialog.get_by_role('button', name='Chiudi gestione POC').click()
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
     page.locator('#show-ticker-names').uncheck()

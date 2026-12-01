@@ -163,8 +163,10 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   chart.colors = {};
   const labels = [];
   const lines = [];
+  const fills = [];
   chart.cursorCtx = {
-    clearRect() {}, fillRect() {}, setLineDash() {}, beginPath() {}, stroke() {},
+    clearRect() {}, setLineDash() {}, beginPath() {}, stroke() {},
+    fillRect(...rect) { fills.push(rect); },
     moveTo(...point) { lines.push(point); }, lineTo(...point) { lines.push(point); },
     measureText() { return { width: 90 }; },
     fillText(...label) { labels.push(label); },
@@ -187,9 +189,10 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   const right = chart.right;
   chart.pointerDown(pointer(handles[0].x, handles[0].y, 'pointerdown'));
   chart.pointerMove(pointer(target, chart.plotHeight + 10, 'pointermove'));
-  labels.length = lines.length = 0;
+  labels.length = lines.length = fills.length = 0;
   chart.drawCursor();
   assert.deepEqual(labels, [dateLabel]);
+  assert.deepEqual(fills[0], [target - chart.spacing / 2, 0, (560 - 545 + 1) * chart.spacing, chart.plotHeight]);
   assert.deepEqual(lines, [[Math.round(target) + 0.5, 0], [Math.round(target) + 0.5, chart.plotHeight]]);
   assert.equal(chart.right, right);
   assert.deepEqual(saves, []);
@@ -203,6 +206,9 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   chart.pointerUp(pointer(target, chart.plotHeight, 'pointercancel'));
   assert.equal(saves.length, 2);
   assert.equal(chart.drag, null);
+  chart.setPocResizeRanges([{ id: 'poc', start, end, extend_to_latest: true }], (...patch) => saves.push(patch));
+  assert.equal(chart.pocHandleAt(handles[1]), undefined);
+  assert.equal(chart.pocHandleAt(handles[0]).edge, 'start');
 });
 
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {

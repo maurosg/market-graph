@@ -639,6 +639,7 @@ class CustomPocOptions(BaseModel):
 class CustomPoc(PocRange, CustomPocOptions):
     type: Literal["custom_poc"] = "custom_poc"
     id: PocId
+    extend_to_latest: bool = False
 
 
 class CustomPocQuery(PocRange):

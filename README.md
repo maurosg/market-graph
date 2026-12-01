@@ -117,3 +117,14 @@ Nel timeframe in cui è stato creato il POC, trascina la maniglia sinistra in
 basso per cambiare l’inizio oppure quella destra per cambiare la fine. La linea
 verticale e la data sull’asse X indicano la candela selezionata. Rilascia per
 salvare e ricalcolare il POC oppure premi Esc per annullare il trascinamento.
+Durante il trascinamento l’area tra le due date è evidenziata come in creazione.
+Puoi anche modificare Inizio e Fine nelle opzioni del singolo POC. In H gli
+orari dei campi sono in UTC, in W ogni data corrisponde al venerdì della sua
+settimana.
+
+**Estendi all’ultima candela** segue l’ultima candela disponibile nel timeframe
+originale del POC. Il grafico mostra un lucchetto sulla fine automatica.
+A pagina visibile la data si aggiorna ogni minuto e al ritorno sulla pagina.
+Disattivando l’opzione, il campo Fine riparte dall’ultima data usata ed è
+nuovamente modificabile. I POC già salvati mantengono la fine fissa per
+impostazione predefinita.
