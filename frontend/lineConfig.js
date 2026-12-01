@@ -25,6 +25,31 @@ const DASH_LABELS = [
 const WIDTH_OPTIONS = [1, 1.5, 2, 2.5, 3, 4];
 const TABLE_LEVEL_KEYS = ['entry', 'stop', 'target', 'reached', 'live'];
 
+export const DEFAULT_CUSTOM_POC_OPTIONS = Object.freeze({
+  color: '#7c3aed', progressive: true, fixed: false, visible: true,
+  show_volume_profile: false, volume_profile_side: 'left',
+});
+
+export function readCustomPocOptions(controls) {
+  return {
+    color: controls.color.value,
+    progressive: controls.progressive.checked,
+    fixed: controls.fixed.checked,
+    visible: controls.visible.checked,
+    show_volume_profile: controls.show_volume_profile.checked,
+    volume_profile_side: controls.volume_profile_side.value,
+  };
+}
+
+export function writeCustomPocOptions(controls, options) {
+  controls.color.value = options.color;
+  controls.progressive.checked = options.progressive;
+  controls.fixed.checked = options.fixed;
+  controls.visible.checked = options.visible;
+  controls.show_volume_profile.checked = options.show_volume_profile;
+  controls.volume_profile_side.value = options.volume_profile_side;
+}
+
 export function resolveLineStyles(customStyles = {}, theme = 'light') {
   const dark = theme === 'dark';
   const resolved = {};
@@ -56,7 +81,7 @@ export function applyTableLevelColors(customStyles = {}) {
   }
 }
 
-export function setupLineConfigDialog(chart) {
+export function setupLineConfigDialog(chart, onCustomPocDefaults) {
   const byId = id => document.getElementById(id);
   const openBtn = byId('config-toggle');
   const dialog = byId('config-dialog');
@@ -64,17 +89,26 @@ export function setupLineConfigDialog(chart) {
   const resetBtn = byId('config-reset');
   const saveBtn = byId('config-save');
   const body = byId('config-lines-body');
+  const defaultControls = byId('custom-poc-defaults')?.elements;
   const status = byId('config-status');
-  if (!openBtn || !dialog || !body) return;
+  if (!openBtn || !dialog || !body || !defaultControls) return;
 
   let savedStyles = {};
   let draftStyles = {};
+  let savedDefaults = DEFAULT_CUSTOM_POC_OPTIONS;
 
   const currentTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 
   function applyStyles(styles) {
     applyTableLevelColors(styles);
     chart.setLineStyles(styles);
+  }
+
+  function applyGlobalConfig(data) {
+    savedStyles = data.line_styles && typeof data.line_styles === 'object' ? data.line_styles : {};
+    draftStyles = structuredClone(savedStyles);
+    savedDefaults = { ...DEFAULT_CUSTOM_POC_OPTIONS, ...data.custom_poc_defaults };
+    applyStyles(savedStyles);
   }
 
   function renderRows() {
@@ -125,14 +159,15 @@ export function setupLineConfigDialog(chart) {
 
   async function loadGlobalConfig() {
     try {
-      const response = await fetch('/api/global-config', { headers: { Accept: 'application/json' } });
+      const response = await fetch('/api/global-config', {
+        headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000),
+      });
       if (!response.ok) return;
-      const data = await response.json();
-      savedStyles = data.line_styles && typeof data.line_styles === 'object' ? data.line_styles : {};
-      draftStyles = structuredClone(savedStyles);
-      applyStyles(savedStyles);
+      applyGlobalConfig(await response.json());
     } catch {
       // Fall back to defaults if unavailable.
+    } finally {
+      onCustomPocDefaults?.(savedDefaults);
     }
   }
 
@@ -143,13 +178,15 @@ export function setupLineConfigDialog(chart) {
       const response = await fetch('/api/global-config', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ schema_version: 1, line_styles: styles }),
+        body: JSON.stringify({
+          schema_version: 1,
+          line_styles: styles,
+          custom_poc_defaults: readCustomPocOptions(defaultControls),
+        }),
       });
       if (!response.ok) throw new Error('HTTP ' + response.status);
-      const data = await response.json();
-      savedStyles = data.line_styles && typeof data.line_styles === 'object' ? data.line_styles : {};
-      draftStyles = structuredClone(savedStyles);
-      applyStyles(savedStyles);
+      applyGlobalConfig(await response.json());
+      onCustomPocDefaults?.(savedDefaults);
       status.textContent = '';
       return true;
     } catch {
@@ -160,10 +197,14 @@ export function setupLineConfigDialog(chart) {
     }
   }
 
-  openBtn.addEventListener('click', () => {
+  const initialLoad = loadGlobalConfig();
+  openBtn.addEventListener('click', async () => {
+    await initialLoad;
+    if (dialog.open) return;
     draftStyles = structuredClone(savedStyles);
     status.textContent = '';
     renderRows();
+    writeCustomPocOptions(defaultControls, savedDefaults);
     dialog.showModal();
   });
 
@@ -183,12 +224,11 @@ export function setupLineConfigDialog(chart) {
     draftStyles = {};
     applyStyles(draftStyles);
     renderRows();
+    writeCustomPocOptions(defaultControls, DEFAULT_CUSTOM_POC_OPTIONS);
     status.textContent = 'Predefiniti ripristinati (premi Salva per confermare).';
   });
 
   saveBtn?.addEventListener('click', async () => {
     if (await persistStyles(draftStyles)) dialog.close();
   });
-
-  loadGlobalConfig();
 }

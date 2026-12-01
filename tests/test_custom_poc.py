@@ -18,35 +18,64 @@ class CustomPocTest(unittest.TestCase):
         second = {**first, "id": str(uuid4()), "start": "2026-10-13"}
         with patch.dict("os.environ", {"GRAPH_DATABASE_URL": ""}), TestClient(graph.app) as client:
             path = "/api/chart-config?ticker=ABC"
-            self.assertEqual(client.put(path, json={"drawings": [{"type": "another-tool"}]}).status_code, 200)
-            for record in (first, second):
-                self.assertEqual(client.patch(path, json={"custom_poc": record}).status_code, 200)
+            self.assertEqual(client.put(path, json={"drawings": [
+                {"type": "another-tool"}, {"type": "custom_poc", **second, "progressive": True},
+            ]}).status_code, 200)
+            client.patch(path, json={"custom_poc": first}).raise_for_status()
             client.patch(path, json={"poc_all": True}).raise_for_status()
             client.patch(path, json={"custom_poc": {
                 **first, "color": "#123456", "progressive": False, "fixed": True, "visible": False,
+                "show_volume_profile": True, "volume_profile_side": "right",
             }}).raise_for_status()
             config = client.get(path).json()
-            other, edited, unchanged = config["drawings"]
+            other, unchanged, edited = config["drawings"]
             self.assertTrue(config["options"]["poc_all"])
             self.assertEqual(other, {"type": "another-tool"})
             self.assertEqual((edited["color"], edited["progressive"], edited["fixed"], edited["visible"]),
                              ("#123456", False, True, False))
             self.assertEqual(unchanged["id"], second["id"])
             self.assertTrue(unchanged["progressive"])
+            self.assertNotIn("show_volume_profile", unchanged)
+            self.assertTrue(edited["show_volume_profile"])
+            self.assertEqual(edited["volume_profile_side"], "right")
             self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
             remaining = client.patch(path, json={"remove_custom_poc": first["id"]}).json()["drawings"]
             self.assertEqual(remaining, [other, unchanged])
+
+    def test_global_custom_defaults_are_additive_and_legacy_updates_preserve_them(self):
+        with patch.dict("os.environ", {"GRAPH_DATABASE_URL": ""}), TestClient(graph.app) as client:
+            path = "/api/global-config"
+            original = client.get(path).json()["custom_poc_defaults"]
+            self.assertEqual(original, {
+                "color": "#7c3aed", "progressive": True, "fixed": False, "visible": True,
+                "show_volume_profile": False, "volume_profile_side": "left",
+            })
+            defaults = {
+                "color": "#123456", "progressive": False, "fixed": True, "visible": False,
+                "show_volume_profile": True, "volume_profile_side": "right",
+            }
+            client.put(path, json={"custom_poc_defaults": defaults}).raise_for_status()
+            client.put(path, json={"line_styles": {"stop": {"color": "#123456"}}}).raise_for_status()
+            saved = client.get(path).json()
+            self.assertEqual(saved["custom_poc_defaults"], defaults)
+            self.assertEqual(saved["line_styles"]["stop"]["color"], "#123456")
+            self.assertEqual(client.put(path, json={"custom_poc_defaults": {"volume_profile_side": "center"}}).status_code, 422)
 
     def test_proxy_expands_week_and_passes_configured_volume_distribution(self):
         def handler(request):
             if request.url.path == "/config/market":
                 return httpx.Response(200, json={"payload": {"volume_profile_distribution": "close"}})
             self.assertEqual(request.url.path, "/market-data/custom-poc")
-            self.assertEqual(dict(request.url.params), {
+            params = dict(request.url.params)
+            include_profile = params.pop("include_volume_profile", None) == "true"
+            self.assertEqual(params, {
                 "ticker": "ABC", "start": "2026-10-12T00:00:00", "stop": "2026-10-19T00:00:00",
                 "timeframe": "D", "progressive": "false", "volume_distribution": "close", "tick_size": "0.01",
             })
-            return httpx.Response(200, json={"points": [], "fixed_price": 123.4})
+            data = {"points": [], "fixed_price": 123.4}
+            if include_profile:
+                data["volume_profile"] = [[123.4, 100]]
+            return httpx.Response(200, json=data)
 
         payload = {"timeframe": "W", "start": "2026-10-16", "end": "2026-10-16",
                    "display_timeframe": "D", "progressive": False, "tick_size": .01}
@@ -61,6 +90,8 @@ class CustomPocTest(unittest.TestCase):
                 self.assertEqual(response.json(), {
                     "start": "2026-10-12", "end": "2026-10-18", "fixed_price": 123.4, "points": [],
                 })
+                with_profile = client.post(path, json={**payload, "include_volume_profile": True}).json()
+                self.assertEqual(with_profile["volume_profile"], [[123.4, 100]])
                 self.assertEqual(client.post(path, json={**payload, "end": "2026-10-09"}).status_code, 422)
             finally:
                 graph.app.state.client = original

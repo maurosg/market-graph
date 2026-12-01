@@ -19,6 +19,31 @@ function atLatest() {
   return chart;
 }
 
+test('custom volume profiles render on their chosen edge and use the POC color', () => {
+  const chart = atLatest();
+  const strokes = [];
+  let path;
+  chart.ctx = {
+    beginPath() { path = []; },
+    moveTo(x, y) { path.push([x, y]); },
+    lineTo(x, y) { path.push([x, y]); },
+    closePath() {},
+    fill() {},
+    stroke() { strokes.push({ color: this.strokeStyle, path }); },
+  };
+  chart.customPocs = [
+    { show_volume_profile: true, volume_profile_side: 'left', color: '#123456', volumeRows: [[25, 50], [45, 100]] },
+    { show_volume_profile: true, volume_profile_side: 'right', color: '#abcdef', volumeRows: [[65, 50]] },
+    { show_volume_profile: false, volume_profile_side: 'right', volumeRows: [[65, 50]] },
+  ];
+  chart.drawVolumeProfiles();
+  assert.deepEqual(strokes.map(stroke => stroke.color), ['#123456', '#abcdef']);
+  assert.deepEqual(strokes[0].path[0], [chart.plotWidth * .09, chart.yAt(25)]);
+  assert.deepEqual(strokes[1].path, [
+    [chart.plotWidth, chart.yAt(65)], [chart.plotWidth - chart.plotWidth * .18, chart.yAt(65)],
+  ]);
+});
+
 test('custom POC selection snaps to candles, supports reverse order and ignores drags', () => {
   const chart = atLatest();
   chart.container = { style: {}, setPointerCapture() {} };

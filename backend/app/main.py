@@ -625,13 +625,18 @@ class PocRange(BaseModel):
 PocId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")]
 
 
-class CustomPoc(PocRange):
-    type: Literal["custom_poc"] = "custom_poc"
-    id: PocId
+class CustomPocOptions(BaseModel):
     color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#7c3aed"
     progressive: bool = True
     fixed: bool = False
     visible: bool = True
+    show_volume_profile: bool = False
+    volume_profile_side: Literal["left", "right"] = "left"
+
+
+class CustomPoc(PocRange, CustomPocOptions):
+    type: Literal["custom_poc"] = "custom_poc"
+    id: PocId
 
 
 class CustomPocQuery(PocRange):
@@ -640,6 +645,7 @@ class CustomPocQuery(PocRange):
     progressive: bool = True
     points_from: date | None = None
     points_until: date | None = None
+    include_volume_profile: bool = False
 
 
 class ChartConfigPatch(BaseModel):
@@ -667,6 +673,14 @@ ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "p
 class GlobalConfigPayload(BaseModel):
     schema_version: Annotated[int, Field(ge=1, le=100)] = 1
     line_styles: dict[str, LineStylePayload] = Field(default_factory=dict)
+    custom_poc_defaults: CustomPocOptions | None = None
+
+
+def resolved_global_config(config):
+    return {
+        **config,
+        "custom_poc_defaults": CustomPocOptions.model_validate(config["custom_poc_defaults"]).model_dump(),
+    }
 
 
 async def poc_distribution(request: Request) -> str:
@@ -700,6 +714,8 @@ async def custom_poc_profile(
         params["points_from"] = payload.points_from.isoformat()
     if payload.points_until is not None:
         params["points_until"] = payload.points_until.isoformat()
+    if payload.include_volume_profile:
+        params["include_volume_profile"] = "true"
     try:
         response = await request.app.state.client.get(
             f"{MARKET_DATA_URL}/market-data/custom-poc", params=params,
@@ -707,6 +723,10 @@ async def custom_poc_profile(
         )
         response.raise_for_status()
         result = response.json()
+        if not isinstance(result, dict) or (
+            payload.include_volume_profile and not isinstance(result.get("volume_profile"), list)
+        ):
+            raise ValueError("Profilo volumi assente nella risposta.")
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "POC Custom temporaneamente non disponibile.") from exc
     last = stop - timedelta(seconds=1)
@@ -815,7 +835,7 @@ async def patch_chart_config(
 @app.get("/api/global-config")
 async def get_global_config(request: Request):
     try:
-        return await request.app.state.config_store.get_global()
+        return resolved_global_config(await request.app.state.config_store.get_global())
     except Exception as exc:
         raise HTTPException(503, "Configurazione globale temporaneamente non disponibile.") from exc
 
@@ -828,7 +848,11 @@ async def put_global_config(request: Request, payload: GlobalConfigPayload):
         if key in ALLOWED_LINE_KEYS
     }
     try:
-        return await request.app.state.config_store.save_global(payload.schema_version, filtered)
+        defaults = payload.custom_poc_defaults
+        config = await request.app.state.config_store.save_global(
+            payload.schema_version, filtered, defaults.model_dump() if defaults is not None else None,
+        )
+        return resolved_global_config(config)
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione globale.") from exc
 

@@ -578,15 +578,12 @@ export class CandleChart {
   drawVolumeProfiles() {
     const profile = this.volumeProfile;
     const opts = this.pocOptions || {};
-    if (!profile || (!opts.poc_all && !opts.poc_high)) return;
-    const allRows = opts.poc_all && Array.isArray(profile.volume_profile) ? profile.volume_profile : [];
-    const highRows = opts.poc_high && Array.isArray(profile.volume_high_profile) ? profile.volume_high_profile : [];
-    let maxVolume = 0;
-    for (const rows of [allRows, highRows]) {
-      for (const [, vol] of rows) {
-        if (Number.isFinite(vol) && vol > maxVolume) maxVolume = vol;
-      }
-    }
+    const custom = this.customPocs.filter(poc => poc.show_volume_profile && poc.volumeRows?.length);
+    if (!custom.length && (!profile || (!opts.poc_all && !opts.poc_high))) return;
+    const allRows = opts.poc_all && Array.isArray(profile?.volume_profile) ? profile.volume_profile : [];
+    const highRows = opts.poc_high && Array.isArray(profile?.volume_high_profile) ? profile.volume_high_profile : [];
+    const peak = rows => rows.reduce((max, [, vol]) => Number.isFinite(vol) ? Math.max(max, vol) : max, 0);
+    const maxVolume = Math.max(peak(allRows), peak(highRows));
     const { ctx, plotWidth, plotHeight } = this;
     const styles = this.resolvedLineStyles();
     const pocStyle = styles.poc_all;
@@ -594,8 +591,11 @@ export class CandleChart {
     const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
     const fillAlpha = dark ? 0.22 : 0.18;
 
-    const drawArea = (rows, originX, direction, maxWidth, stroke, fill) => {
+    const drawArea = (rows, side, color, maxVolume) => {
       if (!rows.length || maxVolume <= 0) return;
+      const originX = side === 'right' ? plotWidth : 0;
+      const direction = side === 'right' ? -1 : 1;
+      const maxWidth = plotWidth * 0.18;
       ctx.beginPath();
       ctx.moveTo(originX, this.yAt(rows[0][0]));
       for (const [price, vol] of rows) {
@@ -603,23 +603,27 @@ export class CandleChart {
       }
       ctx.lineTo(originX, this.yAt(rows[rows.length - 1][0]));
       ctx.closePath();
-      ctx.fillStyle = fill;
+      ctx.fillStyle = hexToRgba(color, fillAlpha);
       ctx.fill();
 
       ctx.beginPath();
+      if (rows.length === 1) ctx.moveTo(originX, this.yAt(rows[0][0]));
       rows.forEach(([price, vol], idx) => {
         const x = originX + direction * (vol / maxVolume) * maxWidth;
         const y = this.yAt(price);
-        if (idx === 0) ctx.moveTo(x, y);
+        if (idx === 0 && rows.length > 1) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       });
-      ctx.strokeStyle = stroke;
+      ctx.strokeStyle = color;
       ctx.lineWidth = 1.4;
       ctx.stroke();
     };
 
-    drawArea(allRows, 0, 1, plotWidth * 0.18, pocStyle.color, hexToRgba(pocStyle.color, fillAlpha));
-    drawArea(highRows, plotWidth, -1, plotWidth * 0.18, pochStyle.color, hexToRgba(pochStyle.color, fillAlpha));
+    drawArea(allRows, 'left', pocStyle.color, maxVolume);
+    drawArea(highRows, 'right', pochStyle.color, maxVolume);
+    for (const poc of custom) {
+      drawArea(poc.volumeRows, poc.volume_profile_side, poc.color, peak(poc.volumeRows));
+    }
 
     const drawPocLine = (price, label, style, alignRight) => {
       if (!Number.isFinite(price) || price <= 0) return;
@@ -649,8 +653,8 @@ export class CandleChart {
       ctx.restore();
     };
 
-    if (opts.poc_all) drawPocLine(Number(profile.poc_price), 'POC', pocStyle, false);
-    if (opts.poc_high) drawPocLine(Number(profile.poch_price), 'POCH', pochStyle, true);
+    if (opts.poc_all) drawPocLine(Number(profile?.poc_price), 'POC', pocStyle, false);
+    if (opts.poc_high) drawPocLine(Number(profile?.poch_price), 'POCH', pochStyle, true);
   }
 
   yAt(price) {

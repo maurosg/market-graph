@@ -30,7 +30,23 @@ def default_global_config() -> dict[str, Any]:
     return {
         "schema_version": 1,
         "line_styles": {},
+        "custom_poc_defaults": {},
         "updated_at": None,
+    }
+
+
+def global_config_from_row(row) -> dict[str, Any]:
+    if not row:
+        return default_global_config()
+    schema_version, payload, updated_at = row
+    fields = payload if isinstance(payload, dict) else {}
+    line_styles = fields.get("line_styles")
+    custom_defaults = fields.get("custom_poc_defaults")
+    return {
+        "schema_version": int(schema_version or 1),
+        "line_styles": line_styles if isinstance(line_styles, dict) else {},
+        "custom_poc_defaults": custom_defaults if isinstance(custom_defaults, dict) else {},
+        "updated_at": updated_at.isoformat() if updated_at else None,
     }
 
 
@@ -227,29 +243,26 @@ class ChartConfigStore:
                     "SELECT schema_version, payload, updated_at FROM app_settings WHERE key = 'global'"
                 )
                 row = cur.fetchone()
-        if not row:
-            return default_global_config()
-        schema_version, payload, updated_at = row
-        line_styles = payload.get("line_styles", {}) if isinstance(payload, dict) else {}
-        return {
-            "schema_version": int(schema_version or 1),
-            "line_styles": line_styles if isinstance(line_styles, dict) else {},
-            "updated_at": updated_at.isoformat() if updated_at else None,
-        }
+        return global_config_from_row(row)
 
-    def _save_global_sync(self, schema_version: int, line_styles: dict[str, Any]) -> dict[str, Any]:
+    def _save_global_sync(self, schema_version: int, line_styles: dict[str, Any],
+                          custom_poc_defaults: dict[str, Any] | None) -> dict[str, Any]:
+        payload = {"line_styles": line_styles}
+        if custom_poc_defaults is not None:
+            payload["custom_poc_defaults"] = custom_poc_defaults
         if not self.dsn:
             from datetime import datetime, timezone
 
-            record = {
-                "schema_version": schema_version,
-                "line_styles": dict(line_styles),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-            self._global_memory = record
-            return dict(record)
+            with self._memory_lock:
+                record = {
+                    **(self._global_memory or default_global_config()),
+                    **payload,
+                    "schema_version": schema_version,
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                self._global_memory = record
+                return dict(record)
         self._ensure_schema_sync()
-        payload = {"line_styles": line_styles}
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -258,7 +271,7 @@ class ChartConfigStore:
                     VALUES ('global', %s, %s::jsonb, NOW())
                     ON CONFLICT (key) DO UPDATE
                     SET schema_version = EXCLUDED.schema_version,
-                        payload = EXCLUDED.payload,
+                        payload = app_settings.payload || EXCLUDED.payload,
                         updated_at = NOW()
                     RETURNING schema_version, payload, updated_at
                     """,
@@ -266,16 +279,11 @@ class ChartConfigStore:
                 )
                 row = cur.fetchone()
             conn.commit()
-        ver, saved_payload, updated_at = row
-        saved_styles = saved_payload.get("line_styles", {}) if isinstance(saved_payload, dict) else {}
-        return {
-            "schema_version": int(ver or 1),
-            "line_styles": saved_styles if isinstance(saved_styles, dict) else {},
-            "updated_at": updated_at.isoformat() if updated_at else None,
-        }
+        return global_config_from_row(row)
 
     async def get_global(self) -> dict[str, Any]:
         return await asyncio.to_thread(self._get_global_sync)
 
-    async def save_global(self, schema_version: int, line_styles: dict[str, Any]) -> dict[str, Any]:
-        return await asyncio.to_thread(self._save_global_sync, schema_version, line_styles)
+    async def save_global(self, schema_version: int, line_styles: dict[str, Any],
+                          custom_poc_defaults: dict[str, Any] | None = None) -> dict[str, Any]:
+        return await asyncio.to_thread(self._save_global_sync, schema_version, line_styles, custom_poc_defaults)

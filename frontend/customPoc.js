@@ -1,4 +1,5 @@
 import { candleTime, weeklyBusinessDate } from './chart.js';
+import { DEFAULT_CUSTOM_POC_OPTIONS, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
@@ -78,10 +79,7 @@ export class CustomPocs {
     });
     this.form.addEventListener('submit', event => {
       event.preventDefault();
-      const { color, progressive, fixed, visible } = this.form.elements;
-      this.persist({ custom_poc: {
-        ...this.editing, color: color.value, progressive: progressive.checked, fixed: fixed.checked, visible: visible.checked,
-      } });
+      this.persist({ custom_poc: { ...this.editing, ...readCustomPocOptions(this.form.elements) } });
     });
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && this.selecting) {
@@ -108,7 +106,13 @@ export class CustomPocs {
     this.saveFailed = false;
     this.configReady = Array.isArray(drawings);
     this.configFailed = failed;
-    this.drawings = (drawings ?? []).filter(drawing => drawing?.type === 'custom_poc');
+    this.drawings = (drawings ?? []).filter(drawing => drawing?.type === 'custom_poc')
+      .map(drawing => ({ ...DEFAULT_CUSTOM_POC_OPTIONS, ...drawing }));
+    this.refresh();
+  }
+
+  setDefaults(defaults) {
+    this.defaults = defaults;
     this.refresh();
   }
 
@@ -137,7 +141,7 @@ export class CustomPocs {
         type: 'custom_poc',
         id: crypto.randomUUID(),
         timeframe, start: candleKey(start, timeframe), end: candleKey(end, timeframe),
-        color: '#7c3aed', progressive: true, fixed: false, visible: true,
+        ...this.defaults,
       });
     });
     this.feedback();
@@ -179,9 +183,13 @@ export class CustomPocs {
       swatch.className = 'custom-poc-swatch';
       swatch.style.backgroundColor = drawing.color;
       const label = document.createElement('span');
-      const modes = [drawing.progressive && 'Progressivo', drawing.fixed && 'Fisso'].filter(Boolean).join(' + ');
+      const modes = [
+        drawing.progressive && 'Progressivo',
+        drawing.fixed && 'Fisso',
+        drawing.show_volume_profile && ('Profilo volumi a ' + (drawing.volume_profile_side === 'right' ? 'destra' : 'sinistra')),
+      ].filter(Boolean);
       label.textContent = [
-        rangeLabel(drawing), modes || 'Nessuna linea attiva', !drawing.visible && 'Nascosto',
+        rangeLabel(drawing), modes.join(' + ') || 'Nessuna visualizzazione attiva', !drawing.visible && 'Nascosto',
       ].filter(Boolean).join(' · ');
       const edit = document.createElement('button');
       edit.type = 'button';
@@ -211,21 +219,17 @@ export class CustomPocs {
     byId('custom-poc-title').textContent = 'Configura POC Custom';
     byId('custom-poc-range').textContent = rangeLabel(drawing);
     byId('custom-poc-save-status').textContent = '';
-    const { color, progressive, fixed, visible } = this.form.elements;
-    color.value = drawing.color;
-    progressive.checked = drawing.progressive;
-    fixed.checked = drawing.fixed;
-    visible.checked = drawing.visible;
+    writeCustomPocOptions(this.form.elements, drawing);
     this.list.hidden = true;
     this.form.hidden = false;
     if (!this.dialog.open) this.dialog.showModal();
-    color.focus();
+    this.form.elements.color.focus();
   }
 
   async persist(patch) {
     if (this.saving) return;
     const status = byId(this.editing ? 'custom-poc-save-status' : 'custom-poc-delete-status');
-    const controls = this.dialog.querySelectorAll('button, input');
+    const controls = this.dialog.querySelectorAll('button, input, select');
     this.saving = true;
     status.hidden = false;
     status.textContent = 'Salvataggio…';
@@ -243,13 +247,16 @@ export class CustomPocs {
   }
 
   refresh() {
-    this.add.disabled = !this.configReady || !this.seriesReady;
+    this.add.disabled = !this.configReady || !this.seriesReady || !this.defaults;
     this.manage.disabled = !this.configReady;
-    const active = this.seriesReady ? this.drawings.filter(d => d.visible && (d.progressive || d.fixed)) : [];
+    const active = this.seriesReady
+      ? this.drawings.filter(d => d.visible && (d.progressive || d.fixed || d.show_volume_profile)) : [];
     const displayed = [];
     const keys = new Set();
     for (const drawing of active) {
-      const key = JSON.stringify([drawing.timeframe, drawing.start, drawing.end, drawing.progressive]);
+      const key = JSON.stringify([
+        drawing.timeframe, drawing.start, drawing.end, drawing.progressive, drawing.show_volume_profile,
+      ]);
       keys.add(key);
       const result = this.results.get(key) ?? this.fetchProfile(key, drawing);
       if (result.data) displayed.push({ ...drawing, ...result.data });
@@ -291,6 +298,7 @@ export class CustomPocs {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           start, end, timeframe, progressive, display_timeframe: display, ...window,
+          ...(drawing.show_volume_profile && !result.data ? { include_volume_profile: true } : {}),
           ...(tickSize > 0 && Number.isFinite(tickSize) ? { tick_size: tickSize } : {}),
         }),
       });
@@ -302,6 +310,7 @@ export class CustomPocs {
         start: candleTime(data.start), end: candleTime(data.end),
         points: points.concat(result.data?.points ?? []),
         fixedPrice: data.fixed_price,
+        volumeRows: data.volume_profile ?? result.data?.volumeRows ?? [],
       };
       this.refresh();
     }

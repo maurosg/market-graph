@@ -70,7 +70,7 @@ const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
 });
 setupPreferences(chart);
-setupLineConfigDialog(chart);
+setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
 
 function remember() {
