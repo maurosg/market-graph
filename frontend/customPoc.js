@@ -86,6 +86,8 @@ export class CustomPocs {
       if (event.key === 'Escape' && this.selecting) {
         event.preventDefault();
         this.stopSelection();
+      } else if (event.key === 'Escape' && this.chart.cancelPocResize()) {
+        event.preventDefault();
       }
     });
   }
@@ -105,6 +107,7 @@ export class CustomPocs {
 
   setConfig(drawings, failed = false) {
     this.saveFailed = false;
+    this.resizeError = '';
     this.configReady = Array.isArray(drawings);
     this.configFailed = failed;
     this.drawings = (drawings ?? []).filter(drawing => drawing?.type === 'custom_poc')
@@ -123,6 +126,7 @@ export class CustomPocs {
   }
 
   select() {
+    if (this.saving) return;
     if (this.selecting) {
       this.stopSelection();
       return;
@@ -177,6 +181,9 @@ export class CustomPocs {
       this.list.textContent = 'Nessun POC Custom salvato.';
       return;
     }
+    const instructions = document.createElement('p');
+    instructions.textContent = 'Per cambiare l’intervallo, torna al grafico e trascina le maniglie in basso nel timeframe originale del POC.';
+    this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');
       row.className = 'custom-poc-row';
@@ -248,6 +255,24 @@ export class CustomPocs {
     }
   }
 
+  async resize(id, edge, time) {
+    const drawing = this.drawings.find(item => item.id === id);
+    if (this.saving || !drawing || drawing.timeframe !== this.timeframe) return;
+    const ticker = this.item.ticker;
+    this.saving = true;
+    this.resizing = true;
+    this.resizeError = '';
+    this.refresh();
+    try {
+      await this.save({ custom_poc: { ...drawing, [edge]: candleKey(time, drawing.timeframe) } });
+    } catch (error) {
+      if (this.item?.ticker === ticker) this.resizeError = error.message || 'Salvataggio non riuscito. Riprova.';
+    } finally {
+      this.resizing = this.saving = false;
+      this.refresh();
+    }
+  }
+
   refresh() {
     this.add.disabled = !this.configReady || !this.seriesReady || !this.defaults;
     this.manage.disabled = !this.configReady;
@@ -271,6 +296,10 @@ export class CustomPocs {
       }
     }
     this.chart.setCustomPocs(displayed);
+    const editable = this.resizing ? [] : active.filter(drawing => drawing.timeframe === this.timeframe);
+    this.chart.setPocResizeRanges(editable.map(({ id, color, start, end }) => ({
+      id, color, start: candleTime(start), end: candleTime(end),
+    })), (id, edge, time) => this.resize(id, edge, time));
     this.feedback();
   }
 
@@ -322,6 +351,8 @@ export class CustomPocs {
     const results = [...this.results.values()];
     const retry = this.configFailed || results.some(result => result.failed);
     const message = this.selecting || (this.configFailed ? 'Archivio POC temporaneamente non disponibile.'
+      : this.resizing ? 'Salvataggio intervallo POC Custom…'
+      : this.resizeError ? this.resizeError
       : this.saveFailed ? 'Impossibile salvare le opzioni POC. Premi di nuovo il pulsante per riprovare.'
       : retry ? 'Impossibile calcolare alcuni POC Custom.'
       : results.some(result => result.pending) ? 'Calcolo POC Custom…'

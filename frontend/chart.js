@@ -6,6 +6,8 @@ const DEFAULT_SPACING = 7;
 const MIN_SPACING = 1.6;
 const MAX_SPACING = 48;
 const RIGHT_MARGIN = 28;
+const POC_HANDLE_SIZE = 8;
+const POC_HANDLE_STEP = POC_HANDLE_SIZE + 2;
 const FONT = '12px "Segoe UI", system-ui, sans-serif';
 const COLORS = {
   surface: '#ffffff', overlay: '#ffffffdd', grid: '#edf1f5', border: '#dce4ed', text: '#506277',
@@ -212,6 +214,12 @@ export class CandleChart {
     this.schedule(true);
   }
 
+  setPocResizeRanges(ranges, onResize) {
+    this.pocResizeRanges = ranges;
+    this.onPocResize = onResize;
+    this.schedule();
+  }
+
   selectPocRange(onSelect) {
     this.rangeSelection = onSelect ? { onSelect } : null;
     this.schedule();
@@ -321,7 +329,7 @@ export class CandleChart {
   }
 
   wheel(event) {
-    if (!this.bars.length || event.ctrlKey) return;
+    if (!this.bars.length || event.ctrlKey || this.drag?.resize) return;
     const { x, y } = this.point(event);
     if (y >= this.plotHeight) return;
     event.preventDefault();
@@ -355,14 +363,74 @@ export class CandleChart {
     this.wheels.length = 0;
   }
 
+  pocHandles() {
+    const handles = [];
+    const y = this.plotHeight - POC_HANDLE_SIZE / 2 - 2;
+    if (this.rangeSelection || y < 0) return handles;
+    const resize = this.drag?.resize;
+    for (const range of this.pocResizeRanges ?? []) {
+      const active = resize?.range.id === range.id ? resize : null;
+      const startTime = active?.edge === 'start' ? active.time : range.start;
+      const endTime = active?.edge === 'end' ? active.time : range.end;
+      const start = lowerBound(this.bars, startTime);
+      const end = lowerBound(this.bars, endTime);
+      const offset = Math.max(0, POC_HANDLE_STEP - (end - start) * this.spacing) / 2;
+      for (const [edge, index, time, shift] of [['start', start, startTime, -offset], ['end', end, endTime, offset]]) {
+        if (this.bars[index]?.time !== time) continue;
+        const x = this.xAt(index);
+        if (x >= 0 && x < this.plotWidth) {
+          const inset = POC_HANDLE_SIZE / 2 + 1;
+          handles.push({ range, edge, time, x: clamp(x + shift, inset, this.plotWidth - inset), y });
+        }
+      }
+    }
+    // Keep distinct handles usable when saved ranges share an endpoint.
+    const rowEnds = [];
+    for (const handle of handles.sort((a, b) => a.x - b.x)) {
+      const row = rowEnds.findIndex(end => handle.x - end >= POC_HANDLE_STEP);
+      const position = row === -1 ? rowEnds.length : row;
+      rowEnds[position] = handle.x;
+      handle.y -= position * POC_HANDLE_STEP;
+    }
+    return handles.filter(handle => handle.y >= POC_HANDLE_SIZE / 2);
+  }
+
+  pocHandleAt({ x, y }) {
+    let closest;
+    let distance = POC_HANDLE_SIZE ** 2;
+    for (const handle of this.pocHandles()) {
+      const offset = (handle.x - x) ** 2 + (handle.y - y) ** 2;
+      if (offset > distance) continue;
+      closest = handle;
+      distance = offset;
+    }
+    return closest;
+  }
+
+  pocResizeTime(drag, x) {
+    const { range, edge } = drag.resize;
+    const origin = this.xAt(lowerBound(this.bars, range[edge]));
+    const time = this.bars[this.barAt(clamp(origin + x - drag.x, 0, this.plotWidth - 1))].time;
+    return edge === 'start' ? Math.min(time, range.end) : Math.max(time, range.start);
+  }
+
+  cancelPocResize() {
+    if (!this.drag?.resize) return false;
+    this.drag = null;
+    this.container.style.cursor = '';
+    this.schedule();
+    return true;
+  }
+
   pointerDown(event) {
     const { x, y } = this.point(event);
     if (!this.bars.length || event.button !== 0 || !event.isPrimary
         || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
-    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection };
+    const resize = this.pocHandleAt({ x, y });
+    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection, resize };
     this.container.setPointerCapture(event.pointerId);
     if (this.drag.selection) return;
-    this.container.style.cursor = 'grabbing';
+    this.container.style.cursor = resize ? 'ew-resize' : 'grabbing';
     this.hover = null;
     this.schedule();
   }
@@ -371,6 +439,11 @@ export class CandleChart {
     if (!this.bars.length || !event.isPrimary) return;
     const point = this.point(event);
     if (this.drag?.id === event.pointerId) {
+      if (this.drag.resize) {
+        this.drag.resize.time = this.pocResizeTime(this.drag, point.x);
+        this.schedule();
+        return;
+      }
       if (this.drag.selection) {
         if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
         this.drag.selection = null;
@@ -393,13 +466,21 @@ export class CandleChart {
       return;
     }
     const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
-    this.hover = inPlot ? point : null;
-    this.container.style.cursor = inPlot ? 'crosshair' : point.y < this.plotHeight ? 'ns-resize' : '';
+    const handle = inPlot && this.pocHandleAt(point);
+    this.hover = inPlot && !handle ? point : null;
+    this.container.style.cursor = handle ? 'ew-resize' : inPlot ? 'crosshair' : point.y < this.plotHeight ? 'ns-resize' : '';
     this.schedule();
   }
 
   pointerUp(event) {
     if (!this.drag || event.pointerId !== this.drag.id) return;
+    if (this.drag.resize) {
+      const { range, edge } = this.drag.resize;
+      const time = event.type === 'pointerup' ? this.pocResizeTime(this.drag, this.point(event).x) : range[edge];
+      this.cancelPocResize();
+      if (time !== range[edge]) this.onPocResize(range.id, edge, time);
+      return;
+    }
     const { selection } = this.drag;
     this.drag = null;
     this.container.style.cursor = '';
@@ -736,6 +817,18 @@ export class CandleChart {
   drawCursor() {
     const { cursorCtx: ctx, plotWidth, plotHeight, hover, bars } = this;
     ctx.clearRect(0, 0, this.width, this.height);
+    for (const { x, y, range } of this.pocHandles()) {
+      const left = Math.round(x - POC_HANDLE_SIZE / 2);
+      ctx.fillStyle = this.colors.surface;
+      ctx.fillRect(left - 1, y - POC_HANDLE_SIZE / 2 - 1, POC_HANDLE_SIZE + 2, POC_HANDLE_SIZE + 2);
+      ctx.fillStyle = range.color;
+      ctx.fillRect(left, y - POC_HANDLE_SIZE / 2, POC_HANDLE_SIZE, POC_HANDLE_SIZE);
+    }
+    const resize = this.drag?.resize;
+    if (resize) {
+      this.drawCandleCursor(lowerBound(bars, resize.time));
+      return;
+    }
     const index = hover && bars.length && this.range ? Math.round(this.indexAt(hover.x)) : -1;
     const start = this.rangeSelection?.start;
     if (start !== undefined && bars.length) {
@@ -750,30 +843,38 @@ export class CandleChart {
       this.onHover(bars.at(-1));
       return;
     }
-    const bar = bars[index];
-    this.onHover(bar);
+    this.onHover(bars[index]);
+    this.drawCandleCursor(index, Math.round(hover.y));
+  }
+
+  drawCandleCursor(index, y) {
+    const { cursorCtx: ctx, plotWidth, plotHeight, bars } = this;
     const x = Math.round(this.xAt(index));
-    const y = Math.round(hover.y);
     ctx.strokeStyle = this.colors.crosshair;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(x + 0.5, 0);
     ctx.lineTo(x + 0.5, plotHeight);
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(plotWidth, y + 0.5);
+    if (y !== undefined) {
+      ctx.moveTo(0, y + 0.5);
+      ctx.lineTo(plotWidth, y + 0.5);
+    }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const time = (this.timeframe === 'H' ? formatters.hour : formatters.date).format(bar.time);
+    const time = (this.timeframe === 'H' ? formatters.hour : formatters.date).format(bars[index].time);
     const labelWidth = ctx.measureText(time).width + 16;
     const left = clamp(x - labelWidth / 2, 0, Math.max(0, plotWidth - labelWidth));
-    const labelY = clamp(y - 10, 0, plotHeight - 20);
     ctx.fillStyle = this.colors.label;
     ctx.fillRect(left, plotHeight + 1, labelWidth, TIME_HEIGHT - 1);
-    ctx.fillRect(plotWidth + 1, labelY, AXIS_WIDTH - 1, 20);
     ctx.fillStyle = '#fff';
     ctx.textBaseline = 'middle';
     ctx.fillText(time, left + 8, plotHeight + TIME_HEIGHT / 2);
+    if (y === undefined) return;
+    const labelY = clamp(y - 10, 0, plotHeight - 20);
+    ctx.fillStyle = this.colors.label;
+    ctx.fillRect(plotWidth + 1, labelY, AXIS_WIDTH - 1, 20);
+    ctx.fillStyle = '#fff';
     const price = this.range.max - (this.range.max - this.range.min) * y / plotHeight;
     const cursorDigits = Math.max(2, this.digits || 2);
     ctx.fillText(formatPrice(price, cursorDigits), plotWidth + 8, labelY + 10);

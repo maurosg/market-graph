@@ -154,6 +154,57 @@ test('custom POC selection snaps to candles, supports reverse order and ignores 
   assert.equal(chart.rangeSelection, null);
 });
 
+test('custom POC handles resize one endpoint with the creation date label and keep the viewport fixed', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  chart.onHover = () => {};
+  chart.colors = {};
+  const labels = [];
+  const lines = [];
+  chart.cursorCtx = {
+    clearRect() {}, fillRect() {}, setLineDash() {}, beginPath() {}, stroke() {},
+    moveTo(...point) { lines.push(point); }, lineTo(...point) { lines.push(point); },
+    measureText() { return { width: 90 }; },
+    fillText(...label) { labels.push(label); },
+  };
+  const start = bars[550].time;
+  const end = bars[560].time;
+  const saves = [];
+  chart.setPocResizeRanges([{ id: 'poc', start, end }], (...patch) => saves.push(patch));
+  const handles = chart.pocHandles();
+  assert.deepEqual(handles.map(handle => handle.edge), ['start', 'end']);
+  assert.ok(handles.every(handle => handle.y >= chart.plotHeight - 10));
+  const pointer = (x, y, type) => ({ x, y, pointerId: 1, isPrimary: true, button: 0, type });
+  const target = chart.xAt(545);
+  chart.selectPocRange(() => {});
+  assert.equal(chart.pocHandles().length, 0);
+  chart.hover = { x: target, y: 120 };
+  chart.drawCursor();
+  const [dateLabel] = labels;
+  chart.selectPocRange(null);
+  const right = chart.right;
+  chart.pointerDown(pointer(handles[0].x, handles[0].y, 'pointerdown'));
+  chart.pointerMove(pointer(target, chart.plotHeight + 10, 'pointermove'));
+  labels.length = lines.length = 0;
+  chart.drawCursor();
+  assert.deepEqual(labels, [dateLabel]);
+  assert.deepEqual(lines, [[Math.round(target) + 0.5, 0], [Math.round(target) + 0.5, chart.plotHeight]]);
+  assert.equal(chart.right, right);
+  assert.deepEqual(saves, []);
+  chart.pointerUp(pointer(target, chart.plotHeight + 10, 'pointerup'));
+  assert.deepEqual(saves, [['poc', 'start', bars[545].time]]);
+
+  chart.pointerDown(pointer(handles[1].x, handles[1].y, 'pointerdown'));
+  chart.pointerUp(pointer(target, chart.plotHeight, 'pointerup'));
+  assert.deepEqual(saves.at(-1), ['poc', 'end', start]);
+  chart.pointerDown(pointer(handles[1].x, handles[1].y, 'pointerdown'));
+  chart.pointerUp(pointer(target, chart.plotHeight, 'pointercancel'));
+  assert.equal(saves.length, 2);
+  assert.equal(chart.drag, null);
+});
+
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {
   const chart = atLatest();
   const x = 400;

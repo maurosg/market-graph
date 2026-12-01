@@ -110,3 +110,10 @@ inizialmente visibile e la scelta è salvata nel browser (`market-graph.show-sum
 Le linee sul grafico restano visibili e i dati continuano ad aggiornarsi; nascondere
 il riepilogo libera spazio verticale per le candele. Tooltip e nome accessibile
 indicano **Mostra prezzi e valori** o **Nascondi prezzi e valori**.
+
+## Modificare l’intervallo di un POC Custom
+
+Nel timeframe in cui è stato creato il POC, trascina la maniglia sinistra in
+basso per cambiare l’inizio oppure quella destra per cambiare la fine. La linea
+verticale e la data sull’asse X indicano la candela selezionata. Rilascia per
+salvare e ricalcolare il POC oppure premi Esc per annullare il trascinamento.

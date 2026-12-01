@@ -17,6 +17,13 @@ with sync_playwright() as pw:
     fail = False
     no_position = False
     watchlist_mode = 'open'
+    custom_poc = {
+        'id': 'e3729bba-da7a-4bdb-b7a3-4fcee7f70946', 'type': 'custom_poc',
+        'timeframe': 'D', 'start': '2026-10-10', 'end': '2026-10-20',
+        'color': '#7c3aed', 'visible': True, 'fixed': True, 'progressive': False,
+    }
+    poc_saves = []
+    poc_calculations = []
     def api(route):
         path = route.request.url
         if '/api/tickers' in path:
@@ -29,6 +36,15 @@ with sync_playwright() as pw:
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
         elif '/api/candles' in path:
             payload = {'candles': [[f'2026-10-{d:02}', 98+d/10, 103+d/10, 97+d/10, 100+d/10] for d in range(1,32)], 'before': None}
+        elif '/api/chart-config?' in path:
+            if route.request.method == 'PATCH':
+                poc_saves.append(route.request.post_data_json['custom_poc'])
+                custom_poc.update(poc_saves[-1])
+            payload = {'drawings': [custom_poc] if 'ticker=A' in path else []}
+        elif '/api/custom-poc?' in path:
+            request = route.request.post_data_json
+            poc_calculations.append((request['start'], request['end']))
+            payload = {'start': request['start'], 'end': request['end'], 'fixed_price': 102, 'points': []}
         elif fail:
             route.fulfill(status=503, body='unavailable'); return
         else:
@@ -46,6 +62,21 @@ with sync_playwright() as pw:
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    expect(page.locator('#manage-custom-pocs')).to_be_enabled()
+    chart = page.locator('#chart').bounding_box()
+    # Latest daily candle (Oct 31) is 28px left of the 88px price axis and daily bars are 7px apart.
+    x = chart['x'] + chart['width'] - 88 - 28 - (31 - 10) * 7
+    y = chart['y'] + chart['height'] - 29 - 6
+    page.mouse.move(x, y)
+    assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
+    page.mouse.down()
+    page.mouse.move(x - 14, y + 15)
+    assert not poc_saves
+    page.mouse.up()
+    page.wait_for_function("document.querySelector('#custom-poc-status').textContent === ''")
+    assert [(poc['start'], poc['end']) for poc in poc_saves] == [('2026-10-08', '2026-10-20')]
+    assert poc_saves[0]['color'] == '#7c3aed'
+    assert ('2026-10-08', '2026-10-20') in poc_calculations
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
     page.locator('#show-ticker-names').uncheck()
