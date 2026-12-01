@@ -632,6 +632,7 @@ class CustomPocOptions(BaseModel):
     visible: bool = True
     show_volume_profile: bool = False
     show_volume_profile_outline: bool = True
+    volume_profile_fill_opacity: Annotated[int, Field(ge=0, le=100)] = 20
     volume_profile_side: Literal["left", "right"] = "left"
 
 

@@ -27,8 +27,20 @@ const TABLE_LEVEL_KEYS = ['entry', 'stop', 'target', 'reached', 'live'];
 
 export const DEFAULT_CUSTOM_POC_OPTIONS = Object.freeze({
   color: '#7c3aed', progressive: true, fixed: false, visible: true,
-  show_volume_profile: false, show_volume_profile_outline: true, volume_profile_side: 'left',
+  show_volume_profile: false, show_volume_profile_outline: true, volume_profile_fill_opacity: 20,
+  volume_profile_side: 'left',
 });
+
+function showCustomPocOpacity(controls) {
+  const slider = controls.volume_profile_fill_opacity;
+  const percentage = slider.value + '%';
+  controls.volume_profile_fill_opacity_value.value = percentage;
+  slider.setAttribute('aria-valuetext', percentage);
+}
+
+export function bindCustomPocOpacity(controls) {
+  controls.volume_profile_fill_opacity.addEventListener('input', () => showCustomPocOpacity(controls));
+}
 
 export function readCustomPocOptions(controls) {
   return {
@@ -38,6 +50,7 @@ export function readCustomPocOptions(controls) {
     visible: controls.visible.checked,
     show_volume_profile: controls.show_volume_profile.checked,
     show_volume_profile_outline: controls.show_volume_profile_outline.checked,
+    volume_profile_fill_opacity: controls.volume_profile_fill_opacity.valueAsNumber,
     volume_profile_side: controls.volume_profile_side.value,
   };
 }
@@ -49,6 +62,8 @@ export function writeCustomPocOptions(controls, options) {
   controls.visible.checked = options.visible;
   controls.show_volume_profile.checked = options.show_volume_profile;
   controls.show_volume_profile_outline.checked = options.show_volume_profile_outline;
+  controls.volume_profile_fill_opacity.value = options.volume_profile_fill_opacity;
+  showCustomPocOpacity(controls);
   controls.volume_profile_side.value = options.volume_profile_side;
 }
 
@@ -94,6 +109,7 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
   const defaultControls = byId('custom-poc-defaults')?.elements;
   const status = byId('config-status');
   if (!openBtn || !dialog || !body || !defaultControls) return;
+  bindCustomPocOpacity(defaultControls);
 
   let savedStyles = {};
   let draftStyles = {};

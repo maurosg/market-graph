@@ -89,9 +89,10 @@ test('a projected start anchor waits for history instead of attaching to the fir
   assert.equal(strokes, 1);
 });
 
-test('a custom profile can omit its outline while keeping the same filled area', () => {
+test('a custom profile controls fill opacity independently of its outline', () => {
   const chart = atLatest();
   const filled = [];
+  const fillStyles = [];
   const strips = [];
   let strokes = 0;
   let path;
@@ -100,7 +101,7 @@ test('a custom profile can omit its outline while keeping the same filled area',
     moveTo(x, y) { path.push([x, y]); },
     lineTo(x, y) { path.push([x, y]); },
     closePath() {},
-    fill() { filled.push(path); },
+    fill() { filled.push(path); fillStyles.push(this.fillStyle); },
     fillRect(...rect) { strips.push(rect); },
     stroke() { strokes++; },
   };
@@ -112,15 +113,22 @@ test('a custom profile can omit its outline while keeping the same filled area',
   chart.customPocs = [profile];
   chart.drawVolumeProfiles();
   assert.equal(strokes, 1);
-  chart.customPocs = [{ ...profile, show_volume_profile_outline: false }];
+  assert.equal(fillStyles[0], 'rgba(18, 52, 86, 0.2)');
+  chart.customPocs = [{ ...profile, show_volume_profile_outline: false, volume_profile_fill_opacity: 100 }];
   chart.drawVolumeProfiles();
   assert.equal(strokes, 1);
   assert.equal(filled.length, 2);
   assert.deepEqual(filled[1], filled[0]);
+  assert.equal(fillStyles[1], 'rgba(18, 52, 86, 1)');
+
+  chart.customPocs = [{ ...profile, volume_profile_fill_opacity: 0 }];
+  chart.drawVolumeProfiles();
+  assert.equal(strokes, 2);
+  assert.equal(filled.length, 2);
 
   chart.customPocs = [{ ...profile, show_volume_profile_outline: false, volumeRows: [[45, 100]] }];
   chart.drawVolumeProfiles();
-  assert.equal(strokes, 1);
+  assert.equal(strokes, 2);
   assert.deepEqual(strips, [[chart.xAt(560), chart.yAt(45) - 0.5, -70, 1]]);
 });
 

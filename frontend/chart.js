@@ -1,4 +1,4 @@
-import { DASH_PATTERNS, resolveLineStyles } from './lineConfig.js';
+import { DASH_PATTERNS, DEFAULT_CUSTOM_POC_OPTIONS, resolveLineStyles } from './lineConfig.js';
 
 const AXIS_WIDTH = 88;
 const TIME_HEIGHT = 29;
@@ -593,23 +593,25 @@ export class CandleChart {
     const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
     const fillAlpha = dark ? 0.22 : 0.18;
 
-    const drawArea = (rows, originX, direction, width, color, maxVolume, outline = true) => {
-      if (!rows.length || maxVolume <= 0) return;
-      ctx.fillStyle = hexToRgba(color, fillAlpha);
-      if (!outline && rows.length === 1) {
-        const [price, volume] = rows[0];
-        const length = direction * (volume / maxVolume) * width;
-        ctx.fillRect(originX, this.yAt(price) - 0.5, length, 1);
-        return;
+    const drawArea = (rows, originX, direction, width, color, maxVolume, alpha, outline = true) => {
+      if (!rows.length || maxVolume <= 0 || (!outline && alpha === 0)) return;
+      if (alpha > 0) {
+        ctx.fillStyle = hexToRgba(color, alpha);
+        if (!outline && rows.length === 1) {
+          const [price, volume] = rows[0];
+          const length = direction * (volume / maxVolume) * width;
+          ctx.fillRect(originX, this.yAt(price) - 0.5, length, 1);
+          return;
+        }
+        ctx.beginPath();
+        ctx.moveTo(originX, this.yAt(rows[0][0]));
+        for (const [price, vol] of rows) {
+          ctx.lineTo(originX + direction * (vol / maxVolume) * width, this.yAt(price));
+        }
+        ctx.lineTo(originX, this.yAt(rows[rows.length - 1][0]));
+        ctx.closePath();
+        ctx.fill();
       }
-      ctx.beginPath();
-      ctx.moveTo(originX, this.yAt(rows[0][0]));
-      for (const [price, vol] of rows) {
-        ctx.lineTo(originX + direction * (vol / maxVolume) * width, this.yAt(price));
-      }
-      ctx.lineTo(originX, this.yAt(rows[rows.length - 1][0]));
-      ctx.closePath();
-      ctx.fill();
       if (!outline) return;
 
       ctx.beginPath();
@@ -626,8 +628,8 @@ export class CandleChart {
     };
 
     const maxWidth = plotWidth * 0.18;
-    drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume);
-    drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume);
+    drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume, fillAlpha);
+    drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume, fillAlpha);
     for (const poc of custom) {
       const { bars } = this;
       const start = lowerBound(bars, poc.start);
@@ -646,7 +648,11 @@ export class CandleChart {
       const originX = this.xAt(anchor);
       if (originX < 0 || originX >= plotWidth) continue;
       const width = Math.min(maxWidth, Math.max(0.5, end - start) * this.spacing);
-      drawArea(poc.volumeRows, originX, fromEnd ? -1 : 1, width, poc.color, peak(poc.volumeRows), poc.show_volume_profile_outline);
+      const opacity = poc.volume_profile_fill_opacity ?? DEFAULT_CUSTOM_POC_OPTIONS.volume_profile_fill_opacity;
+      drawArea(
+        poc.volumeRows, originX, fromEnd ? -1 : 1, width, poc.color, peak(poc.volumeRows),
+        opacity / 100, poc.show_volume_profile_outline,
+      );
     }
 
     const drawPocLine = (price, label, style, alignRight) => {

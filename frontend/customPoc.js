@@ -1,5 +1,5 @@
 import { candleTime, weeklyBusinessDate } from './chart.js';
-import { DEFAULT_CUSTOM_POC_OPTIONS, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
+import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
@@ -53,6 +53,7 @@ export class CustomPocs {
     this.dialog = byId('custom-poc-dialog');
     this.list = byId('custom-poc-list');
     this.form = byId('custom-poc-form');
+    bindCustomPocOpacity(this.form.elements);
     this.retry = byId('retry-custom-poc');
     this.results = new Map();
     this.drawings = [];

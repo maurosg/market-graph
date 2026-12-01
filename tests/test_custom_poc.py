@@ -23,11 +23,12 @@ class CustomPocTest(unittest.TestCase):
             ]}).status_code, 200)
             created = client.patch(path, json={"custom_poc": first}).raise_for_status().json()
             self.assertTrue(created["drawings"][-1]["show_volume_profile_outline"])
+            self.assertEqual(created["drawings"][-1]["volume_profile_fill_opacity"], 20)
             client.patch(path, json={"poc_all": True}).raise_for_status()
             client.patch(path, json={"custom_poc": {
                 **first, "color": "#123456", "progressive": False, "fixed": True, "visible": False,
                 "show_volume_profile": True, "volume_profile_side": "right",
-                "show_volume_profile_outline": False,
+                "show_volume_profile_outline": False, "volume_profile_fill_opacity": 0,
             }}).raise_for_status()
             config = client.get(path).json()
             other, unchanged, edited = config["drawings"]
@@ -40,6 +41,7 @@ class CustomPocTest(unittest.TestCase):
             self.assertNotIn("show_volume_profile", unchanged)
             self.assertTrue(edited["show_volume_profile"])
             self.assertFalse(edited["show_volume_profile_outline"])
+            self.assertEqual(edited["volume_profile_fill_opacity"], 0)
             self.assertEqual(edited["volume_profile_side"], "right")
             self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
             remaining = client.patch(path, json={"remove_custom_poc": first["id"]}).json()["drawings"]
@@ -52,14 +54,15 @@ class CustomPocTest(unittest.TestCase):
             self.assertEqual(original, {
                 "color": "#7c3aed", "progressive": True, "fixed": False, "visible": True,
                 "show_volume_profile": False, "volume_profile_side": "left",
-                "show_volume_profile_outline": True,
+                "show_volume_profile_outline": True, "volume_profile_fill_opacity": 20,
             })
             legacy = client.put(path, json={"custom_poc_defaults": {"show_volume_profile": True}}).raise_for_status().json()
             self.assertTrue(legacy["custom_poc_defaults"]["show_volume_profile_outline"])
+            self.assertEqual(legacy["custom_poc_defaults"]["volume_profile_fill_opacity"], 20)
             defaults = {
                 "color": "#123456", "progressive": False, "fixed": True, "visible": False,
                 "show_volume_profile": True, "volume_profile_side": "right",
-                "show_volume_profile_outline": False,
+                "show_volume_profile_outline": False, "volume_profile_fill_opacity": 100,
             }
             client.put(path, json={"custom_poc_defaults": defaults}).raise_for_status()
             client.put(path, json={"line_styles": {"stop": {"color": "#123456"}}}).raise_for_status()
@@ -67,6 +70,9 @@ class CustomPocTest(unittest.TestCase):
             self.assertEqual(saved["custom_poc_defaults"], defaults)
             self.assertEqual(saved["line_styles"]["stop"]["color"], "#123456")
             self.assertEqual(client.put(path, json={"custom_poc_defaults": {"volume_profile_side": "center"}}).status_code, 422)
+            for opacity in (-1, 101, 42.5):
+                result = client.put(path, json={"custom_poc_defaults": {"volume_profile_fill_opacity": opacity}})
+                self.assertEqual(result.status_code, 422)
 
     def test_proxy_expands_week_and_passes_configured_volume_distribution(self):
         def handler(request):
