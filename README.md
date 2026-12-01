@@ -121,6 +121,9 @@ Durante il trascinamento l’area tra le due date è evidenziata come in creazio
 Puoi anche modificare Inizio e Fine nelle opzioni del singolo POC. In H gli
 orari dei campi sono in UTC, in W ogni data corrisponde al venerdì della sua
 settimana.
+Se una data salvata non ha una candela, la maniglia si appoggia alla prima o
+all’ultima candela compresa nell’intervallo. La data salvata cambia quando
+trascini la maniglia a una candela diversa.
 
 **Estendi all’ultima candela** segue l’ultima candela disponibile nel timeframe
 originale del POC. Il grafico mostra un lucchetto sulla fine automatica.

@@ -211,6 +211,26 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   assert.equal(chart.pocHandleAt(handles[0]).edge, 'start');
 });
 
+test('custom POC endpoints without candles keep their handles on the adjacent candles inside the range', () => {
+  const chart = atLatest();
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  chart.bars = bars.filter((_, index) => index !== 550 && index !== 560);
+  chart.right = chart.latestRight();
+  const saves = [];
+  chart.setPocResizeRanges([{ id: 'poc', start: bars[550].time, end: bars[560].time }], (...patch) => saves.push(patch));
+  const [start, end] = chart.pocHandles();
+  assert.equal(start?.time, bars[551].time);
+  assert.equal(end?.time, bars[559].time);
+  const pointer = ({ x, y }, type) => ({ x, y, pointerId: 1, isPrimary: true, button: 0, type });
+  chart.pointerDown(pointer(end, 'pointerdown'));
+  chart.pointerUp(pointer(end, 'pointerup'));
+  assert.deepEqual(saves, []);
+  chart.pointerDown(pointer(end, 'pointerdown'));
+  chart.pointerUp(pointer({ ...end, x: end.x - 20 * chart.spacing }, 'pointerup'));
+  assert.deepEqual(saves, [['poc', 'end', bars[551].time]]);
+});
+
 test('POCH peak marker uses the POCH style and shows the actual date in every timeframe', () => {
   const chart = atLatest();
   chart.timeframe = 'D';

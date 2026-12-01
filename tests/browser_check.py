@@ -44,7 +44,7 @@ with sync_playwright() as pw:
                 route.fulfill(status=503, body='unavailable'); return
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
         elif '/api/candles' in path:
-            days = [f'2026-10-{d:02}' for d in range(1, 32)]
+            days = [f'2026-10-{d:02}' for d in range(1, 32) if d != 22]
             if last_candle == 32:
                 days.append('2026-11-01')
             payload = {'candles': [[day, 98+d/10, 103+d/10, 97+d/10, 100+d/10]
@@ -84,7 +84,8 @@ with sync_playwright() as pw:
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     chart = page.locator('#chart').bounding_box()
     # Latest daily candle (Oct 31) is 28px left of the 88px price axis and daily bars are 7px apart.
-    x = chart['x'] + chart['width'] - 88 - 28 - (31 - 10) * 7
+    latest_x = chart['x'] + chart['width'] - 88 - 28
+    x = latest_x - (31 - 10 - 1) * 7
     y = chart['y'] + chart['height'] - 29 - 6
     page.mouse.move(x, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
@@ -115,6 +116,11 @@ with sync_playwright() as pw:
     dialog.get_by_role('button', name='Salva', exact=True).click()
     expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
     assert (poc_saves[-1]['start'], poc_saves[-1]['end']) == ('2026-10-09', '2026-10-22')
+    dialog.get_by_role('button', name='Chiudi gestione POC').click()
+    # The manually entered Oct 22 has no candle. The end handle sits on Oct 21.
+    page.mouse.move(latest_x - (31 - 21 - 1) * 7, y)
+    assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
+    page.get_by_role('button', name='Gestisci POC').click()
     dialog.get_by_role('button', name='Modifica').click()
     toggle_end = dialog.get_by_label('Estendi all’ultima candela')
     toggle_end.check()

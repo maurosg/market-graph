@@ -380,10 +380,12 @@ export class CandleChart {
       const startTime = active?.edge === 'start' ? active.time : range.start;
       const endTime = active?.edge === 'end' ? active.time : range.end;
       const start = lowerBound(this.bars, startTime);
-      const end = lowerBound(this.bars, endTime);
+      const end = lowerBound(this.bars, endTime + 1) - 1;
+      if (start > end) continue;
       const offset = Math.max(0, POC_HANDLE_STEP - (end - start) * this.spacing) / 2;
-      for (const [edge, index, time, shift] of [['start', start, startTime, -offset], ['end', end, endTime, offset]]) {
-        if (this.bars[index]?.time !== time) continue;
+      for (const [edge, index, shift] of [['start', start, -offset], ['end', end, offset]]) {
+        const time = this.bars[index].time;
+        if (edge === 'start' && index === 0 && this.hasOlderBars && startTime < time) continue;
         const x = this.xAt(index);
         if (x >= 0 && x < this.plotWidth) {
           const inset = POC_HANDLE_SIZE / 2 + 1;
@@ -416,10 +418,13 @@ export class CandleChart {
   }
 
   pocResizeTime(drag, x) {
-    const { range, edge } = drag.resize;
-    const origin = this.xAt(lowerBound(this.bars, range[edge]));
-    const time = this.bars[this.barAt(clamp(origin + x - drag.x, 0, this.plotWidth - 1))].time;
-    return edge === 'start' ? Math.min(time, range.end) : Math.max(time, range.start);
+    const { range, edge, originTime } = drag.resize;
+    const origin = this.xAt(lowerBound(this.bars, originTime));
+    const target = this.barAt(clamp(origin + x - drag.x, 0, this.plotWidth - 1));
+    const bounded = edge === 'start'
+      ? Math.min(target, lowerBound(this.bars, range.end + 1) - 1)
+      : Math.max(target, lowerBound(this.bars, range.start));
+    return this.bars[bounded].time;
   }
 
   cancelPocResize() {
@@ -435,6 +440,7 @@ export class CandleChart {
     if (!this.bars.length || event.button !== 0 || !event.isPrimary
         || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
     const resize = this.pocHandleAt({ x, y });
+    if (resize) resize.originTime = resize.time;
     this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection, resize };
     this.container.setPointerCapture(event.pointerId);
     if (this.drag.selection) return;
@@ -483,10 +489,10 @@ export class CandleChart {
   pointerUp(event) {
     if (!this.drag || event.pointerId !== this.drag.id) return;
     if (this.drag.resize) {
-      const { range, edge } = this.drag.resize;
-      const time = event.type === 'pointerup' ? this.pocResizeTime(this.drag, this.point(event).x) : range[edge];
+      const { range, edge, originTime } = this.drag.resize;
+      const time = event.type === 'pointerup' ? this.pocResizeTime(this.drag, this.point(event).x) : originTime;
       this.cancelPocResize();
-      if (time !== range[edge]) this.onPocResize(range.id, edge, time);
+      if (time !== originTime) this.onPocResize(range.id, edge, time);
       return;
     }
     const { selection } = this.drag;
@@ -916,7 +922,7 @@ export class CandleChart {
 
   drawPocRangePreview(start, end) {
     const firstX = this.xAt(lowerBound(this.bars, Math.min(start, end)));
-    const lastX = this.xAt(lowerBound(this.bars, Math.max(start, end)));
+    const lastX = this.xAt(lowerBound(this.bars, Math.max(start, end) + 1) - 1);
     const left = clamp(firstX - this.spacing / 2, 0, this.plotWidth);
     const right = clamp(lastX + this.spacing / 2, 0, this.plotWidth);
     this.cursorCtx.fillStyle = hexToRgba(this.colors.crosshair, 0.22);
