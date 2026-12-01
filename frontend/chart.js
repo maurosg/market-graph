@@ -596,6 +596,8 @@ export class CandleChart {
     this.drawPochPeak();
     if (this.levelsVisible) {
       const styles = this.resolvedLineStyles();
+      const entry = this.levels.find(level => level.isEntry);
+      this.drawDateMarker(this.dateMarker(entry?.purchaseDate), styles[entry?.kind]);
       let previousLabelY = -Infinity;
       const visible = this.levels.filter(level => this.yAt(level.price) >= 0 && this.yAt(level.price) <= plotHeight)
         .sort((a, b) => b.price - a.price);
@@ -784,8 +786,11 @@ export class CandleChart {
   }
 
   pochPeakMarker() {
-    const date = this.volumeProfile?.poch_peak_date;
-    if (!this.pocOptions?.poc_high || typeof date !== 'string') return;
+    if (this.pocOptions?.poc_high) return this.dateMarker(this.volumeProfile?.poch_peak_date);
+  }
+
+  dateMarker(date) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const key = this.timeframe === 'W' ? weeklyBusinessDate(date) : date;
     const time = key && candleTime(key);
     if (!Number.isFinite(time)) return;
@@ -803,8 +808,12 @@ export class CandleChart {
   drawPochPeak() {
     const marker = this.pochPeakMarker();
     if (!marker) return;
+    this.drawDateMarker(marker, this.resolvedLineStyles().poc_high);
+  }
+
+  drawDateMarker(marker, style) {
+    if (!marker || !style) return;
     const { ctx } = this;
-    const style = this.resolvedLineStyles().poc_high;
     ctx.save();
     ctx.strokeStyle = style.color;
     ctx.lineWidth = style.width;

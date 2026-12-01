@@ -445,7 +445,7 @@ async def levels(
                                      ticker=symbol, active="true", limit=1000, offset=offset)
             for row in payload["rows"]:
                 if row["ticker"].upper() == symbol and row["active"]:
-                    fields = ["currency", "entry_price", "entry_quantity", "stop_price",
+                    fields = ["currency", "entry_price", "entry_quantity", "latest_purchase_date", "stop_price",
                               "stop_quantity", "stop_reached", "updated_at"]
                     fields += [f"profit_{n}_{field}" for n in (1, 2, 3)
                                for field in ("price", "quantity", "reached")]

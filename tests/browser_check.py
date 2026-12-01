@@ -70,6 +70,7 @@ with sync_playwright() as pw:
             eur = 'ticker=B' in path
             payload = {'position_status': 'ok', 'prices_status': 'ok', 'position': None if no_position else {
                 'currency': 'EUR' if eur else 'USD', 'entry_price': '100', 'entry_quantity': 10,
+                'latest_purchase_date': '2026-10-14',
                 'stop_price': '90', 'stop_quantity': 10, 'stop_reached': True,
                 'profit_1_price': '110', 'profit_1_quantity': 3, 'profit_1_reached': True,
                 'profit_2_price': '120', 'profit_2_quantity': 4,
@@ -87,6 +88,13 @@ with sync_playwright() as pw:
     latest_x = chart['x'] + chart['width'] - 88 - 28
     x = latest_x - (31 - 10 - 1) * 7
     y = chart['y'] + chart['height'] - 29 - 6
+    purchase_x = round(latest_x - chart['x'] - (31 - 14 - 1) * 7)
+    page.wait_for_function("""x => {
+        const canvas = document.querySelector('#plot');
+        const pixels = canvas.getContext('2d').getImageData(x - 1, 0, 3, 55).data;
+        return pixels.some((channel, i) => i % 4 === 0 && channel === 33
+            && pixels[i + 1] === 102 && pixels[i + 2] === 177);
+    }""", arg=purchase_x)
     page.mouse.move(x, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
     page.mouse.down()

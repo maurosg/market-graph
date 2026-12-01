@@ -33,12 +33,14 @@ class LevelsTest(GraphTestCase):
                 return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
             offset = int(request.url.params["offset"])
             rows = [{"ticker": "AA", "active": True}] if not offset else [
-                {"ticker": "A", "active": True, "currency": "USD", "entry_price": "41.25", "notes": "private"}]
+                {"ticker": "A", "active": True, "currency": "USD", "entry_price": "41.25",
+                 "latest_purchase_date": "2026-10-12", "notes": "private"}]
             return httpx.Response(200, json={"rows": rows, "total": 1001})
         response = self.request(handler)
         self.assertEqual(response.status_code, 200)
         data = response.json()
         self.assertEqual(data["position"]["entry_price"], "41.25")
+        self.assertEqual(data["position"]["latest_purchase_date"], "2026-10-12")
         self.assertNotIn("notes", data["position"])
         self.assertEqual(data["quote"]["current_price"], 42)
 
@@ -57,6 +59,7 @@ class LevelsTest(GraphTestCase):
         data = self.request(handler).json()
         self.assertEqual(data["prices_status"], "unavailable")
         self.assertEqual(data["position"]["entry_price"], "10")
+        self.assertIsNone(data["position"]["latest_purchase_date"])
 
     def test_no_exact_position_is_distinct_from_an_error(self):
         def handler(request):

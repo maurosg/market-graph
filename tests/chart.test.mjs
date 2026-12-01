@@ -278,6 +278,41 @@ test('POCH peak marker uses the POCH style and shows the actual date in every ti
   assert.equal(chart.pochPeakMarker(), undefined);
 });
 
+test('the last purchase date uses the horizontal entry style and follows level visibility', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.colors = {};
+  chart.customPocs = [];
+  chart.drawAxes = () => { chart.digits = 2; };
+  chart.lineStyles = { entry: { color: '#113355', width: 3, dash: 'dashdot' } };
+  const strokes = [];
+  chart.ctx = {
+    save() {}, restore() {}, fillRect() {}, rect() {}, clip() {}, fillText() {},
+    setLineDash(dash) { this.dash = dash; },
+    beginPath() { this.path = []; },
+    moveTo(...point) { this.path.push(point); }, lineTo(...point) { this.path.push(point); },
+    stroke() { strokes.push({ color: this.strokeStyle, width: this.lineWidth, dash: this.dash, path: this.path }); },
+    measureText() { return { width: 120 }; },
+  };
+  const entry = { kind: 'entry', isEntry: true, label: 'Acquisto', price: 550, purchaseDate: '2025-07-14' };
+  chart.setLevels([entry]);
+  chart.drawPlot();
+  assert.equal(strokes.length, 2);
+  const [vertical, horizontal] = strokes;
+  const x = Math.round(chart.xAt(560)) + 0.5;
+  assert.deepEqual(vertical, {
+    color: horizontal.color, width: horizontal.width, dash: horizontal.dash,
+    path: [[x, 0], [x, chart.plotHeight]],
+  });
+  strokes.length = 0;
+  chart.setLevels([entry], false);
+  chart.drawPlot();
+  assert.equal(strokes.length, 0);
+  chart.setLevels([{ ...entry, purchaseDate: null }]);
+  chart.drawPlot();
+  assert.equal(strokes.length, 1);
+});
+
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {
   const chart = atLatest();
   const x = 400;

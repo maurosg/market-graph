@@ -41,6 +41,10 @@ non le azioni residue effettivamente detenute. Prezzi assenti non generano linee
 quantità assenti lasciano vuoto il controvalore. Una valuta del piano diversa da
 quella del grafico impedisce la sovrapposizione del piano.
 
+Quando Long Position fornisce la data dell’ultimo acquisto, la verticale usa
+colore, spessore e tratteggio del livello Acquisto. È ancorata alla candela della
+data in D, alla settimana in W e alla prima candela della data in H.
+
 Per USD si mostrano USD ed EUR (`valore USD / EURUSD=X`), con fonte e data/ora
 del cambio disponibile. È una conversione corrente indicativa anche per l'acquisto,
 non il suo costo storico. Una chiusura riporta solo la data e dichiara l'ora assente.
@@ -56,8 +60,10 @@ Errori del piano o prezzi sono indipendenti e non impediscono lo storico.
 ### Contratto e dipendenze
 
 `GET /api/levels?ticker=...` restituisce `position` (o null), `position_status`
-(`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Le quote
-contengono `current_price`, `price_source`, `price_as_of`, `data_status`, mantenendo
+(`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Il campo
+`position.latest_purchase_date` contiene la data ISO fornita da Long Position
+oppure `null`. Le quote contengono `current_price`, `price_source`, `price_as_of`,
+`data_status`, mantenendo
 la provenienza del servizio prezzi. `position_status=ok` con `position=null` significa
 assenza di posizione attiva, non errore. La ricerca paginata rifiuta risultati
 incompleti oltre 10.000 candidati e controlla l'identità dopo il filtro substring.
