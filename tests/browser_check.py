@@ -14,6 +14,13 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={'width': 1360, 'height': 950}, color_scheme='light')
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script("""(() => {
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+            if (text.startsWith('Massimo di chiusura')) window.pochTooltip = text;
+            return fillText.call(this, text, ...args);
+        };
+    })()""")
     fail = False
     no_position = False
     watchlist_mode = 'open'
@@ -25,6 +32,7 @@ with sync_playwright() as pw:
     }
     poc_saves = []
     poc_calculations = []
+    chart_options = {}
     def api(route):
         path = route.request.url
         if '/api/tickers' in path:
@@ -43,9 +51,15 @@ with sync_playwright() as pw:
                                    for d, day in enumerate(days, 1)], 'before': None}
         elif '/api/chart-config?' in path:
             if route.request.method == 'PATCH':
-                poc_saves.append(route.request.post_data_json['custom_poc'])
-                custom_poc.update(poc_saves[-1])
-            payload = {'drawings': [custom_poc] if 'ticker=A' in path else []}
+                patch = route.request.post_data_json
+                if 'custom_poc' in patch:
+                    poc_saves.append(patch['custom_poc'])
+                    custom_poc.update(poc_saves[-1])
+                else:
+                    chart_options.update(patch)
+            payload = {'options': chart_options, 'drawings': [custom_poc] if 'ticker=A' in path else []}
+        elif '/api/volume-profile?' in path:
+            payload = {'poch_price': 102, 'poch_peak_date': '2026-10-10', 'volume_high_profile': [[102, 10]]}
         elif '/api/custom-poc?' in path:
             request = route.request.post_data_json
             poc_calculations.append((request['start'], request['end']))
@@ -82,6 +96,17 @@ with sync_playwright() as pw:
     assert [(poc['start'], poc['end']) for poc in poc_saves] == [('2026-10-08', '2026-10-20')]
     assert poc_saves[0]['color'] == '#7c3aed'
     assert ('2026-10-08', '2026-10-20') in poc_calculations
+    poch_button = page.locator('#toggle-poc-high')
+    with page.expect_response('**/api/volume-profile?*'):
+        poch_button.click()
+    page.mouse.move(x, y - 100)
+    page.wait_for_function("window.pochTooltip === 'Massimo di chiusura · 10 ott 2026'")
+    poch_button.click()
+    expect(poch_button).to_have_attribute('aria-pressed', 'false')
+    page.evaluate('delete window.pochTooltip')
+    page.mouse.move(x, y - 101)
+    page.clock.run_for(100)
+    assert page.evaluate('window.pochTooltip') is None
     page.get_by_role('button', name='Gestisci POC').click()
     dialog = page.locator('#custom-poc-dialog')
     dialog.get_by_role('button', name='Modifica').click()

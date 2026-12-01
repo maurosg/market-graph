@@ -766,6 +766,7 @@ async def volume_profile(
                 "volume_high_profile": [],
                 "poc_price": None,
                 "poch_price": None,
+                "poch_peak_date": None,
             }
         response.raise_for_status()
         payload = response.json()
@@ -777,6 +778,7 @@ async def volume_profile(
         "volume_high_profile": payload.get("volume_high_profile") or [],
         "poc_price": payload.get("poc_price"),
         "poch_price": payload.get("poch_price"),
+        "poch_peak_date": payload.get("poch_peak_date"),
     }
 
 

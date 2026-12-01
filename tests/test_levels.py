@@ -231,6 +231,7 @@ class WatchlistTest(GraphTestCase):
                     'volume_high_profile': [[110.0, 200.0]],
                     'poc_price': 100.0,
                     'poch_price': 110.0,
+                    'poch_peak_date': '2026-10-12',
                 })
             return httpx.Response(404)
 
@@ -247,6 +248,7 @@ class WatchlistTest(GraphTestCase):
         body = response.json()
         self.assertEqual(body['poc_price'], 100.0)
         self.assertEqual(body['poch_price'], 110.0)
+        self.assertEqual(body['poch_peak_date'], '2026-10-12')
 
     def test_global_config_persists_validated_line_styles(self):
         with TestClient(graph.app) as client:

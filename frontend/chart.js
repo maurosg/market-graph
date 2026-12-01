@@ -587,6 +587,7 @@ export class CandleChart {
       }
     }
     this.drawCustomPocs(first, last);
+    this.drawPochPeak();
     if (this.levelsVisible) {
       const styles = this.resolvedLineStyles();
       let previousLabelY = -Infinity;
@@ -776,6 +777,39 @@ export class CandleChart {
     if (opts.poc_high) drawPocLine(Number(profile?.poch_price), 'POCH', pochStyle, true);
   }
 
+  pochPeakMarker() {
+    const date = this.volumeProfile?.poch_peak_date;
+    if (!this.pocOptions?.poc_high || typeof date !== 'string') return;
+    const key = this.timeframe === 'W' ? weeklyBusinessDate(date) : date;
+    const time = key && candleTime(key);
+    if (!Number.isFinite(time)) return;
+    const index = lowerBound(this.bars, time);
+    const bar = this.bars[index];
+    if (!bar) return;
+    if (this.timeframe === 'H') {
+      // Market Data groups hourly rows by their stored UTC date.
+      if (bar.time >= time + 86_400_000 || (!index && this.hasOlderBars && bar.time > time)) return;
+    } else if (bar.time !== time) return;
+    const x = Math.round(this.xAt(index)) + 0.5;
+    if (x >= 0 && x < this.plotWidth) return { x, date };
+  }
+
+  drawPochPeak() {
+    const marker = this.pochPeakMarker();
+    if (!marker) return;
+    const { ctx } = this;
+    const style = this.resolvedLineStyles().poc_high;
+    ctx.save();
+    ctx.strokeStyle = style.color;
+    ctx.lineWidth = style.width;
+    ctx.setLineDash(DASH_PATTERNS[style.dash] ?? []);
+    ctx.beginPath();
+    ctx.moveTo(marker.x, 0);
+    ctx.lineTo(marker.x, this.plotHeight);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   yAt(price) {
     return (this.range.max - price) / (this.range.max - this.range.min) * this.plotHeight;
   }
@@ -858,7 +892,26 @@ export class CandleChart {
       return;
     }
     this.onHover(bars[index]);
-    this.drawCandleCursor(index, Math.round(hover.y));
+    const peak = this.rangeSelection ? null : this.pochPeakMarker();
+    const nearPeak = peak && Math.abs(hover.x - peak.x) <= 5;
+    this.drawCandleCursor(index, Math.round(hover.y), !nearPeak);
+    if (nearPeak) this.drawPochPeakTooltip(peak, hover.y);
+  }
+
+  drawPochPeakTooltip({ x, date }, cursorY) {
+    const ctx = this.cursorCtx;
+    const label = 'Massimo di chiusura · ' + formatters.date.format(candleTime(date));
+    const width = ctx.measureText(label).width + 16;
+    const left = clamp(x + 10, 0, Math.max(0, this.plotWidth - width));
+    const top = clamp(cursorY - 30, 0, Math.max(0, this.plotHeight - 22));
+    ctx.save();
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = this.colors.label;
+    ctx.fillRect(left, top, width, 22);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(label, left + 8, top + 11);
+    ctx.restore();
   }
 
   drawPocRangePreview(start, end) {
@@ -870,14 +923,16 @@ export class CandleChart {
     this.cursorCtx.fillRect(left, 0, right - left, this.plotHeight);
   }
 
-  drawCandleCursor(index, y) {
+  drawCandleCursor(index, y, showVertical = true) {
     const { cursorCtx: ctx, plotWidth, plotHeight, bars } = this;
     const x = Math.round(this.xAt(index));
     ctx.strokeStyle = this.colors.crosshair;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
-    ctx.moveTo(x + 0.5, 0);
-    ctx.lineTo(x + 0.5, plotHeight);
+    if (showVertical) {
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, plotHeight);
+    }
     if (y !== undefined) {
       ctx.moveTo(0, y + 0.5);
       ctx.lineTo(plotWidth, y + 0.5);

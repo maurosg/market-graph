@@ -211,6 +211,53 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   assert.equal(chart.pocHandleAt(handles[0]).edge, 'start');
 });
 
+test('POCH peak marker uses the POCH style and shows the actual date in every timeframe', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.volumeProfile = { poch_price: 50, poch_peak_date: '2025-07-14' };
+  chart.pocOptions = { poc_high: true };
+  chart.customPocs = [];
+  chart.lineStyles = { poc_high: { color: '#113355', width: 3, dash: 'dashdot' } };
+  chart.colors = {};
+  const strokes = [];
+  const labels = [];
+  chart.ctx = chart.cursorCtx = {
+    save() {}, restore() {}, clearRect() {}, fillRect() {},
+    setLineDash(dash) { this.dash = dash; },
+    beginPath() { this.path = []; },
+    moveTo(...point) { this.path.push(point); }, lineTo(...point) { this.path.push(point); },
+    stroke() { strokes.push({ color: this.strokeStyle, width: this.lineWidth, dash: this.dash, path: this.path }); },
+    measureText() { return { width: 120 }; },
+    fillText(label) { labels.push(label); },
+  };
+  chart.onHover = () => {};
+  chart.drawVolumeProfiles();
+  chart.drawPochPeak();
+  assert.equal(strokes.length, 2);
+  const [horizontal, vertical] = strokes;
+  assert.deepEqual(vertical, {
+    color: horizontal.color, width: horizontal.width, dash: horizontal.dash,
+    path: [[chart.pochPeakMarker().x, 0], [chart.pochPeakMarker().x, chart.plotHeight]],
+  });
+  chart.hover = { x: chart.pochPeakMarker().x, y: 120 };
+  chart.drawCursor();
+  assert.ok(labels.includes('Massimo di chiusura · 14 lug 2025'));
+  chart.timeframe = 'W';
+  assert.equal(chart.pochPeakMarker().x, Math.round(chart.xAt(564)) + 0.5);
+  chart.timeframe = 'H';
+  const peak = candleTime(chart.volumeProfile.poch_peak_date);
+  const hour = 3_600_000;
+  chart.bars = [peak - hour, peak + 8 * hour, peak + 9 * hour].map(time => ({ time }));
+  chart.right = chart.latestRight();
+  assert.equal(chart.pochPeakMarker().x, Math.round(chart.xAt(1)) + 0.5);
+  chart.bars = chart.bars.slice(1);
+  chart.hasOlderBars = true;
+  assert.equal(chart.pochPeakMarker(), undefined);
+  chart.hasOlderBars = false;
+  chart.pocOptions.poc_high = false;
+  assert.equal(chart.pochPeakMarker(), undefined);
+});
+
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {
   const chart = atLatest();
   const x = 400;

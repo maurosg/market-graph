@@ -128,3 +128,11 @@ A pagina visibile la data si aggiorna ogni minuto e al ritorno sulla pagina.
 Disattivando l’opzione, il campo Fine riparte dall’ultima data usata ed è
 nuovamente modificabile. I POC già salvati mantengono la fine fissa per
 impostazione predefinita.
+
+## Riferimento del POCH
+
+Con **POCH** attivo, la linea verticale ha lo stesso stile della linea del
+livello POCH. Indica la prima seduta con la chiusura massima storica e mostra
+la data al passaggio del mouse. In W è ancorata alla relativa settimana, in H
+alla prima candela della data. Il backend inoltra la data `poch_peak_date`
+restituita da Market Data insieme al profilo.
