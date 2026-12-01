@@ -631,6 +631,7 @@ class CustomPocOptions(BaseModel):
     fixed: bool = False
     visible: bool = True
     show_volume_profile: bool = False
+    show_volume_profile_outline: bool = True
     volume_profile_side: Literal["left", "right"] = "left"
 
 

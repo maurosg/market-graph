@@ -89,6 +89,41 @@ test('a projected start anchor waits for history instead of attaching to the fir
   assert.equal(strokes, 1);
 });
 
+test('a custom profile can omit its outline while keeping the same filled area', () => {
+  const chart = atLatest();
+  const filled = [];
+  const strips = [];
+  let strokes = 0;
+  let path;
+  chart.ctx = {
+    beginPath() { path = []; },
+    moveTo(x, y) { path.push([x, y]); },
+    lineTo(x, y) { path.push([x, y]); },
+    closePath() {},
+    fill() { filled.push(path); },
+    fillRect(...rect) { strips.push(rect); },
+    stroke() { strokes++; },
+  };
+  chart.timeframe = 'D';
+  const profile = {
+    timeframe: 'D', start: bars[550].time, end: bars[560].time, volumeRows: [[25, 50], [45, 100]],
+    show_volume_profile: true, volume_profile_side: 'right', color: '#123456',
+  };
+  chart.customPocs = [profile];
+  chart.drawVolumeProfiles();
+  assert.equal(strokes, 1);
+  chart.customPocs = [{ ...profile, show_volume_profile_outline: false }];
+  chart.drawVolumeProfiles();
+  assert.equal(strokes, 1);
+  assert.equal(filled.length, 2);
+  assert.deepEqual(filled[1], filled[0]);
+
+  chart.customPocs = [{ ...profile, show_volume_profile_outline: false, volumeRows: [[45, 100]] }];
+  chart.drawVolumeProfiles();
+  assert.equal(strokes, 1);
+  assert.deepEqual(strips, [[chart.xAt(560), chart.yAt(45) - 0.5, -70, 1]]);
+});
+
 test('custom POC selection snaps to candles, supports reverse order and ignores drags', () => {
   const chart = atLatest();
   chart.container = { style: {}, setPointerCapture() {} };
