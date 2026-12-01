@@ -41,6 +41,8 @@
         <div class="chart-controls">
           <button id="toggle-poc-all" class="poc-toggle" data-poc="all" type="button" aria-pressed="false" aria-label="Attiva Volume Profile e POC su tutto l'orizzonte" title="Volume Profile e POC su tutto l'orizzonte">POC</button>
           <button id="toggle-poc-high" class="poc-toggle" data-poc="high" type="button" aria-pressed="false" aria-label="Attiva Volume Profile e POC dal massimo ad oggi" title="Volume Profile e POC dal punto di massimo ad oggi">POCH</button>
+          <button id="add-custom-poc" class="poc-toggle" type="button" aria-pressed="false" disabled>POC Custom</button>
+          <button id="manage-custom-pocs" class="poc-toggle" type="button" aria-haspopup="dialog" disabled>Gestisci POC</button>
           <button id="toggle-auto-scale" class="auto-scale-toggle" type="button" aria-pressed="true" aria-label="Disattiva adattamento automatico del grafico" title="Adattamento automatico attivo (clicca per spostare il grafico liberamente)">Auto</button>
           <button id="toggle-summary" class="summary-toggle" type="button" aria-label="Nascondi prezzi e valori" title="Nascondi prezzi e valori" aria-expanded="true" aria-controls="levels-panel">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 14h18"/><path class="summary-icon-panel" d="M4 15h16v5H4z"/></svg>
@@ -54,6 +56,10 @@
       </header>
       <div class="chart-meta">
         <span id="candle-details"></span><span id="chart-unit"></span>
+      </div>
+      <div id="custom-poc-feedback" class="custom-poc-feedback" hidden>
+        <span id="custom-poc-status" role="status"></span>
+        <button id="retry-custom-poc" type="button" hidden>Riprova</button>
       </div>
       <div class="chart" id="chart">
         <canvas id="plot" role="img" aria-label="Grafico a candele dello storico prezzi"></canvas>
@@ -133,6 +139,27 @@
       <span id="config-status" role="status"></span>
       <button id="config-save" class="config-save" type="button">Salva e chiudi</button>
     </footer>
+  </dialog>
+  <dialog id="custom-poc-dialog" class="config-dialog" aria-labelledby="custom-poc-title">
+    <header class="config-dialog-header">
+      <h2 id="custom-poc-title"></h2>
+      <button id="close-custom-poc" class="config-close" type="button" aria-label="Chiudi gestione POC">✕</button>
+    </header>
+    <div id="custom-poc-list" class="config-dialog-body"></div>
+    <form id="custom-poc-form" hidden>
+      <div class="config-dialog-body custom-poc-fields">
+        <p id="custom-poc-range"></p>
+        <label>Colore <input name="color" type="color"></label>
+        <label><input name="progressive" type="checkbox"> POC progressivo</label>
+        <label><input name="fixed" type="checkbox"> POC fisso (tratteggiato)</label>
+        <label><input name="visible" type="checkbox"> Mostra sul grafico</label>
+      </div>
+      <footer class="config-dialog-footer">
+        <button id="cancel-custom-poc" type="button">Annulla</button>
+        <span id="custom-poc-save-status" role="status"></span>
+        <button class="config-save" type="submit">Salva</button>
+      </footer>
+    </form>
   </dialog>
 </body>
 </html>

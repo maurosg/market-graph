@@ -61,7 +61,7 @@ export function weeklyBusinessDate(isoDate) {
   return friday.toISOString().slice(0, 10);
 }
 
-function nearestIndex(bars, time, timeframe) {
+function lowerBound(bars, time) {
   let lo = 0;
   let hi = bars.length;
   while (lo < hi) {
@@ -69,6 +69,11 @@ function nearestIndex(bars, time, timeframe) {
     if (bars[mid].time < time) lo = mid + 1;
     else hi = mid;
   }
+  return lo;
+}
+
+function nearestIndex(bars, time, timeframe) {
+  const lo = lowerBound(bars, time);
   if (timeframe === 'W' && lo < bars.length && bars[lo].time - time < 7 * 86400000) return lo;
   if (lo === bars.length || (lo > 0 && time - bars[lo - 1].time <= bars[lo].time - time)) return lo - 1;
   return lo;
@@ -95,6 +100,7 @@ export class CandleChart {
     this.levels = [];
     this.levelsVisible = true;
     this.volumeProfile = null;
+    this.customPocs = [];
     this.pocOptions = { poc_all: false, poc_high: false };
     this.lineStyles = {};
     this.spacing = DEFAULT_SPACING;
@@ -108,7 +114,7 @@ export class CandleChart {
     container.addEventListener('pointerdown', event => this.pointerDown(event));
     container.addEventListener('pointermove', event => this.pointerMove(event));
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      container.addEventListener(event, () => this.pointerUp());
+      container.addEventListener(event, pointer => this.pointerUp(pointer));
     }
     container.addEventListener('pointerleave', () => {
       this.hover = null;
@@ -198,6 +204,16 @@ export class CandleChart {
       this.pocOptions = { poc_all: Boolean(options.poc_all), poc_high: Boolean(options.poc_high) };
     }
     this.schedule(true);
+  }
+
+  setCustomPocs(profiles) {
+    this.customPocs = profiles;
+    this.schedule(true);
+  }
+
+  selectPocRange(onSelect) {
+    this.rangeSelection = onSelect ? { onSelect } : null;
+    this.schedule();
   }
 
   setLineStyles(styles) {
@@ -339,9 +355,11 @@ export class CandleChart {
 
   pointerDown(event) {
     const { x, y } = this.point(event);
-    if (!this.bars.length || event.button !== 0 || !event.isPrimary || x >= this.plotWidth || y >= this.plotHeight) return;
-    this.drag = { id: event.pointerId, x, y };
+    if (!this.bars.length || event.button !== 0 || !event.isPrimary
+        || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
+    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection };
     this.container.setPointerCapture(event.pointerId);
+    if (this.drag.selection) return;
     this.container.style.cursor = 'grabbing';
     this.hover = null;
     this.schedule();
@@ -351,6 +369,12 @@ export class CandleChart {
     if (!this.bars.length || !event.isPrimary) return;
     const point = this.point(event);
     if (this.drag?.id === event.pointerId) {
+      if (this.drag.selection) {
+        if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
+        this.drag.selection = null;
+        this.container.style.cursor = 'grabbing';
+        this.hover = null;
+      }
       this.right += (this.drag.x - point.x) / this.spacing;
       this.drag.x = point.x;
       this.clampRight();
@@ -372,10 +396,26 @@ export class CandleChart {
     this.schedule();
   }
 
-  pointerUp() {
-    if (!this.drag) return;
+  pointerUp(event) {
+    if (!this.drag || event.pointerId !== this.drag.id) return;
+    const { selection } = this.drag;
     this.drag = null;
     this.container.style.cursor = '';
+    if (event.type !== 'pointerup' || !selection || selection !== this.rangeSelection) return;
+    const { x, y } = this.point(event);
+    if (x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
+    const bar = this.bars[Math.round(this.indexAt(x))];
+    if (!bar) return;
+    if (selection.start === undefined) {
+      selection.start = bar.time;
+      selection.onSelect(bar.time);
+    } else {
+      const start = Math.min(selection.start, bar.time);
+      const end = Math.max(selection.start, bar.time);
+      this.selectPocRange(null);
+      selection.onSelect(start, end);
+    }
+    this.schedule();
   }
 
   schedule(redraw = false) {
@@ -455,6 +495,7 @@ export class CandleChart {
         ctx.fillRect(bodyX, bodyY, bodyWidth, bodyHeight);
       }
     }
+    this.drawCustomPocs(first, last);
     if (this.levelsVisible) {
       const styles = this.resolvedLineStyles();
       let previousLabelY = -Infinity;
@@ -485,6 +526,53 @@ export class CandleChart {
     }
     ctx.restore();
     if (first < 65) this.onNearStart();
+  }
+
+  drawCustomPocs(first, last) {
+    const { ctx, bars, spacing } = this;
+    for (const profile of this.customPocs) {
+      const start = Math.max(first, lowerBound(bars, profile.start));
+      const end = Math.min(last, lowerBound(bars, profile.end + 1) - 1);
+      if (start > end) continue;
+      ctx.save();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = profile.color;
+      if (profile.progressive && profile.points.length) {
+        const { points } = profile;
+        let next = lowerBound(points, bars[start].time);
+        let price = points[next - 1]?.price;
+        let previousY;
+        ctx.beginPath();
+        for (let index = start; index <= end; index += 1) {
+          while (next < points.length && points[next].time <= bars[index].time) {
+            price = points[next++].price;
+          }
+          if (!Number.isFinite(price)) {
+            previousY = undefined;
+            continue;
+          }
+          const x = this.xAt(index);
+          const y = this.yAt(price);
+          if (previousY === undefined) ctx.moveTo(x - spacing / 2, y);
+          else {
+            ctx.lineTo(x, previousY);
+            ctx.lineTo(x, y);
+          }
+          previousY = y;
+        }
+        if (previousY !== undefined) ctx.lineTo(this.xAt(end) + spacing / 2, previousY);
+        ctx.stroke();
+      }
+      if (profile.fixed && Number.isFinite(profile.fixedPrice)) {
+        ctx.setLineDash([6, 4]);
+        const y = this.yAt(profile.fixedPrice);
+        ctx.beginPath();
+        ctx.moveTo(this.xAt(start) - spacing / 2, y);
+        ctx.lineTo(this.xAt(end) + spacing / 2, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   drawVolumeProfiles() {
@@ -615,6 +703,15 @@ export class CandleChart {
     const { cursorCtx: ctx, plotWidth, plotHeight, hover, bars } = this;
     ctx.clearRect(0, 0, this.width, this.height);
     const index = hover && bars.length && this.range ? Math.round(this.indexAt(hover.x)) : -1;
+    const start = this.rangeSelection?.start;
+    if (start !== undefined && bars.length) {
+      const firstX = this.xAt(lowerBound(bars, start));
+      const otherX = bars[index] ? this.xAt(index) : firstX;
+      const left = clamp(Math.min(firstX, otherX) - this.spacing / 2, 0, plotWidth);
+      const right = clamp(Math.max(firstX, otherX) + this.spacing / 2, 0, plotWidth);
+      ctx.fillStyle = hexToRgba(this.colors.crosshair, 0.22);
+      ctx.fillRect(left, 0, right - left, plotHeight);
+    }
     if (index < 0 || index >= bars.length || hover.x >= plotWidth || hover.y >= plotHeight) {
       this.onHover(bars.at(-1));
       return;

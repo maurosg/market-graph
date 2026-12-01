@@ -1,4 +1,5 @@
 import { CandleChart, candleTime } from './chart.js';
+import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
@@ -43,6 +44,7 @@ let loadController;
 let configController;
 let loadedConfigTicker = null;
 let chartConfig = emptyChartConfig();
+const chartWrites = new Map();
 let requestedAnchor;
 let hoverBar;
 
@@ -62,6 +64,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onNearStart: loadOlder,
   onAutoScaleChange: syncAutoScale,
 });
+const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true));
 
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
@@ -160,6 +163,9 @@ function putCache(key, series) {
 }
 
 function syncPocButtons() {
+  const disabled = !selected || loadedConfigTicker !== selected.ticker || chartWrites.has(selected.ticker);
+  pocAllButton.disabled = disabled;
+  pocHighButton.disabled = disabled;
   const allOn = Boolean(chartConfig.options?.poc_all);
   const highOn = Boolean(chartConfig.options?.poc_high);
   pocAllButton.setAttribute('aria-pressed', String(allOn));
@@ -189,71 +195,86 @@ async function ensureVolumeProfile(item, signal) {
   }
 }
 
-async function loadChartConfig(item) {
-  configController?.abort();
-  if (!item) {
-    loadedConfigTicker = null;
-    chartConfig = emptyChartConfig();
-    syncPocButtons();
-    chart.setVolumeProfile(null, chartConfig.options);
-    return;
-  }
-  if (loadedConfigTicker === item.ticker) {
-    syncPocButtons();
+function applyChartConfig(remote) {
+  chartConfig = {
+    schema_version: remote.schema_version || 1,
+    options: { poc_all: false, poc_high: false, ...(remote.options || {}) },
+    drawings: Array.isArray(remote.drawings) ? remote.drawings : [],
+  };
+  syncPocButtons();
+  customPocs.setConfig(chartConfig.drawings);
+  chart.setVolumeProfile(undefined, chartConfig.options);
+}
+
+async function loadChartConfig(item, retry = false) {
+  if (!retry && item && loadedConfigTicker === item.ticker) {
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
       ensureVolumeProfile(item, configController?.signal);
     }
     return;
   }
-  loadedConfigTicker = item.ticker;
+  configController?.abort();
+  loadedConfigTicker = null;
   chartConfig = emptyChartConfig();
+  customPocs.setConfig(null);
   syncPocButtons();
   chart.setVolumeProfile(null, chartConfig.options);
+  if (!item) return;
   const controller = configController = new AbortController();
   try {
+    await chartWrites.get(item.ticker)?.catch(() => {});
+    if (controller.signal.aborted) return;
     const remote = await getJson('/api/chart-config?' + new URLSearchParams({ ticker: item.ticker }), controller.signal);
     if (controller.signal.aborted || selected?.ticker !== item.ticker) return;
-    chartConfig = {
-      schema_version: remote.schema_version || 1,
-      options: { poc_all: false, poc_high: false, ...(remote.options || {}) },
-      drawings: Array.isArray(remote.drawings) ? remote.drawings : [],
-    };
-    syncPocButtons();
-    chart.setVolumeProfile(undefined, chartConfig.options);
+    loadedConfigTicker = item.ticker;
+    applyChartConfig(remote);
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
       await ensureVolumeProfile(item, controller.signal);
     }
   } catch {
-    // Keep defaults if config storage is temporarily unavailable.
+    if (!controller.signal.aborted) customPocs.setConfig(null, true);
   }
 }
 
-async function saveChartConfig(item) {
+async function saveChartPatch(patch) {
+  const item = selected;
+  const controller = configController;
+  if (!item || loadedConfigTicker !== item.ticker) throw new Error('Configurazione del ticker non disponibile.');
+  const path = '/api/chart-config?' + new URLSearchParams({ ticker: item.ticker });
+  const previous = chartWrites.get(item.ticker);
+  const write = (async () => {
+    await previous?.catch(() => {});
+    const response = await fetch(path, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (response.status === 409) throw new Error((await response.json()).detail);
+    if (!response.ok) throw new Error('Salvataggio non riuscito. Riprova.');
+    return response.json();
+  })();
+  chartWrites.set(item.ticker, write);
+  syncPocButtons();
+  try {
+    const remote = await write;
+    if (configController === controller && selected?.ticker === item.ticker) applyChartConfig(remote);
+  } finally {
+    if (chartWrites.get(item.ticker) === write) chartWrites.delete(item.ticker);
+    syncPocButtons();
+  }
+}
+
+async function togglePoc(key) {
+  const item = selected;
   if (!item) return;
   try {
-    await fetch('/api/chart-config?' + new URLSearchParams({ ticker: item.ticker }), {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({
-        schema_version: chartConfig.schema_version || 1,
-        options: chartConfig.options,
-        drawings: chartConfig.drawings || [],
-      }),
-    });
+    await saveChartPatch({ [key]: !chartConfig.options[key] });
+    if (selected === item && (chartConfig.options.poc_all || chartConfig.options.poc_high)) {
+      ensureVolumeProfile(item, configController?.signal);
+    }
   } catch {
-    // Non-blocking persistence failure.
+    if (selected === item) customPocs.reportSaveFailure();
   }
-}
-
-function togglePoc(key) {
-  if (!selected) return;
-  chartConfig.options[key] = !chartConfig.options[key];
-  syncPocButtons();
-  chart.setVolumeProfile(undefined, chartConfig.options);
-  if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
-    ensureVolumeProfile(selected, configController?.signal);
-  }
-  saveChartConfig(selected);
 }
 
 async function selectSeries(anchor = null) {
@@ -263,6 +284,7 @@ async function selectSeries(anchor = null) {
   const { signal } = loadController;
   const item = selected;
   positionLevels.select(item);
+  customPocs.setContext(item, timeframe);
   loadChartConfig(item);
   const interval = timeframe;
   active = null;
@@ -303,6 +325,7 @@ async function selectSeries(anchor = null) {
     putCache(key, series);
     active = { item, interval, signal, series, pending: false, failed: false };
     chart.setSeries(series.bars, interval, anchor);
+    customPocs.setSeriesReady(Boolean(series.bars.length));
     showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');
   } catch {
     if (!signal.aborted) showMessage('chart', 'Impossibile caricare lo storico.', true);

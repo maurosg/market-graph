@@ -19,6 +19,28 @@ function atLatest() {
   return chart;
 }
 
+test('custom POC selection snaps to candles, supports reverse order and ignores drags', () => {
+  const chart = atLatest();
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  const picked = [];
+  chart.selectPocRange((...range) => picked.push(range));
+  const pointer = (index, type) => ({
+    x: chart.xAt(index), y: 120, pointerId: 1, isPrimary: true, button: 0, type,
+  });
+  chart.pointerDown(pointer(598, 'pointerdown'));
+  chart.pointerUp(pointer(598, 'pointerup'));
+  assert.equal(chart.rangeSelection.start, bars[598].time);
+  chart.pointerDown(pointer(590, 'pointerdown'));
+  chart.pointerMove(pointer(580, 'pointermove'));
+  chart.pointerUp(pointer(580, 'pointerup'));
+  assert.deepEqual(picked, [[bars[598].time]]);
+  chart.pointerDown(pointer(585, 'pointerdown'));
+  chart.pointerUp(pointer(585, 'pointerup'));
+  assert.deepEqual(picked.at(-1), [bars[585].time, bars[598].time]);
+  assert.equal(chart.rangeSelection, null);
+});
+
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {
   const chart = atLatest();
   const x = 400;

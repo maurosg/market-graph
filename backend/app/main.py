@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 try:
     from app.storage import ChartConfigStore
@@ -590,6 +590,71 @@ class ChartConfigPayload(BaseModel):
     drawings: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
 
 
+class PocRange(BaseModel):
+    timeframe: Literal["H", "D", "W"]
+    start: Annotated[str, Field(min_length=10, max_length=19)]
+    end: Annotated[str, Field(min_length=10, max_length=19)]
+
+    def bounds(self) -> tuple[datetime, datetime]:
+        if self.timeframe == "H":
+            first, last = (datetime.strptime(value, "%Y-%m-%d %H:%M:%S") for value in (self.start, self.end))
+            if (first.isoformat(" "), last.isoformat(" ")) != (self.start, self.end):
+                raise ValueError("Orario non valido.")
+            return first, last + timedelta(seconds=1)
+        first, last = (date.fromisoformat(value) for value in (self.start, self.end))
+        if (first.isoformat(), last.isoformat()) != (self.start, self.end):
+            raise ValueError("Data non valida.")
+        if self.timeframe == "W":
+            if first.weekday() != 4 or last.weekday() != 4:
+                raise ValueError("Data settimanale non valida.")
+            first -= timedelta(days=4)
+            last += timedelta(days=2)
+        return datetime.combine(first, datetime.min.time()), datetime.combine(last + timedelta(days=1), datetime.min.time())
+
+    @model_validator(mode="after")
+    def validate_bounds(self):
+        try:
+            if self.start > self.end:
+                raise ValueError("L'inizio deve precedere la fine.")
+            self.bounds()
+        except OverflowError as exc:
+            raise ValueError("Intervallo non valido.") from exc
+        return self
+
+
+PocId = Annotated[str, Field(pattern=r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$")]
+
+
+class CustomPoc(PocRange):
+    type: Literal["custom_poc"] = "custom_poc"
+    id: PocId
+    color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#7c3aed"
+    progressive: bool = True
+    fixed: bool = False
+    visible: bool = True
+
+
+class CustomPocQuery(PocRange):
+    display_timeframe: Literal["H", "D", "W"]
+    tick_size: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+    progressive: bool = True
+    points_from: date | None = None
+    points_until: date | None = None
+
+
+class ChartConfigPatch(BaseModel):
+    poc_all: bool | None = None
+    poc_high: bool | None = None
+    custom_poc: CustomPoc | None = None
+    remove_custom_poc: PocId | None = None
+
+    @model_validator(mode="after")
+    def validate_operation(self):
+        if self.custom_poc and self.remove_custom_poc:
+            raise ValueError("Selezionare una sola operazione sul POC.")
+        return self
+
+
 class LineStylePayload(BaseModel):
     color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
     width: Annotated[float, Field(ge=0.5, le=5.0)] = 1.5
@@ -604,6 +669,56 @@ class GlobalConfigPayload(BaseModel):
     line_styles: dict[str, LineStylePayload] = Field(default_factory=dict)
 
 
+async def poc_distribution(request: Request) -> str:
+    try:
+        market_cfg = await upstream(request, f"{CONFIG_URL}/config/market")
+        configured = (market_cfg.get("payload") or {}).get("volume_profile_distribution")
+        if configured in ("min-max", "open-close", "close"):
+            return configured
+    except HTTPException:
+        pass
+    return "min-max"
+
+
+@app.post("/api/custom-poc")
+async def custom_poc_profile(
+    request: Request, payload: CustomPocQuery,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    start, stop = payload.bounds()
+    params = {
+        "ticker": symbol, "start": start.isoformat(), "stop": stop.isoformat(),
+        "timeframe": payload.display_timeframe, "progressive": str(payload.progressive).lower(),
+        "volume_distribution": await poc_distribution(request),
+    }
+    if payload.tick_size is not None:
+        params["tick_size"] = payload.tick_size
+    if payload.points_from is not None:
+        params["points_from"] = payload.points_from.isoformat()
+    if payload.points_until is not None:
+        params["points_until"] = payload.points_until.isoformat()
+    try:
+        response = await request.app.state.client.get(
+            f"{MARKET_DATA_URL}/market-data/custom-poc", params=params,
+            timeout=httpx.Timeout(8, read=25),
+        )
+        response.raise_for_status()
+        result = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "POC Custom temporaneamente non disponibile.") from exc
+    last = stop - timedelta(seconds=1)
+    if payload.display_timeframe == "H":
+        bounds = [start.isoformat(" "), last.isoformat(" ")]
+    elif payload.display_timeframe == "W":
+        bounds = [weekly_business_date(value.date()).isoformat() for value in (start, last)]
+    else:
+        bounds = [value.date().isoformat() for value in (start, last)]
+    return {**result, "start": bounds[0], "end": bounds[1]}
+
+
 @app.get("/api/volume-profile")
 async def volume_profile(
     request: Request,
@@ -614,15 +729,7 @@ async def volume_profile(
     symbol = ticker.strip().upper()
     if not symbol:
         raise HTTPException(422, "Ticker obbligatorio.")
-    distribution = "min-max"
-    try:
-        market_cfg = await upstream(request, f"{CONFIG_URL}/config/market")
-        configured = (market_cfg.get("payload") or {}).get("volume_profile_distribution")
-        if configured in ("min-max", "open-close", "close"):
-            distribution = configured
-    except HTTPException:
-        pass
-    params: dict[str, Any] = {"ticker": symbol, "volume_distribution": distribution}
+    params: dict[str, Any] = {"ticker": symbol, "volume_distribution": await poc_distribution(request)}
     if tick_size is not None and isfinite(tick_size) and tick_size > 0:
         params["tick_size"] = tick_size
     try:
@@ -680,6 +787,27 @@ async def put_chart_config(
             payload.options.model_dump(),
             payload.drawings,
         )
+    except Exception as exc:
+        raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
+
+
+@app.patch("/api/chart-config")
+async def patch_chart_config(
+    request: Request, payload: ChartConfigPatch,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+):
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    options = payload.model_dump(include={"poc_all", "poc_high"}, exclude_none=True)
+    drawing = payload.custom_poc
+    try:
+        return await request.app.state.config_store.patch(
+            symbol, options, drawing.id if drawing else payload.remove_custom_poc,
+            drawing.model_dump() if drawing else None,
+        )
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
 

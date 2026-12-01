@@ -1,6 +1,7 @@
 """PostgreSQL persistence for per-ticker chart options and future drawings."""
 import asyncio
 import json
+from threading import Lock
 from typing import Any
 
 DEFAULT_OPTIONS = {"poc_all": False, "poc_high": False}
@@ -60,6 +61,59 @@ class ChartConfigStore:
         self._memory: dict[str, dict[str, Any]] = {}
         self._global_memory: dict[str, Any] | None = None
         self._schema_ready = False
+        self._memory_lock = Lock()
+
+    def _patch_sync(
+        self, ticker: str, options: dict[str, bool],
+        drawing_id: str | None, drawing: dict[str, Any] | None,
+    ) -> dict[str, Any]:
+        def apply(record):
+            record["options"] = {**normalize_options(record["options"]), **options}
+            if drawing_id is not None:
+                drawings = list(record["drawings"])
+                index = next((
+                    index for index, item in enumerate(drawings)
+                    if isinstance(item, dict) and item.get("type") == "custom_poc" and item.get("id") == drawing_id
+                ), len(drawings))
+                if index < len(drawings):
+                    drawings[index:index + 1] = [] if drawing is None else [drawing]
+                elif drawing is not None:
+                    if len(drawings) >= 500:
+                        raise ValueError("Limite dei disegni raggiunto.")
+                    drawings.append(drawing)
+                record["drawings"] = drawings
+            return record
+
+        if not self.dsn:
+            with self._memory_lock:
+                record = apply(self._get_sync(ticker))
+                return self._save_sync(ticker, record["schema_version"], record["options"], record["drawings"])
+
+        self._ensure_schema_sync()
+        with self._connect() as conn, conn.cursor() as cur:
+            cur.execute("INSERT INTO chart_configs (ticker) VALUES (%s) ON CONFLICT DO NOTHING", (ticker,))
+            cur.execute(
+                "SELECT schema_version, options, drawings FROM chart_configs WHERE ticker = %s FOR UPDATE",
+                (ticker,),
+            )
+            version, stored_options, drawings = cur.fetchone()
+            record = apply({
+                "ticker": ticker, "schema_version": version, "options": stored_options,
+                "drawings": drawings if isinstance(drawings, list) else [],
+            })
+            cur.execute(
+                "UPDATE chart_configs SET options = %s::jsonb, drawings = %s::jsonb, updated_at = NOW() "
+                "WHERE ticker = %s RETURNING updated_at",
+                (json.dumps(record["options"]), json.dumps(record["drawings"]), ticker),
+            )
+            record["updated_at"] = cur.fetchone()[0].isoformat()
+            return record
+
+    async def patch(
+        self, ticker: str, options: dict[str, bool],
+        drawing_id: str | None = None, drawing: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await asyncio.to_thread(self._patch_sync, ticker, options, drawing_id, drawing)
 
     def _connect(self):
         import psycopg
