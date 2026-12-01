@@ -172,8 +172,9 @@ export class CandleChart {
     this.schedule(true);
   }
 
-  setSeries(bars, timeframe, anchor = null) {
+  setSeries(bars, timeframe, anchor = null, hasOlderBars = false) {
     this.bars = bars;
+    this.hasOlderBars = hasOlderBars;
     this.timeframe = timeframe;
     this.spacing = DEFAULT_SPACING;
     const latest = bars.length - 1;
@@ -240,9 +241,10 @@ export class CandleChart {
     this.schedule(true);
   }
 
-  prepend(bars) {
+  prepend(bars, hasOlderBars = false) {
     const added = bars.length - this.bars.length;
     this.bars = bars;
+    this.hasOlderBars = hasOlderBars;
     this.right += added;
     this.schedule(true);
   }
@@ -591,15 +593,12 @@ export class CandleChart {
     const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
     const fillAlpha = dark ? 0.22 : 0.18;
 
-    const drawArea = (rows, side, color, maxVolume) => {
+    const drawArea = (rows, originX, direction, width, color, maxVolume) => {
       if (!rows.length || maxVolume <= 0) return;
-      const originX = side === 'right' ? plotWidth : 0;
-      const direction = side === 'right' ? -1 : 1;
-      const maxWidth = plotWidth * 0.18;
       ctx.beginPath();
       ctx.moveTo(originX, this.yAt(rows[0][0]));
       for (const [price, vol] of rows) {
-        ctx.lineTo(originX + direction * (vol / maxVolume) * maxWidth, this.yAt(price));
+        ctx.lineTo(originX + direction * (vol / maxVolume) * width, this.yAt(price));
       }
       ctx.lineTo(originX, this.yAt(rows[rows.length - 1][0]));
       ctx.closePath();
@@ -609,7 +608,7 @@ export class CandleChart {
       ctx.beginPath();
       if (rows.length === 1) ctx.moveTo(originX, this.yAt(rows[0][0]));
       rows.forEach(([price, vol], idx) => {
-        const x = originX + direction * (vol / maxVolume) * maxWidth;
+        const x = originX + direction * (vol / maxVolume) * width;
         const y = this.yAt(price);
         if (idx === 0 && rows.length > 1) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
@@ -619,10 +618,28 @@ export class CandleChart {
       ctx.stroke();
     };
 
-    drawArea(allRows, 'left', pocStyle.color, maxVolume);
-    drawArea(highRows, 'right', pochStyle.color, maxVolume);
+    const maxWidth = plotWidth * 0.18;
+    drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume);
+    drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume);
     for (const poc of custom) {
-      drawArea(poc.volumeRows, poc.volume_profile_side, poc.color, peak(poc.volumeRows));
+      const { bars } = this;
+      const start = lowerBound(bars, poc.start);
+      const end = lowerBound(bars, poc.end + 1) - 1;
+      if (start > end) continue;
+
+      const fromEnd = poc.volume_profile_side === 'right';
+      const anchor = fromEnd ? end : start;
+      if (poc.timeframe === this.timeframe) {
+        if (bars[anchor].time !== (fromEnd ? poc.end : poc.start)) continue;
+      } else if (!fromEnd && this.hasOlderBars && poc.start < bars[0].time) {
+        // The first candle of a projected range may still be in an unloaded history page.
+        continue;
+      }
+
+      const originX = this.xAt(anchor);
+      if (originX < 0 || originX >= plotWidth) continue;
+      const width = Math.min(maxWidth, Math.max(0.5, end - start) * this.spacing);
+      drawArea(poc.volumeRows, originX, fromEnd ? -1 : 1, width, poc.color, peak(poc.volumeRows));
     }
 
     const drawPocLine = (price, label, style, alignRight) => {

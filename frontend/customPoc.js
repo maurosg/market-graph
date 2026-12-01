@@ -186,7 +186,8 @@ export class CustomPocs {
       const modes = [
         drawing.progressive && 'Progressivo',
         drawing.fixed && 'Fisso',
-        drawing.show_volume_profile && ('Profilo volumi a ' + (drawing.volume_profile_side === 'right' ? 'destra' : 'sinistra')),
+        drawing.show_volume_profile && (drawing.volume_profile_side === 'right'
+          ? 'Profilo volumi dalla fine verso sinistra' : 'Profilo volumi dall’inizio verso destra'),
       ].filter(Boolean);
       label.textContent = [
         rangeLabel(drawing), modes.join(' + ') || 'Nessuna visualizzazione attiva', !drawing.visible && 'Nascosto',

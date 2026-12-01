@@ -19,7 +19,7 @@ function atLatest() {
   return chart;
 }
 
-test('custom volume profiles render on their chosen edge and use the POC color', () => {
+test('custom volume profiles follow the selected candles and disappear when their anchor leaves the plot', () => {
   const chart = atLatest();
   const strokes = [];
   let path;
@@ -31,17 +31,62 @@ test('custom volume profiles render on their chosen edge and use the POC color',
     fill() {},
     stroke() { strokes.push({ color: this.strokeStyle, path }); },
   };
+  chart.timeframe = 'D';
+  const start = 550;
+  const end = 560;
+  const profile = { timeframe: 'D', start: bars[start].time, end: bars[end].time, volumeRows: [[65, 50]], show_volume_profile: true };
   chart.customPocs = [
-    { show_volume_profile: true, volume_profile_side: 'left', color: '#123456', volumeRows: [[25, 50], [45, 100]] },
-    { show_volume_profile: true, volume_profile_side: 'right', color: '#abcdef', volumeRows: [[65, 50]] },
-    { show_volume_profile: false, volume_profile_side: 'right', volumeRows: [[65, 50]] },
+    { ...profile, volume_profile_side: 'left', color: '#123456' },
+    { ...profile, volume_profile_side: 'right', color: '#abcdef' },
+    { ...profile, show_volume_profile: false },
   ];
+  const draw = () => {
+    strokes.length = 0;
+    chart.drawVolumeProfiles();
+    return strokes.map(({ color }) => color);
+  };
+  assert.deepEqual(draw(), ['#123456', '#abcdef']);
+  const y = chart.yAt(65);
+  assert.deepEqual(strokes[0].path, [[chart.xAt(start), y], [chart.xAt(end), y]]);
+  assert.deepEqual(strokes[1].path, [[chart.xAt(end), y], [chart.xAt(start), y]]);
+
+  chart.right = start + (chart.plotWidth + 4) / chart.spacing;
+  assert.deepEqual(draw(), ['#abcdef']);
+  chart.right = end - 4 / chart.spacing;
+  assert.deepEqual(draw(), ['#123456']);
+  chart.right = chart.latestRight();
+  assert.deepEqual(draw(), ['#123456', '#abcdef']);
+
+  chart.customPocs = [{ ...chart.customPocs[0], start: bars[end].time }];
+  assert.deepEqual(draw(), ['#123456']);
+  assert.deepEqual(strokes[0].path, [[chart.xAt(end), y], [chart.xAt(end) + chart.spacing / 2, y]]);
+
+  chart.customPocs = [];
+  chart.volumeProfile = { volume_profile: [[65, 50]], volume_high_profile: [[65, 100]] };
+  chart.pocOptions = { poc_all: true, poc_high: true };
+  draw();
+  const fullWidth = chart.plotWidth * .18;
+  assert.deepEqual(strokes[0].path, [[0, y], [fullWidth / 2, y]]);
+  assert.deepEqual(strokes[1].path, [[chart.plotWidth, y], [chart.plotWidth - fullWidth, y]]);
+});
+
+test('a projected start anchor waits for history instead of attaching to the first loaded candle', () => {
+  const chart = atLatest();
+  let strokes = 0;
+  chart.ctx = { beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() { strokes++; } };
+  chart.timeframe = 'D';
+  chart.bars = bars.slice(550);
+  chart.hasOlderBars = true;
+  chart.right = chart.latestRight();
+  chart.customPocs = [{
+    timeframe: 'W', start: bars[545].time, end: bars[560].time, volumeRows: [[65, 50]],
+    show_volume_profile: true, volume_profile_side: 'left', color: '#123456',
+  }];
   chart.drawVolumeProfiles();
-  assert.deepEqual(strokes.map(stroke => stroke.color), ['#123456', '#abcdef']);
-  assert.deepEqual(strokes[0].path[0], [chart.plotWidth * .09, chart.yAt(25)]);
-  assert.deepEqual(strokes[1].path, [
-    [chart.plotWidth, chart.yAt(65)], [chart.plotWidth - chart.plotWidth * .18, chart.yAt(65)],
-  ]);
+  assert.equal(strokes, 0);
+  chart.prepend(bars.slice(540), true);
+  chart.drawVolumeProfiles();
+  assert.equal(strokes, 1);
 });
 
 test('custom POC selection snaps to candles, supports reverse order and ignores drags', () => {

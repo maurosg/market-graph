@@ -324,7 +324,7 @@ async function selectSeries(anchor = null) {
     }
     putCache(key, series);
     active = { item, interval, signal, series, pending: false, failed: false };
-    chart.setSeries(series.bars, interval, anchor);
+    chart.setSeries(series.bars, interval, anchor, Boolean(series.before));
     customPocs.setSeriesReady(Boolean(series.bars.length));
     showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');
   } catch {
@@ -349,7 +349,7 @@ async function loadOlder(retry = false) {
     const page = await getCandles(item.ticker, interval, signal, series.before, 900);
     if (signal.aborted) return;
     mergePage(series, page);
-    chart.prepend(series.bars);
+    chart.prepend(series.bars, Boolean(series.before));
     showMessage('history');
   } catch {
     if (signal.aborted) return;
