@@ -81,7 +81,7 @@ class ChartConfigStore:
 
     def _patch_sync(
         self, ticker: str, options: dict[str, bool],
-        drawing_id: str | None, drawing: dict[str, Any] | None,
+        drawing_id: str | None, drawing: dict[str, Any] | None, target_type: str | None,
     ) -> dict[str, Any]:
         def apply(record):
             record["options"] = {**normalize_options(record["options"]), **options}
@@ -89,9 +89,12 @@ class ChartConfigStore:
                 drawings = list(record["drawings"])
                 index = next((
                     index for index, item in enumerate(drawings)
-                    if isinstance(item, dict) and item.get("type") == "custom_poc" and item.get("id") == drawing_id
+                    if isinstance(item, dict) and item.get("id") == drawing_id
+                    and item.get("type") in ("custom_poc", "segment", "horizontal", "rectangle", "text")
                 ), len(drawings))
                 if index < len(drawings):
+                    if target_type and drawings[index].get("type") != target_type:
+                        raise ValueError("Il tipo di oggetto non corrisponde.")
                     drawings[index:index + 1] = [] if drawing is None else [drawing]
                 elif drawing is not None:
                     if len(drawings) >= 500:
@@ -127,9 +130,9 @@ class ChartConfigStore:
 
     async def patch(
         self, ticker: str, options: dict[str, bool],
-        drawing_id: str | None = None, drawing: dict[str, Any] | None = None,
+        drawing_id: str | None = None, drawing: dict[str, Any] | None = None, target_type: str | None = None,
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(self._patch_sync, ticker, options, drawing_id, drawing)
+        return await asyncio.to_thread(self._patch_sync, ticker, options, drawing_id, drawing, target_type)
 
     def _connect(self):
         import psycopg

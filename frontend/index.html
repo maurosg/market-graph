@@ -42,7 +42,13 @@
           <button id="toggle-poc-all" class="poc-toggle" data-poc="all" type="button" aria-pressed="false" aria-label="Attiva Volume Profile e POC su tutto l'orizzonte" title="Volume Profile e POC su tutto l'orizzonte">POC</button>
           <button id="toggle-poc-high" class="poc-toggle" data-poc="high" type="button" aria-pressed="false" aria-label="Attiva Volume Profile e POC dal massimo ad oggi" title="Volume Profile e POC dal punto di massimo ad oggi">POCH</button>
           <button id="add-custom-poc" class="poc-toggle" type="button" aria-pressed="false" disabled>POC Custom</button>
-          <button id="manage-custom-pocs" class="poc-toggle" type="button" aria-haspopup="dialog" disabled>Gestisci POC</button>
+          <div class="drawing-buttons" role="group" aria-label="Strumenti di disegno">
+            <button type="button" data-drawing="segment" aria-label="Linea generica" title="Linea generica" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 18 12-12"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg></button>
+            <button type="button" data-drawing="horizontal" aria-label="Linea orizzontale" title="Linea orizzontale" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18"/><circle cx="12" cy="12" r="2"/></svg></button>
+            <button type="button" data-drawing="rectangle" aria-label="Rettangolo" title="Rettangolo" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
+            <button type="button" data-drawing="text" aria-label="Testo" title="Testo" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14m-4 0h8M5 5v3m14-3v3"/></svg></button>
+          </div>
+          <button id="manage-custom-pocs" class="poc-toggle" type="button" aria-haspopup="dialog" disabled>Gestisci oggetti</button>
           <button id="toggle-auto-scale" class="auto-scale-toggle" type="button" aria-pressed="true" aria-label="Disattiva adattamento automatico del grafico" title="Adattamento automatico attivo (clicca per spostare il grafico liberamente)">Auto</button>
           <button id="toggle-summary" class="summary-toggle" type="button" aria-label="Nascondi prezzi e valori" title="Nascondi prezzi e valori" aria-expanded="true" aria-controls="levels-panel">
             <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 14h18"/><path class="summary-icon-panel" d="M4 15h16v5H4z"/></svg>
@@ -64,6 +70,11 @@
       <div class="chart" id="chart">
         <canvas id="plot" role="img" aria-label="Grafico a candele dello storico prezzi"></canvas>
         <canvas id="crosshair" aria-hidden="true"></canvas>
+        <form id="chart-text-entry" class="chart-text-entry" hidden>
+          <input name="text" type="text" maxlength="200" required aria-label="Testo sul grafico" placeholder="Scrivi il testo">
+          <button type="submit">Salva</button>
+          <button type="button" data-cancel aria-label="Annulla inserimento testo">✕</button>
+        </form>
         <div id="chart-message" class="chart-message">
           <span id="chart-status" role="status">Caricamento ticker…</span>
           <button id="retry-chart" type="button" hidden>Riprova</button>
@@ -161,7 +172,7 @@
   <dialog id="custom-poc-dialog" class="config-dialog" aria-labelledby="custom-poc-title">
     <header class="config-dialog-header">
       <h2 id="custom-poc-title"></h2>
-      <button id="close-custom-poc" class="config-close" type="button" aria-label="Chiudi gestione POC">✕</button>
+      <button id="close-custom-poc" class="config-close" type="button" aria-label="Chiudi gestione oggetti">✕</button>
     </header>
     <div id="custom-poc-list" class="config-dialog-body"></div>
     <form id="custom-poc-form" hidden>
@@ -186,6 +197,30 @@
       <footer class="config-dialog-footer">
         <button id="cancel-custom-poc" type="button">Annulla</button>
         <span id="custom-poc-save-status" role="status"></span>
+        <button class="config-save" type="submit">Salva</button>
+      </footer>
+    </form>
+    <form id="drawing-form" hidden>
+      <div class="config-dialog-body custom-poc-fields">
+        <label>Colore <input name="color" type="color"></label>
+        <label><input name="visible" type="checkbox"> Mostra sul grafico</label>
+        <div class="custom-poc-fields" data-stroke>
+          <label>Spessore <input name="width" type="number" min="0.5" max="5" step="0.5"></label>
+          <label>Tratto <select name="dash"><option value="solid">Continuo</option><option value="dashed">Tratteggiato</option><option value="dotted">Punteggiato</option><option value="dashdot">Tratto-punto</option></select></label>
+        </div>
+        <div class="custom-poc-fields" data-rectangle>
+          <label><input name="fill" type="checkbox"> Riempimento</label>
+          <label>Opacità del riempimento (%) <input name="fill_opacity" type="number" min="0" max="100" step="1"></label>
+          <label><input name="extend_right" type="checkbox"> Estendi all’ultima candela</label>
+        </div>
+        <div class="custom-poc-fields" data-text>
+          <label>Testo <input name="text" type="text" maxlength="200"></label>
+          <label>Dimensione <input name="font_size" type="number" min="10" max="40" step="1"></label>
+        </div>
+      </div>
+      <footer class="config-dialog-footer">
+        <button id="cancel-drawing" type="button">Annulla</button>
+        <span id="drawing-save-status" role="status"></span>
         <button class="config-save" type="submit">Salva</button>
       </footer>
     </form>

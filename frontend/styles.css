@@ -231,6 +231,14 @@ button:disabled { opacity: .5; cursor: default; }
 .watchlist li .ticker-change { font-style: normal; }
 
 .chart-controls { display: flex; align-items: center; gap: 6px; flex: none; }
+.drawing-buttons { display: flex; gap: 4px; }
+.drawing-buttons button { display: grid; place-items: center; width: 30px; height: 30px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: var(--surface); }
+.drawing-buttons svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.drawing-buttons button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.chart-text-entry { position: absolute; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 4px; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.chart-text-entry input { width: min(185px, 42vw); min-width: 0; }
+.chart-text-entry input, #drawing-form input:not([type="checkbox"]) { color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; }
+#drawing-form .config-dialog-body, #custom-poc-form .config-dialog-body { max-height: calc(100dvh - 135px); overflow: auto; }
 .poc-toggle,
 .auto-scale-toggle { height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 700; }
 .poc-toggle[data-poc="all"][aria-pressed="true"] { background: #e2e8f0; color: #334155; border-color: #94a3b8; }

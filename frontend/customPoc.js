@@ -1,9 +1,15 @@
 import { candleTime, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
+import { DRAWING_LABELS, DrawingTools } from './drawingTools.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
 const PROFILE_PAGE_DAYS = { H: 14, D: 365, W: 7 * 365 };
+const DRAWING_STYLE = {
+  color: '#2563eb', width: 1.5, dash: 'solid', visible: true,
+  fill: true, fill_opacity: 20, extend_right: false, font_size: 14,
+};
+const STYLE_STORAGE = 'market-graph.drawing-styles';
 const formatters = {
   date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
   hour: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome' }),
@@ -44,25 +50,45 @@ function* pointWindows(drawing, displayTimeframe) {
 }
 
 export class CustomPocs {
-  constructor(chart, save, reloadConfig) {
+  constructor(chart, save, reloadConfig, showObject) {
     this.chart = chart;
     this.save = save;
     this.reloadConfig = reloadConfig;
+    this.showObject = showObject;
     this.add = byId('add-custom-poc');
     this.manage = byId('manage-custom-pocs');
     this.dialog = byId('custom-poc-dialog');
     this.list = byId('custom-poc-list');
     this.form = byId('custom-poc-form');
+    this.drawingForm = byId('drawing-form');
+    this.textEntry = byId('chart-text-entry');
+    this.buttons = [...document.querySelectorAll('[data-drawing]')];
     bindCustomPocOpacity(this.form.elements);
     this.retry = byId('retry-custom-poc');
     this.results = new Map();
     this.drawings = [];
+    this.styles = {};
+    try {
+      const saved = JSON.parse(localStorage.getItem(STYLE_STORAGE));
+      if (saved && typeof saved === 'object' && !Array.isArray(saved)) this.styles = saved;
+    } catch {}
+    this.tools = new DrawingTools(chart, {
+      onSelect: id => this.focusDrawing(id),
+      onChange: drawing => this.saveDrawing(drawing),
+      enabled: () => this.configReady && this.seriesReady && !this.saving && this.textEntry.hidden,
+    });
 
     this.add.addEventListener('click', () => this.select());
+    this.buttons.forEach(button => button.addEventListener('click', () => this.startDrawing(button.dataset.drawing)));
     this.manage.addEventListener('click', () => this.openList());
     this.retry.addEventListener('click', () => {
       if (this.configFailed) {
         this.reloadConfig();
+        return;
+      }
+      if (this.retrySave) {
+        const { patch, drawing, remember } = this.retrySave;
+        this.persist(patch, drawing, remember);
         return;
       }
       for (const [key, result] of this.results) {
@@ -72,6 +98,16 @@ export class CustomPocs {
     });
     byId('close-custom-poc').addEventListener('click', () => this.dialog.close());
     byId('cancel-custom-poc').addEventListener('click', () => this.openList());
+    byId('cancel-drawing').addEventListener('click', () => this.openList());
+    this.textEntry.querySelector('[data-cancel]').addEventListener('click', () => this.stopSelection());
+    this.textEntry.addEventListener('submit', event => {
+      event.preventDefault();
+      const text = this.textEntry.elements.text.value.trim();
+      if (!text || !this.pendingText) return;
+      const drawing = { ...this.pendingText, text };
+      this.stopSelection();
+      this.saveDrawing(drawing, true);
+    });
     this.dialog.addEventListener('cancel', event => {
       if (this.saving) event.preventDefault();
     });
@@ -80,10 +116,25 @@ export class CustomPocs {
     });
     this.form.addEventListener('submit', event => {
       event.preventDefault();
-      this.persist({ custom_poc: { ...this.editing, ...readCustomPocOptions(this.form.elements) } });
+      this.saveDrawing({ ...this.editing, ...readCustomPocOptions(this.form.elements) }, true);
+    });
+    this.drawingForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const fields = this.drawingForm.elements;
+      const text = fields.text.value.trim();
+      if (this.editing.type === 'text' && !text) {
+        byId('drawing-save-status').textContent = 'Inserisci il testo.';
+        return;
+      }
+      this.saveDrawing({
+        ...this.editing, color: fields.color.value, visible: fields.visible.checked,
+        width: fields.width.valueAsNumber, dash: fields.dash.value,
+        fill: fields.fill.checked, fill_opacity: fields.fill_opacity.valueAsNumber,
+        extend_right: fields.extend_right.checked, text, font_size: fields.font_size.valueAsNumber,
+      }, true);
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && this.selecting) {
+      if (event.key === 'Escape' && (this.selecting || this.tools.drag || !this.textEntry.hidden)) {
         event.preventDefault();
         this.stopSelection();
       }
@@ -96,7 +147,11 @@ export class CustomPocs {
       for (const result of this.results.values()) result.controller.abort();
       this.results.clear();
     }
-    if (this.item?.ticker !== item?.ticker && this.dialog.open) this.dialog.close();
+    if (this.item?.ticker !== item?.ticker) {
+      if (this.dialog.open) this.dialog.close();
+      this.tools.select(null);
+      this.retrySave = null;
+    }
     this.item = item;
     this.timeframe = timeframe;
     this.seriesReady = false;
@@ -107,8 +162,12 @@ export class CustomPocs {
     this.saveFailed = false;
     this.configReady = Array.isArray(drawings);
     this.configFailed = failed;
-    this.drawings = (drawings ?? []).filter(drawing => drawing?.type === 'custom_poc')
-      .map(drawing => ({ ...DEFAULT_CUSTOM_POC_OPTIONS, ...drawing }));
+    this.drawings = (drawings ?? [])
+      .filter(drawing => drawing?.type === 'custom_poc'
+        || (Object.hasOwn(DRAWING_LABELS, drawing?.type) && Array.isArray(drawing.points)
+          && drawing.points.length === (['segment', 'rectangle'].includes(drawing.type) ? 2 : 1)))
+      .map(drawing => ({ ...(drawing.type === 'custom_poc' ? DEFAULT_CUSTOM_POC_OPTIONS : DRAWING_STYLE), ...drawing }));
+    this.tools.setItems(this.drawings);
     this.refresh();
   }
 
@@ -123,12 +182,13 @@ export class CustomPocs {
   }
 
   select() {
-    if (this.selecting) {
+    if (this.add.getAttribute('aria-pressed') === 'true') {
       this.stopSelection();
       return;
     }
     const timeframe = this.timeframe;
-    this.manageBeforeEdit = false;
+    this.stopSelection();
+    this.tools.select(null);
     this.selecting = 'Seleziona la prima candela.';
     this.add.setAttribute('aria-pressed', 'true');
     this.chart.selectPocRange((start, end) => {
@@ -138,12 +198,12 @@ export class CustomPocs {
         return;
       }
       this.stopSelection();
-      this.openEditor({
+      this.saveDrawing({
         type: 'custom_poc',
         id: crypto.randomUUID(),
         timeframe, start: candleKey(start, timeframe), end: candleKey(end, timeframe),
-        ...this.defaults,
-      });
+        ...this.defaults, ...this.styles.custom_poc,
+      }, true);
     });
     this.feedback();
   }
@@ -151,21 +211,58 @@ export class CustomPocs {
   stopSelection() {
     this.selecting = null;
     this.add.setAttribute('aria-pressed', 'false');
+    this.buttons.forEach(button => button.setAttribute('aria-pressed', 'false'));
+    this.textEntry.hidden = true;
+    this.pendingText = null;
+    this.tools.cancel();
     this.chart.selectPocRange(null);
     this.feedback();
   }
 
+  startDrawing(type) {
+    const button = this.buttons.find(button => button.dataset.drawing === type);
+    const wasActive = button.getAttribute('aria-pressed') === 'true';
+    this.stopSelection();
+    if (wasActive) return;
+    const style = { ...DRAWING_STYLE, ...this.styles[type] };
+    button.setAttribute('aria-pressed', 'true');
+    this.selecting = type === 'horizontal' ? 'Seleziona un prezzo.'
+      : type === 'text' ? 'Seleziona la posizione del testo.' : 'Seleziona due punti. Premi Esc per annullare.';
+    this.tools.insert(type, style, points => {
+      const drawing = { ...style, type, points, id: crypto.randomUUID() };
+      this.stopSelection();
+      if (type !== 'text') {
+        this.saveDrawing(drawing, true);
+        return;
+      }
+      const { x, y } = this.tools.screen(points[0]);
+      this.pendingText = drawing;
+      this.textEntry.elements.text.value = '';
+      this.textEntry.hidden = false;
+      this.textEntry.style.left = Math.max(0, Math.min(x, this.chart.width - this.textEntry.offsetWidth)) + 'px';
+      this.textEntry.style.top = Math.max(0, Math.min(y, this.chart.plotHeight - this.textEntry.offsetHeight)) + 'px';
+      this.textEntry.elements.text.focus();
+    });
+    this.feedback();
+  }
+
+  focusDrawing(id, reveal = false) {
+    this.tools.select(id);
+    const drawing = this.drawings.find(item => item.id === id);
+    if (!drawing) return;
+    const isPoc = drawing.type === 'custom_poc';
+    if (reveal || (isPoc && drawing.timeframe !== this.timeframe)) {
+      this.showObject(isPoc ? drawing.timeframe : this.timeframe, isPoc ? candleTime(drawing.start) : drawing.points[0].time);
+    }
+  }
+
   openList() {
     if (this.saving) return;
-    if (!this.manageBeforeEdit && this.editing) {
-      this.dialog.close();
-      return;
-    }
-    this.manageBeforeEdit = true;
     this.editing = null;
     this.stopSelection();
-    byId('custom-poc-title').textContent = 'POC salvati · ' + this.item.ticker;
+    byId('custom-poc-title').textContent = 'Oggetti salvati · ' + this.item.ticker;
     this.form.hidden = true;
+    this.drawingForm.hidden = true;
     this.list.hidden = false;
     this.renderList();
     if (!this.dialog.open) this.dialog.showModal();
@@ -174,7 +271,7 @@ export class CustomPocs {
   renderList() {
     this.list.replaceChildren();
     if (!this.drawings.length) {
-      this.list.textContent = 'Nessun POC Custom salvato.';
+      this.list.textContent = 'Nessun oggetto salvato.';
       return;
     }
     for (const drawing of this.drawings) {
@@ -190,9 +287,20 @@ export class CustomPocs {
         drawing.show_volume_profile && (drawing.volume_profile_side === 'right'
           ? 'Profilo volumi dalla fine verso sinistra' : 'Profilo volumi dall’inizio verso destra'),
       ].filter(Boolean);
+      const isPoc = drawing.type === 'custom_poc';
       label.textContent = [
-        rangeLabel(drawing), modes.join(' + ') || 'Nessuna visualizzazione attiva', !drawing.visible && 'Nascosto',
+        isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type],
+        isPoc ? rangeLabel(drawing) : drawing.type === 'text' ? drawing.text : '',
+        isPoc && modes.join(' + '), !drawing.visible && 'Nascosto',
       ].filter(Boolean).join(' · ');
+      const select = document.createElement('button');
+      select.type = 'button';
+      select.textContent = 'Seleziona';
+      select.disabled = !drawing.visible;
+      select.addEventListener('click', () => {
+        this.dialog.close();
+        this.focusDrawing(drawing.id, true);
+      });
       const edit = document.createElement('button');
       edit.type = 'button';
       edit.textContent = 'Modifica';
@@ -201,11 +309,11 @@ export class CustomPocs {
       remove.type = 'button';
       remove.textContent = 'Elimina';
       remove.addEventListener('click', () => {
-        if (window.confirm('Eliminare il POC del ' + rangeLabel(drawing) + '?')) {
-          this.persist({ remove_custom_poc: drawing.id });
+        if (window.confirm('Eliminare questo oggetto dal grafico?')) {
+          this.persist({ remove_drawing: drawing.id });
         }
       });
-      row.append(swatch, label, edit, remove);
+      row.append(swatch, label, select, edit, remove);
       this.list.append(row);
     }
     const status = document.createElement('p');
@@ -218,41 +326,81 @@ export class CustomPocs {
   openEditor(drawing) {
     if (this.saving) return;
     this.editing = drawing;
-    byId('custom-poc-title').textContent = 'Configura POC Custom';
-    byId('custom-poc-range').textContent = rangeLabel(drawing);
-    byId('custom-poc-save-status').textContent = '';
-    writeCustomPocOptions(this.form.elements, drawing);
+    const isPoc = drawing.type === 'custom_poc';
+    byId('custom-poc-title').textContent = 'Configura ' + (isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type]);
+    if (isPoc) {
+      byId('custom-poc-range').textContent = rangeLabel(drawing);
+      byId('custom-poc-save-status').textContent = '';
+      writeCustomPocOptions(this.form.elements, drawing);
+    } else {
+      const fields = this.drawingForm.elements;
+      for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size']) fields[key].value = drawing[key];
+      fields.text.value = drawing.text ?? '';
+      for (const key of ['visible', 'fill', 'extend_right']) fields[key].checked = drawing[key];
+      this.drawingForm.querySelector('[data-stroke]').hidden = drawing.type === 'text';
+      this.drawingForm.querySelector('[data-rectangle]').hidden = drawing.type !== 'rectangle';
+      this.drawingForm.querySelector('[data-text]').hidden = drawing.type !== 'text';
+      byId('drawing-save-status').textContent = '';
+    }
     this.list.hidden = true;
-    this.form.hidden = false;
+    this.form.hidden = !isPoc;
+    this.drawingForm.hidden = isPoc;
     if (!this.dialog.open) this.dialog.showModal();
-    this.form.elements.color.focus();
+    (isPoc ? this.form : this.drawingForm).elements.color.focus();
   }
 
-  async persist(patch) {
+  saveDrawing(drawing, remember = false) {
+    const key = drawing.type === 'custom_poc' ? 'custom_poc' : 'drawing';
+    return this.persist({ [key]: drawing }, drawing, remember);
+  }
+
+  async persist(patch, drawing, remember = false) {
     if (this.saving) return;
-    const status = byId(this.editing ? 'custom-poc-save-status' : 'custom-poc-delete-status');
-    const controls = this.dialog.querySelectorAll('button, input, select');
+    const ticker = this.item?.ticker;
+    const status = this.dialog.open ? byId(this.editing
+      ? this.editing.type === 'custom_poc' ? 'custom-poc-save-status' : 'drawing-save-status'
+      : 'custom-poc-delete-status') : null;
+    const controls = [...this.dialog.querySelectorAll('button, input, select')].filter(control => !control.disabled);
     this.saving = true;
-    status.hidden = false;
-    status.textContent = 'Salvataggio…';
+    this.retrySave = null;
+    if (status) {
+      status.hidden = false;
+      status.textContent = 'Salvataggio…';
+    }
     controls.forEach(control => { control.disabled = true; });
+    this.refresh();
     try {
       await this.save(patch);
       this.saving = false;
-      if (this.dialog.open) this.openList();
+      if (remember) {
+        const defaults = drawing.type === 'custom_poc' ? DEFAULT_CUSTOM_POC_OPTIONS : DRAWING_STYLE;
+        this.styles[drawing.type] = Object.fromEntries(Object.keys(defaults).map(key => [key, drawing[key]]));
+        try { localStorage.setItem(STYLE_STORAGE, JSON.stringify(this.styles)); } catch {}
+      }
+      if (this.item?.ticker === ticker) {
+        if (this.dialog.open) this.openList();
+        else if (drawing) this.tools.select(drawing.id);
+      }
     } catch (error) {
-      status.textContent = error.message || 'Salvataggio non riuscito. Riprova.';
+      if (this.item?.ticker === ticker) {
+        const message = error.message || 'Salvataggio non riuscito. Riprova.';
+        if (status) status.textContent = message;
+        else this.retrySave = { patch, drawing, remember, message };
+      }
     } finally {
       this.saving = false;
       controls.forEach(control => { control.disabled = false; });
+      this.refresh();
     }
   }
 
   refresh() {
-    this.add.disabled = !this.configReady || !this.seriesReady || !this.defaults;
-    this.manage.disabled = !this.configReady;
+    const disabled = !this.configReady || !this.seriesReady || this.saving;
+    this.add.disabled = disabled || !this.defaults;
+    this.buttons.forEach(button => { button.disabled = disabled; });
+    this.manage.disabled = !this.configReady || this.saving;
     const active = this.seriesReady
-      ? this.drawings.filter(d => d.visible && (d.progressive || d.fixed || d.show_volume_profile)) : [];
+      ? this.drawings.filter(d => d.type === 'custom_poc' && d.visible && (d.progressive || d.fixed || d.show_volume_profile)) : [];
     const displayed = [];
     const keys = new Set();
     for (const drawing of active) {
@@ -320,8 +468,10 @@ export class CustomPocs {
 
   feedback() {
     const results = [...this.results.values()];
-    const retry = this.configFailed || results.some(result => result.failed);
-    const message = this.selecting || (this.configFailed ? 'Archivio POC temporaneamente non disponibile.'
+    const retry = this.configFailed || this.retrySave || results.some(result => result.failed);
+    const message = this.selecting || (this.configFailed ? 'Archivio oggetti temporaneamente non disponibile.'
+      : this.saving && !this.dialog.open ? 'Salvataggio…'
+      : this.retrySave ? this.retrySave.message
       : this.saveFailed ? 'Impossibile salvare le opzioni POC. Premi di nuovo il pulsante per riprovare.'
       : retry ? 'Impossibile calcolare alcuni POC Custom.'
       : results.some(result => result.pending) ? 'Calcolo POC Custom…'

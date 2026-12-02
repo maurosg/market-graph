@@ -312,6 +312,22 @@ export class CandleChart {
   indexAt(x) { return this.right + (x - this.plotWidth) / this.spacing; }
   xAt(index) { return this.plotWidth + (index - this.right) * this.spacing; }
   barAt(x) { return clamp(Math.round(this.indexAt(x)), 0, this.bars.length - 1); }
+  drawingPoint({ x, y }) {
+    const { min, max } = this.range;
+    return {
+      time: this.bars[this.barAt(clamp(x, 0, this.plotWidth))].time,
+      price: max - clamp(y, 0, this.plotHeight) / this.plotHeight * (max - min),
+    };
+  }
+
+  drawingX(time) {
+    const first = this.bars[0].time;
+    const last = this.bars.at(-1).time;
+    const period = (this.timeframe === 'H' ? 1 : this.timeframe === 'W' ? 168 : 24) * 3600000;
+    if (time < first) return this.xAt((time - first) / period);
+    if (time > last) return this.xAt(this.bars.length - 1 + (time - last) / period);
+    return this.xAt(nearestIndex(this.bars, time, this.timeframe));
+  }
   latestRight() { return this.bars.length - 1 + RIGHT_MARGIN / this.spacing; }
   clampRight() {
     const earliest = Math.min(this.latestRight(), this.plotWidth / this.spacing - 0.5);
@@ -357,11 +373,12 @@ export class CandleChart {
 
   pointerDown(event) {
     const { x, y } = this.point(event);
-    if (!this.bars.length || event.button !== 0 || !event.isPrimary
+    if (event.target?.closest?.('form') || !this.bars.length || event.button !== 0 || !event.isPrimary
         || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
-    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection };
+    if (this.range && this.drawingTools?.pointerDown(event, { x, y })) return;
+    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection, canClick: Boolean(this.drawingTools && this.range) };
     this.container.setPointerCapture(event.pointerId);
-    if (this.drag.selection) return;
+    if (this.drag.selection || this.drag.canClick) return;
     this.container.style.cursor = 'grabbing';
     this.hover = null;
     this.schedule();
@@ -370,10 +387,12 @@ export class CandleChart {
   pointerMove(event) {
     if (!this.bars.length || !event.isPrimary) return;
     const point = this.point(event);
+    if (this.drawingTools?.pointerMove(event, point)) return;
     if (this.drag?.id === event.pointerId) {
-      if (this.drag.selection) {
+      if (this.drag.selection || this.drag.canClick) {
         if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
         this.drag.selection = null;
+        this.drag.canClick = false;
         this.container.style.cursor = 'grabbing';
         this.hover = null;
       }
@@ -394,18 +413,25 @@ export class CandleChart {
     }
     const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
     this.hover = inPlot ? point : null;
-    this.container.style.cursor = inPlot ? 'crosshair' : point.y < this.plotHeight ? 'ns-resize' : '';
+    this.container.style.cursor = inPlot
+      ? this.drawingTools?.handleAt(point) ? 'grab' : 'crosshair'
+      : point.y < this.plotHeight ? 'ns-resize' : '';
     this.schedule();
   }
 
   pointerUp(event) {
+    if (this.drawingTools?.pointerUp(event)) return;
     if (!this.drag || event.pointerId !== this.drag.id) return;
-    const { selection } = this.drag;
+    const { selection, canClick } = this.drag;
     this.drag = null;
     this.container.style.cursor = '';
-    if (event.type !== 'pointerup' || !selection || selection !== this.rangeSelection) return;
+    if (event.type !== 'pointerup' || (selection && selection !== this.rangeSelection)) return;
     const { x, y } = this.point(event);
     if (x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
+    if (!selection) {
+      if (canClick) this.drawingTools.click({ x, y });
+      return;
+    }
     const bar = this.bars[Math.round(this.indexAt(x))];
     if (!bar) return;
     if (selection.start === undefined) {
@@ -498,6 +524,7 @@ export class CandleChart {
       }
     }
     this.drawCustomPocs(first, last);
+    this.drawingTools?.draw(ctx);
     if (this.levelsVisible) {
       const styles = this.resolvedLineStyles();
       let previousLabelY = -Infinity;
@@ -746,6 +773,7 @@ export class CandleChart {
       ctx.fillStyle = hexToRgba(this.colors.crosshair, 0.22);
       ctx.fillRect(left, 0, right - left, plotHeight);
     }
+    this.drawingTools?.drawOverlay(ctx, hover);
     if (index < 0 || index >= bars.length || hover.x >= plotWidth || hover.y >= plotHeight) {
       this.onHover(bars.at(-1));
       return;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
+import { DrawingTools } from '../frontend/drawingTools.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
@@ -18,6 +19,20 @@ function atLatest() {
   chart.right = chart.latestRight();
   return chart;
 }
+
+test('drawing points snap in time but keep a free price and an extended rectangle follows appended candles', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  const tools = new DrawingTools(chart, {});
+  const point = chart.drawingPoint({ x: chart.xAt(590) + 2, y: 123 });
+  assert.equal(point.time, bars[590].time);
+  assert.ok(Math.abs(chart.yAt(point.price) - 123) < 1e-8);
+  const rectangle = { type: 'rectangle', points: [point, { time: bars[591].time, price: 37 }], extend_right: true };
+  assert.equal(tools.handles(rectangle)[1].x, chart.xAt(599));
+  chart.bars = [...bars, { time: bars.at(-1).time + 86400000 }];
+  assert.equal(tools.handles(rectangle)[1].x, chart.xAt(600));
+  assert.equal(tools.handles({ ...rectangle, extend_right: false })[1].x, chart.xAt(591));
+});
 
 test('custom volume profiles follow the selected candles and disappear when their anchor leaves the plot', () => {
   const chart = atLatest();

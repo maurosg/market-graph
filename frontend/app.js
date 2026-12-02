@@ -64,7 +64,14 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onNearStart: loadOlder,
   onAutoScaleChange: syncAutoScale,
 });
-const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true));
+const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), (interval, time) => {
+  if (active && interval === timeframe && time >= chart.bars[0]?.time && time <= chart.bars.at(-1)?.time) {
+    const x = chart.drawingX(time);
+    if (x >= 0 && x < chart.plotWidth) return;
+  }
+  timeframe = interval;
+  selectSeries({ time, fraction: 0.5 });
+});
 
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,

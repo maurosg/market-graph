@@ -650,23 +650,54 @@ class CustomPocQuery(PocRange):
     include_volume_profile: bool = False
 
 
+class LineStylePayload(BaseModel):
+    color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
+    width: Annotated[float, Field(ge=0.5, le=5.0)] = 1.5
+    dash: Literal["solid", "dashed", "dotted", "dashdot"] = "solid"
+
+
+class DrawingPoint(BaseModel):
+    time: Annotated[int, Field(ge=-8640000000000000, le=8640000000000000)]
+    price: Annotated[float, Field(allow_inf_nan=False)]
+
+
+class DrawingObject(LineStylePayload):
+    type: Literal["segment", "horizontal", "rectangle", "text"]
+    id: PocId
+    points: Annotated[list[DrawingPoint], Field(min_length=1, max_length=2)]
+    visible: bool = True
+    fill: bool = True
+    fill_opacity: Annotated[int, Field(ge=0, le=100)] = 20
+    extend_right: bool = False
+    text: Annotated[str, Field(max_length=200)] = ""
+    font_size: Annotated[int, Field(ge=10, le=40)] = 14
+
+    @model_validator(mode="after")
+    def validate_geometry(self):
+        if len(self.points) != (2 if self.type in ("segment", "rectangle") else 1):
+            raise ValueError("Numero di punti non valido.")
+        if self.type == "rectangle":
+            self.points.sort(key=lambda point: point.time)
+        if self.type == "text":
+            self.text = self.text.strip()
+            if not self.text:
+                raise ValueError("Inserire il testo.")
+        return self
+
+
 class ChartConfigPatch(BaseModel):
     poc_all: bool | None = None
     poc_high: bool | None = None
     custom_poc: CustomPoc | None = None
     remove_custom_poc: PocId | None = None
+    drawing: DrawingObject | None = None
+    remove_drawing: PocId | None = None
 
     @model_validator(mode="after")
     def validate_operation(self):
-        if self.custom_poc and self.remove_custom_poc:
-            raise ValueError("Selezionare una sola operazione sul POC.")
+        if sum(value is not None for value in (self.custom_poc, self.remove_custom_poc, self.drawing, self.remove_drawing)) > 1:
+            raise ValueError("Selezionare una sola operazione su un oggetto.")
         return self
-
-
-class LineStylePayload(BaseModel):
-    color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")]
-    width: Annotated[float, Field(ge=0.5, le=5.0)] = 1.5
-    dash: Literal["solid", "dashed", "dotted", "dashdot"] = "solid"
 
 
 ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "poc_high"}
@@ -822,11 +853,12 @@ async def patch_chart_config(
     if not symbol:
         raise HTTPException(422, "Ticker obbligatorio.")
     options = payload.model_dump(include={"poc_all", "poc_high"}, exclude_none=True)
-    drawing = payload.custom_poc
+    drawing = payload.custom_poc or payload.drawing
+    target_type = drawing.type if drawing else "custom_poc" if payload.remove_custom_poc else None
     try:
         return await request.app.state.config_store.patch(
-            symbol, options, drawing.id if drawing else payload.remove_custom_poc,
-            drawing.model_dump() if drawing else None,
+            symbol, options, drawing.id if drawing else (payload.remove_custom_poc or payload.remove_drawing),
+            drawing.model_dump() if drawing else None, target_type,
         )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
