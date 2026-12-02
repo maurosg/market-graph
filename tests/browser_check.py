@@ -222,6 +222,10 @@ with sync_playwright() as pw:
     assert moved['price'] == round(moved['price'], 2)
     note_settings.click()
     expect(dialog.locator('input[name=price_0]')).to_have_value(f"{moved['price']:.2f}")
+    note_text = dialog.locator('input[name=text]')
+    note_text.press('Home')
+    note_text.press('Delete')
+    expect(note_text).to_have_value('ota di prova')
     delete = dialog.get_by_role('button', name='Cancella', exact=True)
     page.once('dialog', lambda confirmation: confirmation.dismiss())
     delete.click()
@@ -262,15 +266,27 @@ with sync_playwright() as pw:
     expect(gears).to_have_count(0)
     assert deleted_ids == [other_poc['id']]
 
-    manage = page.get_by_role('button', name='Gestisci oggetti')
-    manage.click()
-    note_row = dialog.locator('.custom-poc-row').filter(has_text='Nota di prova')
-    note_row.get_by_role('button', name='Modifica').click()
+    chart = page.locator('#chart').bounding_box()
+    note_x, note_y = page.evaluate('window.notePosition')
+    page.mouse.click(chart['x'] + note_x + 23, chart['y'] + note_y)
+    expect(note_settings).to_be_visible()
+    confirmations = []
+
+    def dismiss_delete(confirmation):
+        confirmations.append(confirmation.message)
+        confirmation.dismiss()
+
+    page.once('dialog', dismiss_delete)
+    page.keyboard.press('Delete')
+    assert confirmations == ['Eliminare questo oggetto dal grafico?']
+    assert deleted_ids == [other_poc['id']]
+    expect(note_settings).to_be_visible()
+
     page.once('dialog', lambda confirmation: confirmation.accept())
-    delete.click()
-    expect(dialog).not_to_be_visible()
-    manage.click()
-    expect(note_row).to_have_count(0)
+    page.keyboard.press('Delete')
+    expect(note_settings).to_have_count(0)
+    page.get_by_role('button', name='Gestisci oggetti').click()
+    expect(dialog.locator('.custom-poc-row').filter(has_text='Nota di prova')).to_have_count(0)
     expect(dialog.locator('.custom-poc-row')).to_have_count(1)
     assert deleted_ids == [other_poc['id'], drawing_saves[-1]['id']]
     dialog.get_by_role('button', name='Chiudi gestione oggetti').click()

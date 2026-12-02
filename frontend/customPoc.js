@@ -168,7 +168,9 @@ export class CustomPocs {
       if (!document.hidden) this.refreshLatest();
     });
     document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && (this.selecting || this.tools.drag || !this.textEntry.hidden)) {
+      if (event.key === 'Delete') {
+        this.deleteSelectedDrawing(event);
+      } else if (event.key === 'Escape' && (this.selecting || this.tools.drag || !this.textEntry.hidden)) {
         event.preventDefault();
         this.stopSelection();
       } else if (event.key === 'Escape' && this.chart.cancelPocResize()) {
@@ -543,6 +545,19 @@ export class CustomPocs {
       };
     }
     return this.persist({ [key]: drawing }, drawing, remember);
+  }
+
+  deleteSelectedDrawing(event) {
+    if (!this.tools.selected || !this.tools.enabled() || this.selecting || this.tools.drag || this.chart.drag
+        || event.defaultPrevented || event.repeat || event.isComposing
+        || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+        || event.target.isContentEditable || event.target.closest?.('input, textarea, select, [role="textbox"]')
+        || document.querySelector('dialog[open]')) return;
+
+    const drawing = this.drawings.find(item => item.id === this.tools.selected && item.visible);
+    if (!drawing) return;
+    event.preventDefault();
+    this.deleteDrawing(drawing);
   }
 
   deleteDrawing(drawing) {
