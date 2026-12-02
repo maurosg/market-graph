@@ -27,6 +27,7 @@ test('drawing points snap in time but keep a free price and an extended rectangl
   const point = chart.drawingPoint({ x: chart.xAt(590) + 2, y: 123 });
   assert.equal(point.time, bars[590].time);
   assert.ok(Math.abs(chart.yAt(point.price) - 123) < 1e-8);
+  assert.equal(chart.drawingX(bars[590].time + 18 * 3600000), chart.xAt(590));
   const rectangle = { type: 'rectangle', points: [point, { time: bars[591].time, price: 37 }], extend_right: true };
   assert.equal(tools.handles(rectangle)[1].x, chart.xAt(599));
   chart.bars = [...bars, { time: bars.at(-1).time + 86400000 }];
@@ -167,6 +168,165 @@ test('custom POC selection snaps to candles, supports reverse order and ignores 
   chart.pointerUp(pointer(585, 'pointerup'));
   assert.deepEqual(picked.at(-1), [bars[585].time, bars[598].time]);
   assert.equal(chart.rangeSelection, null);
+});
+
+test('custom POC handles resize one endpoint with the creation date label and keep the viewport fixed', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  chart.onHover = () => {};
+  chart.colors = {};
+  const labels = [];
+  const lines = [];
+  const fills = [];
+  chart.cursorCtx = {
+    clearRect() {}, setLineDash() {}, beginPath() {}, stroke() {},
+    fillRect(...rect) { fills.push(rect); },
+    moveTo(...point) { lines.push(point); }, lineTo(...point) { lines.push(point); },
+    measureText() { return { width: 90 }; },
+    fillText(...label) { labels.push(label); },
+  };
+  const start = bars[550].time;
+  const end = bars[560].time;
+  const saves = [];
+  chart.setPocResizeRanges([{ id: 'poc', start, end }], (...patch) => saves.push(patch));
+  const handles = chart.pocHandles();
+  assert.deepEqual(handles.map(handle => handle.edge), ['start', 'end']);
+  assert.ok(handles.every(handle => handle.y >= chart.plotHeight - 10));
+  const pointer = (x, y, type) => ({ x, y, pointerId: 1, isPrimary: true, button: 0, type });
+  const target = chart.xAt(545);
+  chart.selectPocRange(() => {});
+  assert.equal(chart.pocHandles().length, 0);
+  chart.hover = { x: target, y: 120 };
+  chart.drawCursor();
+  const [dateLabel] = labels;
+  chart.selectPocRange(null);
+  const right = chart.right;
+  chart.pointerDown(pointer(handles[0].x, handles[0].y, 'pointerdown'));
+  chart.pointerMove(pointer(target, chart.plotHeight + 10, 'pointermove'));
+  labels.length = lines.length = fills.length = 0;
+  chart.drawCursor();
+  assert.deepEqual(labels, [dateLabel]);
+  assert.deepEqual(fills[0], [target - chart.spacing / 2, 0, (560 - 545 + 1) * chart.spacing, chart.plotHeight]);
+  assert.deepEqual(lines, [[Math.round(target) + 0.5, 0], [Math.round(target) + 0.5, chart.plotHeight]]);
+  assert.equal(chart.right, right);
+  assert.deepEqual(saves, []);
+  chart.pointerUp(pointer(target, chart.plotHeight + 10, 'pointerup'));
+  assert.deepEqual(saves, [['poc', 'start', bars[545].time]]);
+
+  chart.pointerDown(pointer(handles[1].x, handles[1].y, 'pointerdown'));
+  chart.pointerUp(pointer(target, chart.plotHeight, 'pointerup'));
+  assert.deepEqual(saves.at(-1), ['poc', 'end', start]);
+  chart.pointerDown(pointer(handles[1].x, handles[1].y, 'pointerdown'));
+  chart.pointerUp(pointer(target, chart.plotHeight, 'pointercancel'));
+  assert.equal(saves.length, 2);
+  assert.equal(chart.drag, null);
+  chart.setPocResizeRanges([{ id: 'poc', start, end, extend_to_latest: true }], (...patch) => saves.push(patch));
+  assert.equal(chart.pocHandleAt(handles[1]), undefined);
+  assert.equal(chart.pocHandleAt(handles[0]).edge, 'start');
+});
+
+test('custom POC endpoints without candles keep their handles on the adjacent candles inside the range', () => {
+  const chart = atLatest();
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  chart.bars = bars.filter((_, index) => index !== 550 && index !== 560);
+  chart.right = chart.latestRight();
+  const saves = [];
+  chart.setPocResizeRanges([{ id: 'poc', start: bars[550].time, end: bars[560].time }], (...patch) => saves.push(patch));
+  const [start, end] = chart.pocHandles();
+  assert.equal(start?.time, bars[551].time);
+  assert.equal(end?.time, bars[559].time);
+  const pointer = ({ x, y }, type) => ({ x, y, pointerId: 1, isPrimary: true, button: 0, type });
+  chart.pointerDown(pointer(end, 'pointerdown'));
+  chart.pointerUp(pointer(end, 'pointerup'));
+  assert.deepEqual(saves, []);
+  chart.pointerDown(pointer(end, 'pointerdown'));
+  chart.pointerUp(pointer({ ...end, x: end.x - 20 * chart.spacing }, 'pointerup'));
+  assert.deepEqual(saves, [['poc', 'end', bars[551].time]]);
+});
+
+test('POCH peak marker uses the POCH style and shows the actual date in every timeframe', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.volumeProfile = { poch_price: 50, poch_peak_date: '2025-07-14' };
+  chart.pocOptions = { poc_high: true };
+  chart.customPocs = [];
+  chart.lineStyles = { poc_high: { color: '#113355', width: 3, dash: 'dashdot' } };
+  chart.colors = {};
+  const strokes = [];
+  const labels = [];
+  chart.ctx = chart.cursorCtx = {
+    save() {}, restore() {}, clearRect() {}, fillRect() {},
+    setLineDash(dash) { this.dash = dash; },
+    beginPath() { this.path = []; },
+    moveTo(...point) { this.path.push(point); }, lineTo(...point) { this.path.push(point); },
+    stroke() { strokes.push({ color: this.strokeStyle, width: this.lineWidth, dash: this.dash, path: this.path }); },
+    measureText() { return { width: 120 }; },
+    fillText(label) { labels.push(label); },
+  };
+  chart.onHover = () => {};
+  chart.drawVolumeProfiles();
+  chart.drawPochPeak();
+  assert.equal(strokes.length, 2);
+  const [horizontal, vertical] = strokes;
+  assert.deepEqual(vertical, {
+    color: horizontal.color, width: horizontal.width, dash: horizontal.dash,
+    path: [[chart.pochPeakMarker().x, 0], [chart.pochPeakMarker().x, chart.plotHeight]],
+  });
+  chart.hover = { x: chart.pochPeakMarker().x, y: 120 };
+  chart.drawCursor();
+  assert.ok(labels.includes('Massimo di chiusura · 14 lug 2025'));
+  chart.timeframe = 'W';
+  assert.equal(chart.pochPeakMarker().x, Math.round(chart.xAt(564)) + 0.5);
+  chart.timeframe = 'H';
+  const peak = candleTime(chart.volumeProfile.poch_peak_date);
+  const hour = 3_600_000;
+  chart.bars = [peak - hour, peak + 8 * hour, peak + 9 * hour].map(time => ({ time }));
+  chart.right = chart.latestRight();
+  assert.equal(chart.pochPeakMarker().x, Math.round(chart.xAt(1)) + 0.5);
+  chart.bars = chart.bars.slice(1);
+  chart.hasOlderBars = true;
+  assert.equal(chart.pochPeakMarker(), undefined);
+  chart.hasOlderBars = false;
+  chart.pocOptions.poc_high = false;
+  assert.equal(chart.pochPeakMarker(), undefined);
+});
+
+test('the last purchase date uses the horizontal entry style and follows level visibility', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.colors = {};
+  chart.customPocs = [];
+  chart.drawAxes = () => { chart.digits = 2; };
+  chart.lineStyles = { entry: { color: '#113355', width: 3, dash: 'dashdot' } };
+  const strokes = [];
+  chart.ctx = {
+    save() {}, restore() {}, fillRect() {}, rect() {}, clip() {}, fillText() {},
+    setLineDash(dash) { this.dash = dash; },
+    beginPath() { this.path = []; },
+    moveTo(...point) { this.path.push(point); }, lineTo(...point) { this.path.push(point); },
+    stroke() { strokes.push({ color: this.strokeStyle, width: this.lineWidth, dash: this.dash, path: this.path }); },
+    measureText() { return { width: 120 }; },
+  };
+  const entry = { kind: 'entry', isEntry: true, label: 'Acquisto', price: 550, purchaseDate: '2025-07-14' };
+  chart.setLevels([entry]);
+  chart.drawPlot();
+  assert.equal(strokes.length, 2);
+  const [vertical, horizontal] = strokes;
+  const x = Math.round(chart.xAt(560)) + 0.5;
+  assert.deepEqual(vertical, {
+    color: horizontal.color, width: horizontal.width, dash: horizontal.dash,
+    path: [[x, 0], [x, chart.plotHeight]],
+  });
+  strokes.length = 0;
+  chart.setLevels([entry], false);
+  chart.drawPlot();
+  assert.equal(strokes.length, 0);
+  chart.setLevels([{ ...entry, purchaseDate: null }]);
+  chart.drawPlot();
+  assert.equal(strokes.length, 1);
 });
 
 test('horizontal wheel keeps the bar under the pointer at the same x', () => {

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { formatSignedAmount, formatSignedPercent, levelRows, sourceTime } from '../frontend/levels.js';
 
 const payload = {
-  position: { currency: 'USD', entry_price: '100.25', entry_quantity: 10,
+  position: { currency: 'USD', entry_price: '100.25', entry_quantity: 10, latest_purchase_date: '2026-10-12',
     stop_price: '90', stop_quantity: 5, stop_reached: true,
     profit_1_price: '120', profit_1_quantity: 3, profit_1_reached: true,
     profit_2_price: '140', profit_2_quantity: null },
@@ -15,6 +15,8 @@ test('Decimal wire prices, per-level quantities, reached flags and USD/EUR conve
   const rows = levelRows(payload, 'USD');
   assert.equal(rows.length, 5);
   assert.equal(rows[0].value, 1002.5);
+  assert.equal(rows[0].purchaseDate, '2026-10-12');
+  assert.equal(rows[1].purchaseDate, undefined);
   assert.equal(rows[0].euro, 802);
   assert.equal(rows[1].value, 450);
   assert.equal(rows[1].color, '#737b86');
@@ -37,6 +39,7 @@ test('mismatched currencies never overlay plan prices on a different price axis'
   const rows = levelRows(payload, 'EUR');
   assert.equal(rows.length, 1);
   assert.equal(rows[0].quantity, null);
+  assert.equal(rows[0].purchaseDate, undefined);
 });
 
 test('EUR needs no FX; other currencies never pretend to be EUR', () => {

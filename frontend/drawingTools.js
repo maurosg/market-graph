@@ -15,9 +15,10 @@ function segmentDistance(point, a, b) {
 }
 
 export class DrawingTools {
-  constructor(chart, { onSelect, onChange, enabled }) {
+  constructor(chart, { onSelect, onSelectionChange, onChange, enabled }) {
     this.chart = chart;
     this.onSelect = onSelect;
+    this.onSelectionChange = onSelectionChange;
     this.onChange = onChange;
     this.enabled = enabled;
     this.items = [];
@@ -32,6 +33,7 @@ export class DrawingTools {
 
   select(id) {
     this.selected = id;
+    this.onSelectionChange?.();
     this.chart.schedule(true);
   }
 
@@ -54,13 +56,6 @@ export class DrawingTools {
 
   handles(item) {
     const chart = this.chart;
-    if (item.type === 'custom_poc') {
-      if (item.timeframe !== chart.timeframe) return [];
-      return [item.start, item.end].map((key, index) => {
-        const time = Date.parse(key.length === 10 ? key : key.replace(' ', 'T') + 'Z');
-        return { x: chart.drawingX(time), y: chart.plotHeight - 14 - index * 16 };
-      });
-    }
     const points = item.points.map(point => this.screen(point));
     if (item.type === 'horizontal' && (points[0].x < 0 || points[0].x >= chart.plotWidth)) {
       points[0].x = chart.plotWidth / 2;
@@ -77,7 +72,7 @@ export class DrawingTools {
 
   handleAt(point) {
     if (!this.enabled() || this.mode || this.chart.rangeSelection || !this.chart.range) return null;
-    const item = this.items.find(entry => entry.id === this.selected && entry.visible);
+    const item = this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
     const index = item && this.handles(item).findIndex(handle => this.inPlot(handle) &&
       Math.hypot(handle.x - point.x, handle.y - point.y) <= HANDLE_RADIUS + 2);
     return index >= 0 && item ? { item, index } : null;
@@ -98,24 +93,16 @@ export class DrawingTools {
     if (!drag.draft && Math.hypot(point.x - drag.original.x, point.y - drag.original.y) < 3) return true;
     const next = this.chart.drawingPoint(point);
     const { item, index } = drag;
-    if (item.type === 'custom_poc') {
-      const iso = new Date(next.time).toISOString();
-      const key = item.timeframe === 'H' ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
-      drag.draft = index === 0
-        ? { ...item, start: key > item.end ? item.end : key }
-        : { ...item, end: key < item.start ? item.start : key };
-    } else {
-      const points = [...item.points];
-      const right = item.points[0].time > (item.points[1]?.time ?? Infinity) ? 0 : 1;
-      const extended = item.type === 'rectangle' && item.extend_right;
-      const priceOnly = item.type === 'horizontal' || (extended && index === right);
-      points[index] = priceOnly ? { ...points[index], price: next.price } : next;
-      if (extended && index !== right && next.time >= points[right].time) {
-        points[right] = { ...points[right], time: next.time };
-        if (right === 0) points.reverse();
-      }
-      drag.draft = { ...item, points };
+    const points = [...item.points];
+    const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
+    const extended = item.type === 'rectangle' && item.extend_right;
+    const priceOnly = item.type === 'horizontal' || (extended && index === right);
+    points[index] = priceOnly ? { ...points[index], price: next.price } : next;
+    if (extended && index !== right && next.time >= points[right].time) {
+      points[right] = { ...points[right], time: next.time };
+      if (right === 0) points.reverse();
     }
+    drag.draft = { ...item, points };
     this.chart.container.style.cursor = 'grabbing';
     this.chart.schedule(true);
     return true;
@@ -240,28 +227,14 @@ export class DrawingTools {
       this.drawItem(ctx, { type: this.mode.type, ...this.mode.style, points: [...this.mode.points, chart.drawingPoint(hover)] });
     }
     const item = this.drag?.draft ?? this.pending ?? this.items.find(entry => entry.id === this.selected);
-    if (item?.visible) {
-      const handles = this.handles(item);
-      if (item.type === 'custom_poc' && handles.length) {
-        ctx.fillStyle = chart.colors.crosshair;
-        ctx.globalAlpha = 0.13;
-        ctx.fillRect(handles[0].x - chart.spacing / 2, 0, handles[1].x - handles[0].x + chart.spacing, chart.plotHeight);
-        ctx.globalAlpha = 1;
-      }
-      handles.forEach(({ x, y }, index) => {
+    if (item?.visible && item.type !== 'custom_poc') {
+      this.handles(item).forEach(({ x, y }) => {
         if (!this.inPlot({ x, y })) return;
         ctx.fillStyle = chart.colors.surface;
         ctx.strokeStyle = item.color;
         ctx.lineWidth = 2;
         ctx.fillRect(x - HANDLE_RADIUS, y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
         ctx.strokeRect(x - HANDLE_RADIUS, y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
-        if (item.type === 'custom_poc') {
-          ctx.fillStyle = chart.colors.text;
-          ctx.font = '10px "Segoe UI", system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(index ? 'F' : 'I', x, y);
-        }
       });
     }
     ctx.restore();

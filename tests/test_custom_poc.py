@@ -52,12 +52,14 @@ class CustomPocTest(unittest.TestCase):
             ]}).status_code, 200)
             created = client.patch(path, json={"custom_poc": first}).raise_for_status().json()
             self.assertTrue(created["drawings"][-1]["show_volume_profile_outline"])
+            self.assertFalse(created["drawings"][-1]["extend_to_latest"])
             self.assertEqual(created["drawings"][-1]["volume_profile_fill_opacity"], 20)
             client.patch(path, json={"poc_all": True}).raise_for_status()
             client.patch(path, json={"custom_poc": {
                 **first, "color": "#123456", "progressive": False, "fixed": True, "visible": False,
                 "show_volume_profile": True, "volume_profile_side": "right",
                 "show_volume_profile_outline": False, "volume_profile_fill_opacity": 0,
+                "extend_to_latest": True,
             }}).raise_for_status()
             config = client.get(path).json()
             other, unchanged, edited = config["drawings"]
@@ -72,6 +74,7 @@ class CustomPocTest(unittest.TestCase):
             self.assertFalse(edited["show_volume_profile_outline"])
             self.assertEqual(edited["volume_profile_fill_opacity"], 0)
             self.assertEqual(edited["volume_profile_side"], "right")
+            self.assertTrue(edited["extend_to_latest"])
             self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
             remaining = client.patch(path, json={"remove_custom_poc": first["id"]}).json()["drawings"]
             self.assertEqual(remaining, [other, unchanged])

@@ -445,7 +445,7 @@ async def levels(
                                      ticker=symbol, active="true", limit=1000, offset=offset)
             for row in payload["rows"]:
                 if row["ticker"].upper() == symbol and row["active"]:
-                    fields = ["currency", "entry_price", "entry_quantity", "stop_price",
+                    fields = ["currency", "entry_price", "entry_quantity", "latest_purchase_date", "stop_price",
                               "stop_quantity", "stop_reached", "updated_at"]
                     fields += [f"profit_{n}_{field}" for n in (1, 2, 3)
                                for field in ("price", "quantity", "reached")]
@@ -639,6 +639,7 @@ class CustomPocOptions(BaseModel):
 class CustomPoc(PocRange, CustomPocOptions):
     type: Literal["custom_poc"] = "custom_poc"
     id: PocId
+    extend_to_latest: bool = False
 
 
 class CustomPocQuery(PocRange):
@@ -796,6 +797,7 @@ async def volume_profile(
                 "volume_high_profile": [],
                 "poc_price": None,
                 "poch_price": None,
+                "poch_peak_date": None,
             }
         response.raise_for_status()
         payload = response.json()
@@ -807,6 +809,7 @@ async def volume_profile(
         "volume_high_profile": payload.get("volume_high_profile") or [],
         "poc_price": payload.get("poc_price"),
         "poch_price": payload.get("poch_price"),
+        "poch_peak_date": payload.get("poch_peak_date"),
     }
 
 

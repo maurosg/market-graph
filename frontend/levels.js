@@ -42,6 +42,7 @@ export function levelRows(payload, currency) {
         quantity: positive(quantity) ? quantity : null, color: reached ? '#737b86' : color,
         kind: reached ? 'reached' : prefix === 'entry' ? 'entry' : prefix === 'stop' ? 'stop' : 'target',
         isEntry: prefix === 'entry',
+        ...(prefix === 'entry' && plan.latest_purchase_date ? { purchaseDate: plan.latest_purchase_date } : {}),
       });
     }
   }

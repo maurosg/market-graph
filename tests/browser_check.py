@@ -14,9 +14,26 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport={'width': 1360, 'height': 950}, color_scheme='light')
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
+    page.add_init_script("""(() => {
+        const fillText = CanvasRenderingContext2D.prototype.fillText;
+        CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+            if (text.startsWith('Massimo di chiusura')) window.pochTooltip = text;
+            return fillText.call(this, text, ...args);
+        };
+    })()""")
     fail = False
     no_position = False
     watchlist_mode = 'open'
+    last_candle = 31
+    custom_poc = {
+        'id': 'e3729bba-da7a-4bdb-b7a3-4fcee7f70946', 'type': 'custom_poc',
+        'timeframe': 'D', 'start': '2026-10-10', 'end': '2026-10-20',
+        'color': '#7c3aed', 'visible': True, 'fixed': True, 'progressive': False,
+    }
+    other_poc = None
+    poc_saves = []
+    poc_calculations = []
+    chart_options = {}
     def api(route):
         path = route.request.url
         if '/api/tickers' in path:
@@ -28,13 +45,34 @@ with sync_playwright() as pw:
                 route.fulfill(status=503, body='unavailable'); return
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
         elif '/api/candles' in path:
-            payload = {'candles': [[f'2026-10-{d:02}', 98+d/10, 103+d/10, 97+d/10, 100+d/10] for d in range(1,32)], 'before': None}
+            days = [f'2026-10-{d:02}' for d in range(1, 32) if d != 22]
+            if last_candle == 32:
+                days.append('2026-11-01')
+            payload = {'candles': [[day, 98+d/10, 103+d/10, 97+d/10, 100+d/10]
+                                   for d, day in enumerate(days, 1)], 'before': None}
+        elif '/api/chart-config?' in path:
+            if route.request.method == 'PATCH':
+                patch = route.request.post_data_json
+                if 'custom_poc' in patch:
+                    poc_saves.append(patch['custom_poc'])
+                    custom_poc.update(poc_saves[-1])
+                else:
+                    chart_options.update(patch)
+            drawings = [custom_poc, other_poc] if other_poc else [custom_poc]
+            payload = {'options': chart_options, 'drawings': drawings if 'ticker=A' in path else []}
+        elif '/api/volume-profile?' in path:
+            payload = {'poch_price': 102, 'poch_peak_date': '2026-10-10', 'volume_high_profile': [[102, 10]]}
+        elif '/api/custom-poc?' in path:
+            request = route.request.post_data_json
+            poc_calculations.append((request['start'], request['end']))
+            payload = {'start': request['start'], 'end': request['end'], 'fixed_price': 102, 'points': []}
         elif fail:
             route.fulfill(status=503, body='unavailable'); return
         else:
             eur = 'ticker=B' in path
             payload = {'position_status': 'ok', 'prices_status': 'ok', 'position': None if no_position else {
                 'currency': 'EUR' if eur else 'USD', 'entry_price': '100', 'entry_quantity': 10,
+                'latest_purchase_date': '2026-10-14',
                 'stop_price': '90', 'stop_quantity': 10, 'stop_reached': True,
                 'profit_1_price': '110', 'profit_1_quantity': 3, 'profit_1_reached': True,
                 'profit_2_price': '120', 'profit_2_quantity': 4,
@@ -46,6 +84,85 @@ with sync_playwright() as pw:
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
+    expect(page.locator('#manage-custom-pocs')).to_be_enabled()
+    page.get_by_role('button', name='Gestisci oggetti').click()
+    page.get_by_role('button', name='Seleziona', exact=True).click()
+    chart = page.locator('#chart').bounding_box()
+    # Latest daily candle (Oct 31) is 28px left of the 88px price axis and daily bars are 7px apart.
+    latest_x = chart['x'] + chart['width'] - 88 - 28
+    x = latest_x - (31 - 10 - 1) * 7
+    y = chart['y'] + chart['height'] - 29 - 6
+    purchase_x = round(latest_x - chart['x'] - (31 - 14 - 1) * 7)
+    page.wait_for_function("""x => {
+        const canvas = document.querySelector('#plot');
+        const pixels = canvas.getContext('2d').getImageData(x - 1, 0, 3, 55).data;
+        return pixels.some((channel, i) => i % 4 === 0 && channel === 33
+            && pixels[i + 1] === 102 && pixels[i + 2] === 177);
+    }""", arg=purchase_x)
+    page.mouse.move(x, y)
+    assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
+    page.mouse.down()
+    page.mouse.move(x - 14, y + 15)
+    assert not poc_saves
+    page.mouse.up()
+    page.wait_for_function("document.querySelector('#custom-poc-status').textContent === ''")
+    assert [(poc['start'], poc['end']) for poc in poc_saves] == [('2026-10-08', '2026-10-20')]
+    assert poc_saves[0]['color'] == '#7c3aed'
+    assert ('2026-10-08', '2026-10-20') in poc_calculations
+    poch_button = page.locator('#toggle-poc-high')
+    with page.expect_response('**/api/volume-profile?*'):
+        poch_button.click()
+    page.mouse.move(x, y - 100)
+    page.wait_for_function("window.pochTooltip === 'Massimo di chiusura · 10 ott 2026'")
+    poch_button.click()
+    expect(poch_button).to_have_attribute('aria-pressed', 'false')
+    page.evaluate('delete window.pochTooltip')
+    page.mouse.move(x, y - 101)
+    page.clock.run_for(100)
+    assert page.evaluate('window.pochTooltip') is None
+    page.get_by_role('button', name='Gestisci oggetti').click()
+    dialog = page.locator('#custom-poc-dialog')
+    dialog.get_by_role('button', name='Modifica').click()
+    dialog.get_by_label('Inizio', exact=True).fill('2026-10-09')
+    dialog.get_by_label('Fine', exact=True).fill('2026-10-22')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    assert (poc_saves[-1]['start'], poc_saves[-1]['end']) == ('2026-10-09', '2026-10-22')
+    dialog.get_by_role('button', name='Chiudi gestione oggetti').click()
+    # The manually entered Oct 22 has no candle. The end handle sits on Oct 21.
+    page.mouse.move(latest_x - (31 - 21 - 1) * 7, y)
+    assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
+    gears = page.get_by_role('button', name='Configura POC custom')
+    expect(gears).to_have_count(1)
+    gears.press('Enter')
+    expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-09')
+    expect(dialog.get_by_label('Fine', exact=True)).to_have_value('2026-10-22')
+    dialog.get_by_role('button', name='Annulla').click()
+    expect(dialog).not_to_be_visible()
+    page.get_by_role('button', name='Gestisci oggetti').click()
+    dialog.get_by_role('button', name='Modifica').click()
+    toggle_end = dialog.locator('#custom-poc-form').get_by_label('Estendi all’ultima candela')
+    toggle_end.check()
+    end = dialog.get_by_label('Fine', exact=True)
+    expect(end).to_be_disabled()
+    expect(end).to_have_value('2026-10-31')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    assert poc_saves[-1]['extend_to_latest']
+    dialog.get_by_role('button', name='Chiudi gestione oggetti').click()
+    gears.click()
+    expect(toggle_end).to_be_checked()
+    last_candle = 32
+    page.clock.fast_forward(60_000)
+    expect(end).to_have_value('2026-11-01')
+    toggle_end.uncheck()
+    expect(end).to_be_enabled()
+    expect(end).to_have_value('2026-11-01')
+    dialog.get_by_role('button', name='Salva', exact=True).click()
+    expect(dialog).not_to_be_visible()
+    assert poc_saves[-1]['end'] == '2026-11-01'
+    assert not poc_saves[-1]['extend_to_latest']
+    assert ('2026-10-09', '2026-11-01') in poc_calculations
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
     page.locator('#show-ticker-names').uncheck()
@@ -54,7 +171,17 @@ with sync_playwright() as pw:
     page.get_by_role('button', name='Attiva tema notte', exact=True).click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.screenshot(path='/tmp/graph-levels-dark.png')
+    other_poc = {**custom_poc, 'id': '5c58700d-3928-4913-91ff-d45a297452ce',
+                 'start': '2026-10-15', 'color': '#228844'}
     page.reload()
+    expect(gears).to_have_count(2)
+    first, second = [gear.bounding_box() for gear in gears.all()]
+    assert first['x'] == second['x']
+    assert second['y'] >= first['y'] + first['height']
+    gears.nth(1).click()
+    expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-15')
+    expect(dialog.locator('#custom-poc-form').get_by_label('Colore', exact=True)).to_have_value('#228844')
+    dialog.get_by_role('button', name='Annulla').click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
     watchlist_mode = 'closed'

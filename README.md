@@ -41,6 +41,10 @@ non le azioni residue effettivamente detenute. Prezzi assenti non generano linee
 quantità assenti lasciano vuoto il controvalore. Una valuta del piano diversa da
 quella del grafico impedisce la sovrapposizione del piano.
 
+Quando Long Position fornisce la data dell’ultimo acquisto, la verticale usa
+colore, spessore e tratteggio del livello Acquisto. È ancorata alla candela della
+data in D, alla settimana in W e alla prima candela della data in H.
+
 Per USD si mostrano USD ed EUR (`valore USD / EURUSD=X`), con fonte e data/ora
 del cambio disponibile. È una conversione corrente indicativa anche per l'acquisto,
 non il suo costo storico. Una chiusura riporta solo la data e dichiara l'ora assente.
@@ -56,8 +60,10 @@ Errori del piano o prezzi sono indipendenti e non impediscono lo storico.
 ### Contratto e dipendenze
 
 `GET /api/levels?ticker=...` restituisce `position` (o null), `position_status`
-(`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Le quote
-contengono `current_price`, `price_source`, `price_as_of`, `data_status`, mantenendo
+(`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Il campo
+`position.latest_purchase_date` contiene la data ISO fornita da Long Position
+oppure `null`. Le quote contengono `current_price`, `price_source`, `price_as_of`,
+`data_status`, mantenendo
 la provenienza del servizio prezzi. `position_status=ok` con `position=null` significa
 assenza di posizione attiva, non errore. La ricerca paginata rifiuta risultati
 incompleti oltre 10.000 candidati e controlla l'identità dopo il filtro substring.
@@ -110,3 +116,46 @@ inizialmente visibile e la scelta è salvata nel browser (`market-graph.show-sum
 Le linee sul grafico restano visibili e i dati continuano ad aggiornarsi; nascondere
 il riepilogo libera spazio verticale per le candele. Tooltip e nome accessibile
 indicano **Mostra prezzi e valori** o **Nascondi prezzi e valori**.
+
+## Disegnare e modificare gli oggetti
+
+I pulsanti accanto a POC e POCH inseriscono un segmento, una linea orizzontale,
+un rettangolo o un testo. Le date si agganciano alle candele e il prezzo è libero.
+Gli oggetti vengono salvati sul ticker usando l’ultimo stile salvato nel browser
+per lo stesso tipo. **Gestisci oggetti** raccoglie i disegni e i POC Custom.
+Seleziona un oggetto sul grafico o dall’elenco per visualizzarne le maniglie.
+Per estendere un rettangolo man mano che arrivano nuove candele, attiva
+**Estendi all’ultima candela** nelle proprietà del rettangolo.
+
+### Modificare l’intervallo di un POC Custom
+
+Seleziona il POC. Nel timeframe in cui è stato creato, trascina la maniglia sinistra in
+basso per cambiare l’inizio oppure quella destra per cambiare la fine. La linea
+verticale e la data sull’asse X indicano la candela selezionata. Rilascia per
+salvare e ricalcolare il POC oppure premi Esc per annullare il trascinamento.
+Durante il trascinamento l’area tra le due date è evidenziata come in creazione.
+Puoi anche modificare Inizio e Fine nelle opzioni del singolo POC. In H gli
+orari dei campi sono in UTC, in W ogni data corrisponde al venerdì della sua
+settimana.
+Se una data salvata non ha una candela, la maniglia si appoggia alla prima o
+all’ultima candela compresa nell’intervallo. La data salvata cambia quando
+trascini la maniglia a una candela diversa.
+
+L’ingranaggio in alto, sul bordo destro di ciascun POC visibile, apre
+direttamente le sue proprietà. Gli ingranaggi vicini sono sfalsati in
+verticale. Il comando è disponibile anche con la fine automatica.
+
+**Estendi all’ultima candela** segue l’ultima candela disponibile nel timeframe
+originale del POC. Il grafico mostra un lucchetto sulla fine automatica.
+A pagina visibile la data si aggiorna ogni minuto e al ritorno sulla pagina.
+Disattivando l’opzione, il campo Fine riparte dall’ultima data usata ed è
+nuovamente modificabile. I POC già salvati mantengono la fine fissa per
+impostazione predefinita.
+
+## Riferimento del POCH
+
+Con **POCH** attivo, la linea verticale ha lo stesso stile della linea del
+livello POCH. Indica la prima seduta con la chiusura massima storica e mostra
+la data al passaggio del mouse. In W è ancorata alla relativa settimana, in H
+alla prima candela della data. Il backend inoltra la data `poch_peak_date`
+restituita da Market Data insieme al profilo.

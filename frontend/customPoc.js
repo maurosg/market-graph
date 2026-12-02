@@ -10,6 +10,7 @@ const DRAWING_STYLE = {
   fill: true, fill_opacity: 20, extend_right: false, font_size: 14,
 };
 const STYLE_STORAGE = 'market-graph.drawing-styles';
+const POC_STYLE = { ...DEFAULT_CUSTOM_POC_OPTIONS, extend_to_latest: false };
 const formatters = {
   date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
   hour: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome' }),
@@ -20,11 +21,18 @@ function candleKey(time, timeframe) {
   return timeframe === 'H' ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
 }
 
+function inputKey(value, timeframe) {
+  if (timeframe === 'W') return weeklyBusinessDate(value);
+  if (timeframe === 'H') return value.replace('T', ' ') + (value.length === 16 ? ':00' : '');
+  return value;
+}
+
 function rangeLabel(drawing) {
   const format = drawing.timeframe === 'H' ? formatters.hour : formatters.date;
   const start = format.format(candleTime(drawing.start));
   const end = format.format(candleTime(drawing.end));
-  return `${start}${start === end ? '' : ' – ' + end} (${drawing.timeframe})`;
+  const interval = start === end ? start : start + ' – ' + end;
+  return `${interval} (${drawing.timeframe})${drawing.extend_to_latest ? ' · Fine automatica' : ''}`;
 }
 
 function* pointWindows(drawing, displayTimeframe) {
@@ -50,11 +58,12 @@ function* pointWindows(drawing, displayTimeframe) {
 }
 
 export class CustomPocs {
-  constructor(chart, save, reloadConfig, showObject) {
+  constructor(chart, save, reloadConfig, readLatest, showObject) {
     this.chart = chart;
     this.save = save;
     this.reloadConfig = reloadConfig;
     this.showObject = showObject;
+    this.readLatest = readLatest;
     this.add = byId('add-custom-poc');
     this.manage = byId('manage-custom-pocs');
     this.dialog = byId('custom-poc-dialog');
@@ -66,6 +75,7 @@ export class CustomPocs {
     bindCustomPocOpacity(this.form.elements);
     this.retry = byId('retry-custom-poc');
     this.results = new Map();
+    this.latestKeys = new Map();
     this.drawings = [];
     this.styles = {};
     try {
@@ -74,6 +84,7 @@ export class CustomPocs {
     } catch {}
     this.tools = new DrawingTools(chart, {
       onSelect: id => this.focusDrawing(id),
+      onSelectionChange: () => this.updatePocHandles(),
       onChange: drawing => this.saveDrawing(drawing),
       enabled: () => this.configReady && this.seriesReady && !this.saving && this.textEntry.hidden,
     });
@@ -95,6 +106,7 @@ export class CustomPocs {
         if (result.failed) this.results.delete(key);
       }
       this.refresh();
+      this.refreshLatest();
     });
     byId('close-custom-poc').addEventListener('click', () => this.dialog.close());
     byId('cancel-custom-poc').addEventListener('click', () => this.openList());
@@ -113,10 +125,11 @@ export class CustomPocs {
     });
     this.dialog.addEventListener('close', () => {
       this.editing = null;
+      this.editorFromChart = false;
     });
     this.form.addEventListener('submit', event => {
       event.preventDefault();
-      this.saveDrawing({ ...this.editing, ...readCustomPocOptions(this.form.elements) }, true);
+      this.saveEditor();
     });
     this.drawingForm.addEventListener('submit', event => {
       event.preventDefault();
@@ -133,16 +146,31 @@ export class CustomPocs {
         extend_right: fields.extend_right.checked, text, font_size: fields.font_size.valueAsNumber,
       }, true);
     });
+    this.form.elements.extend_to_latest.addEventListener('change', () => {
+      this.syncEditorEnd();
+      this.refreshLatest();
+    });
+    setInterval(() => {
+      if (!document.hidden) this.refreshLatest();
+    }, 60_000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.refreshLatest();
+    });
     document.addEventListener('keydown', event => {
       if (event.key === 'Escape' && (this.selecting || this.tools.drag || !this.textEntry.hidden)) {
         event.preventDefault();
         this.stopSelection();
+      } else if (event.key === 'Escape' && this.chart.cancelPocResize()) {
+        event.preventDefault();
       }
     });
   }
 
   setContext(item, timeframe) {
     this.stopSelection();
+    this.latestRequest?.abort();
+    this.latestRequest = null;
+    this.latestFailed = false;
     if (this.item?.ticker !== item?.ticker || this.timeframe !== timeframe) {
       for (const result of this.results.values()) result.controller.abort();
       this.results.clear();
@@ -151,6 +179,7 @@ export class CustomPocs {
       if (this.dialog.open) this.dialog.close();
       this.tools.select(null);
       this.retrySave = null;
+      this.latestKeys.clear();
     }
     this.item = item;
     this.timeframe = timeframe;
@@ -166,9 +195,10 @@ export class CustomPocs {
       .filter(drawing => drawing?.type === 'custom_poc'
         || (Object.hasOwn(DRAWING_LABELS, drawing?.type) && Array.isArray(drawing.points)
           && drawing.points.length === (['segment', 'rectangle'].includes(drawing.type) ? 2 : 1)))
-      .map(drawing => ({ ...(drawing.type === 'custom_poc' ? DEFAULT_CUSTOM_POC_OPTIONS : DRAWING_STYLE), ...drawing }));
+      .map(drawing => ({ ...(drawing.type === 'custom_poc' ? POC_STYLE : DRAWING_STYLE), ...drawing }));
     this.tools.setItems(this.drawings);
     this.refresh();
+    this.refreshLatest();
   }
 
   setDefaults(defaults) {
@@ -178,10 +208,46 @@ export class CustomPocs {
 
   setSeriesReady(ready) {
     this.seriesReady = ready;
+    const bar = this.chart.bars.at(-1);
+    if (ready && bar) this.latestKeys.set(this.timeframe, candleKey(bar.time, this.timeframe));
+    this.refresh();
+    this.refreshLatest();
+  }
+
+  async refreshLatest() {
+    if (!this.item || this.latestRequest || (!this.seriesReady && !this.editing)) return;
+    const intervals = new Set(this.drawings.filter(d => d.extend_to_latest).map(d => d.timeframe));
+    if (this.editing?.type === 'custom_poc' && this.form.elements.extend_to_latest.checked) intervals.add(this.editing.timeframe);
+    if (this.seriesReady && this.drawings.some(d => d.type === 'rectangle' && d.visible && d.extend_right)) {
+      intervals.add(this.timeframe);
+    }
+    if (!intervals.size) {
+      this.latestFailed = false;
+      this.feedback();
+      return;
+    }
+    if (this.seriesReady) intervals.add(this.timeframe);
+    const controller = this.latestRequest = new AbortController();
+    const { signal } = controller;
+    const results = await Promise.allSettled([...intervals].map(async interval => {
+      const time = await this.readLatest(this.item, interval, signal);
+      if (!signal.aborted && time !== undefined) this.latestKeys.set(interval, candleKey(time, interval));
+    }));
+    if (signal.aborted) return;
+    this.latestRequest = null;
+    this.latestFailed = results.some(result => result.status === 'rejected');
+    this.syncEditorEnd();
+    if (this.dialog.open && !this.editing && !this.saving) this.renderList();
     this.refresh();
   }
 
+  effectiveDrawing(drawing) {
+    if (!drawing.extend_to_latest) return drawing;
+    return { ...drawing, end: this.latestKeys.get(drawing.timeframe) ?? drawing.end };
+  }
+
   select() {
+    if (this.saving) return;
     if (this.add.getAttribute('aria-pressed') === 'true') {
       this.stopSelection();
       return;
@@ -202,7 +268,7 @@ export class CustomPocs {
         type: 'custom_poc',
         id: crypto.randomUUID(),
         timeframe, start: candleKey(start, timeframe), end: candleKey(end, timeframe),
-        ...this.defaults, ...this.styles.custom_poc,
+        ...POC_STYLE, ...this.defaults, ...this.styles.custom_poc,
       }, true);
     });
     this.feedback();
@@ -216,6 +282,7 @@ export class CustomPocs {
     this.pendingText = null;
     this.tools.cancel();
     this.chart.selectPocRange(null);
+    this.updatePocHandles();
     this.feedback();
   }
 
@@ -243,6 +310,7 @@ export class CustomPocs {
       this.textEntry.style.top = Math.max(0, Math.min(y, this.chart.plotHeight - this.textEntry.offsetHeight)) + 'px';
       this.textEntry.elements.text.focus();
     });
+    this.chart.pocSettingsLayer.hidden = true;
     this.feedback();
   }
 
@@ -258,6 +326,10 @@ export class CustomPocs {
 
   openList() {
     if (this.saving) return;
+    if (this.editorFromChart && this.editing) {
+      this.dialog.close();
+      return;
+    }
     this.editing = null;
     this.stopSelection();
     byId('custom-poc-title').textContent = 'Oggetti salvati · ' + this.item.ticker;
@@ -274,6 +346,9 @@ export class CustomPocs {
       this.list.textContent = 'Nessun oggetto salvato.';
       return;
     }
+    const instructions = document.createElement('p');
+    instructions.textContent = 'Seleziona un oggetto per trascinarne le maniglie sul grafico.';
+    this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');
       row.className = 'custom-poc-row';
@@ -290,7 +365,7 @@ export class CustomPocs {
       const isPoc = drawing.type === 'custom_poc';
       label.textContent = [
         isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type],
-        isPoc ? rangeLabel(drawing) : drawing.type === 'text' ? drawing.text : '',
+        isPoc ? rangeLabel(this.effectiveDrawing(drawing)) : drawing.type === 'text' ? drawing.text : '',
         isPoc && modes.join(' + '), !drawing.visible && 'Nascosto',
       ].filter(Boolean).join(' · ');
       const select = document.createElement('button');
@@ -329,9 +404,20 @@ export class CustomPocs {
     const isPoc = drawing.type === 'custom_poc';
     byId('custom-poc-title').textContent = 'Configura ' + (isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type]);
     if (isPoc) {
-      byId('custom-poc-range').textContent = rangeLabel(drawing);
+      const hourly = drawing.timeframe === 'H';
+      byId('custom-poc-range').textContent = hourly ? 'Orario · date e ore in UTC'
+        : drawing.timeframe === 'W' ? 'Settimanale · le date indicano il venerdì della settimana' : 'Giornaliero';
       byId('custom-poc-save-status').textContent = '';
-      writeCustomPocOptions(this.form.elements, drawing);
+      const fields = this.form.elements;
+      for (const edge of ['start', 'end']) {
+        const field = fields[edge];
+        field.type = hourly ? 'datetime-local' : 'date';
+        field.step = hourly ? '1' : 'any';
+        field.value = drawing[edge].replace(' ', 'T');
+      }
+      fields.extend_to_latest.checked = Boolean(drawing.extend_to_latest);
+      this.syncEditorEnd();
+      writeCustomPocOptions(fields, drawing);
     } else {
       const fields = this.drawingForm.elements;
       for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size']) fields[key].value = drawing[key];
@@ -347,6 +433,37 @@ export class CustomPocs {
     this.drawingForm.hidden = isPoc;
     if (!this.dialog.open) this.dialog.showModal();
     (isPoc ? this.form : this.drawingForm).elements.color.focus();
+  }
+
+  openFromChart(id) {
+    const drawing = this.drawings.find(item => item.id === id);
+    if (!drawing || this.saving) return;
+    this.tools.select(id);
+    this.editorFromChart = true;
+    this.openEditor(drawing);
+  }
+
+  syncEditorEnd() {
+    if (this.editing?.type !== 'custom_poc' || this.saving) return;
+    const { end, extend_to_latest: automatic } = this.form.elements;
+    end.disabled = automatic.checked;
+    const latest = this.latestKeys.get(this.editing.timeframe);
+    if (automatic.checked && latest) end.value = latest.replace(' ', 'T');
+  }
+
+  saveEditor() {
+    const fields = this.form.elements;
+    const { timeframe } = this.editing;
+    const start = inputKey(fields.start.value, timeframe);
+    const end = inputKey(fields.end.value, timeframe);
+    if (!start || !end || start > end) {
+      byId('custom-poc-save-status').textContent = 'La data di inizio deve precedere o coincidere con la fine.';
+      return;
+    }
+    this.saveDrawing({
+      ...this.editing, ...readCustomPocOptions(fields),
+      start, end, extend_to_latest: fields.extend_to_latest.checked,
+    }, true);
   }
 
   saveDrawing(drawing, remember = false) {
@@ -373,7 +490,7 @@ export class CustomPocs {
       await this.save(patch);
       this.saving = false;
       if (remember) {
-        const defaults = drawing.type === 'custom_poc' ? DEFAULT_CUSTOM_POC_OPTIONS : DRAWING_STYLE;
+        const defaults = drawing.type === 'custom_poc' ? POC_STYLE : DRAWING_STYLE;
         this.styles[drawing.type] = Object.fromEntries(Object.keys(defaults).map(key => [key, drawing[key]]));
         try { localStorage.setItem(STYLE_STORAGE, JSON.stringify(this.styles)); } catch {}
       }
@@ -390,8 +507,16 @@ export class CustomPocs {
     } finally {
       this.saving = false;
       controls.forEach(control => { control.disabled = false; });
+      this.syncEditorEnd();
       this.refresh();
     }
+  }
+
+  resize(id, edge, time) {
+    const saved = this.drawings.find(item => item.id === id);
+    if (this.saving || !saved || saved.timeframe !== this.timeframe) return;
+    const drawing = this.effectiveDrawing(saved);
+    this.saveDrawing({ ...drawing, [edge]: candleKey(time, drawing.timeframe) });
   }
 
   refresh() {
@@ -400,8 +525,10 @@ export class CustomPocs {
     this.buttons.forEach(button => { button.disabled = disabled; });
     this.manage.disabled = !this.configReady || this.saving;
     const active = this.seriesReady
-      ? this.drawings.filter(d => d.type === 'custom_poc' && d.visible && (d.progressive || d.fixed || d.show_volume_profile)) : [];
+      ? this.drawings.filter(d => d.type === 'custom_poc' && d.visible && (d.progressive || d.fixed || d.show_volume_profile))
+        .map(d => this.effectiveDrawing(d)).filter(d => d.start <= d.end) : [];
     const displayed = [];
+    const settings = [];
     const keys = new Set();
     for (const drawing of active) {
       const key = JSON.stringify([
@@ -410,6 +537,13 @@ export class CustomPocs {
       keys.add(key);
       const result = this.results.get(key) ?? this.fetchProfile(key, drawing);
       if (result.data) displayed.push({ ...drawing, ...result.data });
+      const bounds = drawing.timeframe === this.timeframe
+        ? { start: candleTime(drawing.start), end: candleTime(drawing.end) }
+        : result.data;
+      if (bounds) settings.push({
+        id: drawing.id, color: drawing.color, start: bounds.start, end: bounds.end,
+        label: 'Configura POC custom · ' + rangeLabel(drawing),
+      });
     }
     // Keep requests only for ranges still in use, including after a visibility change.
     for (const [key, result] of this.results) {
@@ -419,7 +553,18 @@ export class CustomPocs {
       }
     }
     this.chart.setCustomPocs(displayed);
+    this.chart.setPocSettings(settings, id => this.openFromChart(id));
+    this.updatePocHandles();
     this.feedback();
+  }
+
+  updatePocHandles() {
+    const editable = this.saving || !this.seriesReady || this.selecting ? [] : this.drawings
+      .filter(d => d.id === this.tools.selected && d.type === 'custom_poc' && d.visible && d.timeframe === this.timeframe)
+      .map(d => this.effectiveDrawing(d)).filter(d => d.start <= d.end);
+    this.chart.setPocResizeRanges(editable.map(({ id, color, start, end, extend_to_latest }) => ({
+      id, color, start: candleTime(start), end: candleTime(end), extend_to_latest,
+    })), (id, edge, time) => this.resize(id, edge, time));
   }
 
   fetchProfile(key, drawing) {
@@ -468,11 +613,12 @@ export class CustomPocs {
 
   feedback() {
     const results = [...this.results.values()];
-    const retry = this.configFailed || this.retrySave || results.some(result => result.failed);
+    const retry = this.configFailed || this.retrySave || this.latestFailed || results.some(result => result.failed);
     const message = this.selecting || (this.configFailed ? 'Archivio oggetti temporaneamente non disponibile.'
       : this.saving && !this.dialog.open ? 'Salvataggio…'
       : this.retrySave ? this.retrySave.message
       : this.saveFailed ? 'Impossibile salvare le opzioni POC. Premi di nuovo il pulsante per riprovare.'
+      : this.latestFailed ? 'Impossibile aggiornare gli oggetti con fine automatica.'
       : retry ? 'Impossibile calcolare alcuni POC Custom.'
       : results.some(result => result.pending) ? 'Calcolo POC Custom…'
       : results.some(result => result.data.fixedPrice == null) ? 'Dati di volume assenti per alcuni POC Custom.' : '');
