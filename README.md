@@ -130,6 +130,8 @@ orizzontale mostra un punto e un rettangolo mostra i quattro angoli. Per spostar
 un testo, trascina la scritta anche quando non è ancora selezionata. Rilascia
 per salvare la posizione o premi Esc durante il trascinamento per annullarlo.
 L’ingranaggio in alto apre le proprietà, dove puoi anche modificare le coordinate.
+Per eliminare un disegno o un POC Custom, premi **Cancella** accanto a **Salva**
+nelle proprietà e conferma l’eliminazione.
 Per estendere un rettangolo man mano che arrivano nuove candele, attiva
 **Estendi all’ultima candela** nelle proprietà del rettangolo.
 

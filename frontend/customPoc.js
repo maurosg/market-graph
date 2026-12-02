@@ -111,6 +111,9 @@ export class CustomPocs {
     byId('close-custom-poc').addEventListener('click', () => this.dialog.close());
     byId('cancel-custom-poc').addEventListener('click', () => this.dialog.close());
     byId('cancel-drawing').addEventListener('click', () => this.dialog.close());
+    for (const button of this.dialog.querySelectorAll('[data-delete-object]')) {
+      button.addEventListener('click', () => this.deleteDrawing(this.editing));
+    }
     this.textEntry.querySelector('[data-cancel]').addEventListener('click', () => this.stopSelection());
     this.textEntry.addEventListener('submit', event => {
       event.preventDefault();
@@ -396,11 +399,7 @@ export class CustomPocs {
       const remove = document.createElement('button');
       remove.type = 'button';
       remove.textContent = 'Elimina';
-      remove.addEventListener('click', () => {
-        if (window.confirm('Eliminare questo oggetto dal grafico?')) {
-          this.persist({ remove_drawing: drawing.id });
-        }
-      });
+      remove.addEventListener('click', () => this.deleteDrawing(drawing));
       row.append(swatch, label, select, edit, remove);
       this.list.append(row);
     }
@@ -546,6 +545,11 @@ export class CustomPocs {
     return this.persist({ [key]: drawing }, drawing, remember);
   }
 
+  deleteDrawing(drawing) {
+    if (!drawing || this.saving || !window.confirm('Eliminare questo oggetto dal grafico?')) return;
+    return this.persist({ remove_drawing: drawing.id });
+  }
+
   async persist(patch, drawing, remember = false) {
     if (this.saving) return;
     const ticker = this.item?.ticker;
@@ -557,7 +561,7 @@ export class CustomPocs {
     this.retrySave = null;
     if (status) {
       status.hidden = false;
-      status.textContent = 'Salvataggio…';
+      status.textContent = patch.remove_drawing ? 'Cancellazione…' : 'Salvataggio…';
     }
     controls.forEach(control => { control.disabled = true; });
     this.refresh();
@@ -570,10 +574,11 @@ export class CustomPocs {
         try { localStorage.setItem(STYLE_STORAGE, JSON.stringify(this.styles)); } catch {}
       }
       if (this.item?.ticker === ticker) {
-        if (drawing) {
-          this.tools.select(drawing.id);
-          if (this.dialog.open) this.dialog.close();
-        } else if (this.dialog.open) this.openList();
+        if (drawing) this.tools.select(drawing.id);
+        if (this.dialog.open) {
+          if (drawing || this.editing) this.dialog.close();
+          else this.openList();
+        }
       }
     } catch (error) {
       if (this.item?.ticker === ticker) {

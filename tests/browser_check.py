@@ -35,6 +35,7 @@ with sync_playwright() as pw:
     poc_saves = []
     drawing_saves = []
     saved_drawings = {}
+    deleted_ids = []
     poc_calculations = []
     chart_options = {}
     def api(route):
@@ -63,10 +64,13 @@ with sync_playwright() as pw:
                     drawing = patch['drawing']
                     drawing_saves.append(drawing)
                     saved_drawings[drawing['id']] = drawing
+                elif 'remove_drawing' in patch:
+                    deleted_ids.append(patch['remove_drawing'])
                 else:
                     chart_options.update(patch)
             drawings = [custom_poc, other_poc] if other_poc else [custom_poc]
-            payload = {'options': chart_options, 'drawings': [*drawings, *saved_drawings.values()] if 'ticker=A' in path else []}
+            remaining = [item for item in [*drawings, *saved_drawings.values()] if item['id'] not in deleted_ids]
+            payload = {'options': chart_options, 'drawings': remaining if 'ticker=A' in path else []}
         elif '/api/volume-profile?' in path:
             payload = {'poch_price': 102, 'poch_peak_date': '2026-10-10', 'volume_high_profile': [[102, 10]]}
         elif '/api/custom-poc?' in path:
@@ -218,6 +222,11 @@ with sync_playwright() as pw:
     assert moved['price'] == round(moved['price'], 2)
     note_settings.click()
     expect(dialog.locator('input[name=price_0]')).to_have_value(f"{moved['price']:.2f}")
+    delete = dialog.get_by_role('button', name='Cancella', exact=True)
+    page.once('dialog', lambda confirmation: confirmation.dismiss())
+    delete.click()
+    expect(dialog).to_be_visible()
+    assert not deleted_ids
     dialog.get_by_role('button', name='Annulla').click()
     expect(dialog).not_to_be_visible()
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
@@ -245,6 +254,26 @@ with sync_playwright() as pw:
     dialog.get_by_role('button', name='Annulla').click()
     page.keyboard.press('Escape')
     expect(gears).to_have_count(0)
+    page.mouse.click(other_x, poc_line_y(other_x, [34, 136, 68]))
+    gears.click()
+    page.once('dialog', lambda confirmation: confirmation.accept())
+    delete.click()
+    expect(dialog).not_to_be_visible()
+    expect(gears).to_have_count(0)
+    assert deleted_ids == [other_poc['id']]
+
+    manage = page.get_by_role('button', name='Gestisci oggetti')
+    manage.click()
+    note_row = dialog.locator('.custom-poc-row').filter(has_text='Nota di prova')
+    note_row.get_by_role('button', name='Modifica').click()
+    page.once('dialog', lambda confirmation: confirmation.accept())
+    delete.click()
+    expect(dialog).not_to_be_visible()
+    manage.click()
+    expect(note_row).to_have_count(0)
+    expect(dialog.locator('.custom-poc-row')).to_have_count(1)
+    assert deleted_ids == [other_poc['id'], drawing_saves[-1]['id']]
+    dialog.get_by_role('button', name='Chiudi gestione oggetti').click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
     watchlist_mode = 'closed'
@@ -305,4 +334,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: drawing and text drag, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')
+print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')
