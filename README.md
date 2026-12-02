@@ -120,12 +120,16 @@ indicano **Mostra prezzi e valori** o **Nascondi prezzi e valori**.
 ## Disegnare e modificare gli oggetti
 
 I pulsanti accanto a POC e POCH inseriscono un segmento, una linea orizzontale,
-un rettangolo o un testo. Le date si agganciano alle candele e il prezzo è libero.
+un rettangolo o un testo. Le date si agganciano alle candele. I prezzi dei disegni si inseriscono e si
+salvano con due decimali, indipendentemente dal tick del ticker.
 Gli oggetti vengono salvati sul ticker usando l’ultimo stile salvato nel browser
 per lo stesso tipo. **Gestisci oggetti** raccoglie i disegni e i POC Custom.
-Seleziona un oggetto sul grafico o dall’elenco per spostarne direttamente gli
-estremi o gli angoli. L’ingranaggio in alto apre le proprietà, dove puoi anche
-modificare le coordinate. Salva e Annulla riportano al grafico.
+Clicca un oggetto sul grafico o selezionalo dall’elenco per mostrare i punti
+quadrati da trascinare. Una linea generica mostra i suoi estremi, una linea
+orizzontale mostra un punto e un rettangolo mostra i quattro angoli. Per spostare
+un testo, trascina la scritta anche quando non è ancora selezionata. Rilascia
+per salvare la posizione o premi Esc durante il trascinamento per annullarlo.
+L’ingranaggio in alto apre le proprietà, dove puoi anche modificare le coordinate.
 Per estendere un rettangolo man mano che arrivano nuove candele, attiva
 **Estendi all’ultima candela** nelle proprietà del rettangolo.
 

@@ -1,6 +1,6 @@
 import { candleTime, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
-import { DRAWING_LABELS, DrawingTools, drawingPriceFormatter } from './drawingTools.js';
+import { DRAWING_LABELS, DrawingTools, formatDrawingPrice } from './drawingTools.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
@@ -77,7 +77,6 @@ export class CustomPocs {
     this.results = new Map();
     this.latestKeys = new Map();
     this.drawings = [];
-    this.formatDrawingPrice = String;
     this.styles = {};
     try {
       const saved = JSON.parse(localStorage.getItem(STYLE_STORAGE));
@@ -177,9 +176,6 @@ export class CustomPocs {
 
   setContext(item, timeframe) {
     this.stopSelection();
-    if (this.item?.tick_size !== item?.tick_size) {
-      this.formatDrawingPrice = drawingPriceFormatter(item?.tick_size);
-    }
     this.latestRequest?.abort();
     this.latestRequest = null;
     this.latestFailed = false;
@@ -359,7 +355,7 @@ export class CustomPocs {
       return;
     }
     const instructions = document.createElement('p');
-    instructions.textContent = 'Seleziona un oggetto per trascinarne direttamente i punti sul grafico.';
+    instructions.textContent = 'Seleziona un oggetto per mostrare i punti da trascinare sul grafico. Puoi trascinare direttamente il testo.';
     this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');
@@ -469,7 +465,7 @@ export class CustomPocs {
     this.drawingForm.querySelector('[data-end-label]').textContent = 'Data (UTC)';
     drawing.points.forEach((point, index) => {
       fields['time_' + index].value = new Date(point.time).toISOString().slice(0, -1);
-      fields['price_' + index].value = this.formatDrawingPrice(point.price);
+      fields['price_' + index].value = formatDrawingPrice(point.price);
     });
     this.manualDrawingEnd = fields.time_1.value;
     this.syncDrawingEnd();
@@ -489,11 +485,9 @@ export class CustomPocs {
     const { type, points } = this.editing;
     const fields = this.drawingForm.elements;
     const result = points.map((point, index) => {
-      const price = fields['price_' + index].valueAsNumber;
       return {
         time: type === 'horizontal' ? point.time : fields['time_' + index].valueAsNumber,
-        // Saving style or time alone must not round a legacy price.
-        price: price === Number(this.formatDrawingPrice(point.price)) ? point.price : price,
+        price: fields['price_' + index].valueAsNumber,
       };
     });
     const automatic = type === 'rectangle' && fields.extend_right.checked;
@@ -539,11 +533,9 @@ export class CustomPocs {
   saveDrawing(drawing, remember = false) {
     const key = drawing.type === 'custom_poc' ? 'custom_poc' : 'drawing';
     if (key === 'drawing') {
-      const previous = this.drawings.find(item => item.id === drawing.id);
       drawing = {
         ...drawing,
-        points: drawing.points.map((point, index) => point.price === previous?.points?.[index]?.price
-          ? point : { ...point, price: Number(this.formatDrawingPrice(point.price)) }),
+        points: drawing.points.map(point => ({ ...point, price: Number(formatDrawingPrice(point.price)) })),
       };
     }
     return this.persist({ [key]: drawing }, drawing, remember);

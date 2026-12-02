@@ -18,6 +18,7 @@ with sync_playwright() as pw:
         const fillText = CanvasRenderingContext2D.prototype.fillText;
         CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
             if (text.startsWith('Massimo di chiusura')) window.pochTooltip = text;
+            if (text === 'Nota di prova') window.notePosition = args.slice(0, 2);
             return fillText.call(this, text, ...args);
         };
     })()""")
@@ -32,6 +33,8 @@ with sync_playwright() as pw:
     }
     other_poc = None
     poc_saves = []
+    drawing_saves = []
+    saved_drawings = {}
     poc_calculations = []
     chart_options = {}
     def api(route):
@@ -56,10 +59,14 @@ with sync_playwright() as pw:
                 if 'custom_poc' in patch:
                     poc_saves.append(patch['custom_poc'])
                     custom_poc.update(poc_saves[-1])
+                elif 'drawing' in patch:
+                    drawing = patch['drawing']
+                    drawing_saves.append(drawing)
+                    saved_drawings[drawing['id']] = drawing
                 else:
                     chart_options.update(patch)
             drawings = [custom_poc, other_poc] if other_poc else [custom_poc]
-            payload = {'options': chart_options, 'drawings': drawings if 'ticker=A' in path else []}
+            payload = {'options': chart_options, 'drawings': [*drawings, *saved_drawings.values()] if 'ticker=A' in path else []}
         elif '/api/volume-profile?' in path:
             payload = {'poch_price': 102, 'poch_peak_date': '2026-10-10', 'volume_high_profile': [[102, 10]]}
         elif '/api/custom-poc?' in path:
@@ -161,6 +168,33 @@ with sync_playwright() as pw:
     assert poc_saves[-1]['end'] == '2026-11-01'
     assert not poc_saves[-1]['extend_to_latest']
     assert ('2026-10-09', '2026-11-01') in poc_calculations
+    page.get_by_role('button', name='Testo', exact=True).click()
+    chart = page.locator('#chart').bounding_box()
+    page.mouse.click(chart['x'] + chart['width'] - 250, chart['y'] + chart['height'] / 2)
+    entry = page.locator('#chart-text-entry')
+    entry.get_by_role('textbox').fill('Nota di prova')
+    entry.get_by_role('button', name='Salva').click()
+    note_settings = page.get_by_role('button', name='Configura testo')
+    expect(note_settings).to_be_visible()
+    page.wait_for_function('window.notePosition')
+    note_x, note_y = page.evaluate('window.notePosition')
+    chart = page.locator('#chart').bounding_box()
+    page.mouse.click(chart['x'] + 30, chart['y'] + 60)
+    expect(note_settings).to_have_count(0)
+    page.mouse.move(chart['x'] + note_x + 23, chart['y'] + note_y)
+    page.mouse.down()
+    page.mouse.move(chart['x'] + note_x + 51, chart['y'] + note_y + 24)
+    with page.expect_response(lambda response: response.request.method == 'PATCH' and '/api/chart-config?' in response.url):
+        page.mouse.up()
+    assert len(drawing_saves) == 2
+    original, moved = [drawing['points'][0] for drawing in drawing_saves]
+    assert moved['time'] > original['time']
+    assert moved['price'] < original['price']
+    assert moved['price'] == round(moved['price'], 2)
+    note_settings.click()
+    expect(dialog.locator('input[name=price_0]')).to_have_value(f"{moved['price']:.2f}")
+    dialog.get_by_role('button', name='Annulla').click()
+    expect(dialog).not_to_be_visible()
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
     page.locator('#show-ticker-names').uncheck()
@@ -173,6 +207,8 @@ with sync_playwright() as pw:
                  'start': '2026-10-15', 'color': '#228844'}
     page.reload()
     expect(gears).to_have_count(2)
+    page.wait_for_function('window.notePosition')
+    assert page.evaluate('window.notePosition')[0] > note_x
     first, second = [gear.bounding_box() for gear in gears.all()]
     assert first['x'] == second['x']
     assert second['y'] >= first['y'] + first['height']
@@ -240,4 +276,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')
+print('Browser workflows passed: drawing and text drag, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')

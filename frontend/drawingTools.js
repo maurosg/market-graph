@@ -6,16 +6,9 @@ export const DRAWING_LABELS = {
 
 const POINT_TOLERANCE = 8;
 
-export function drawingPriceFormatter(tickSize) {
-  const tick = Number(tickSize);
-  if (!Number.isFinite(tick) || tick <= 0) return String;
-  const [mantissa, exponent = '0'] = String(tick).split('e');
-  const decimals = Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponent));
-  if (decimals > 100) return String;
-  return new Intl.NumberFormat('en-US', {
-    useGrouping: false, minimumFractionDigits: decimals, maximumFractionDigits: decimals,
-  }).format;
-}
+export const formatDrawingPrice = new Intl.NumberFormat('en-US', {
+  useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
+}).format;
 
 function segmentDistance(point, a, b) {
   const dx = b.x - a.x;
@@ -81,35 +74,49 @@ export class DrawingTools {
     return x >= 0 && x < this.chart.plotWidth && y >= 0 && y < this.chart.plotHeight;
   }
 
+  grips(item) {
+    const anchors = this.handles(item);
+    const indices = item.type === 'rectangle' ? [[0, 0], [1, 1], [0, 1], [1, 0]]
+      : item.type === 'segment' ? [[0, 0], [1, 1]] : [[0, 0]];
+    return indices.map(([xIndex, yIndex]) => ({
+      item, xIndex, yIndex, anchor: { x: anchors[xIndex].x, y: anchors[yIndex].y },
+    })).filter(({ anchor }) => this.inPlot(anchor));
+  }
+
+  selectedDrawing() {
+    return this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
+  }
+
+  hitAt(point) {
+    return this.items.findLast(entry => entry.visible && this.hit(entry, point));
+  }
+
   handleAt(point) {
     if (!this.enabled() || this.mode || this.chart.rangeSelection || !this.chart.range) return null;
-    const item = this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
-    if (!item) return null;
-    const anchors = this.handles(item);
-    if (item.type === 'horizontal' || item.type === 'text') {
-      if (!this.hit(item, point)) return null;
-      return { item, xIndex: 0, yIndex: 0, anchor: anchors[0] };
-    }
-    const corners = item.type === 'rectangle' ? [[0, 0], [1, 1], [0, 1], [1, 0]] : [[0, 0], [1, 1]];
+    const selected = this.selectedDrawing();
     let closest = null;
     let distance = POINT_TOLERANCE;
-    for (const [xIndex, yIndex] of corners) {
-      const anchor = { x: anchors[xIndex].x, y: anchors[yIndex].y };
-      const offset = Math.hypot(anchor.x - point.x, anchor.y - point.y);
-      if (this.inPlot(anchor) && offset <= distance) {
-        closest = { item, xIndex, yIndex, anchor };
-        distance = offset;
-      }
+    for (const grip of selected ? this.grips(selected) : []) {
+      const offset = Math.hypot(grip.anchor.x - point.x, grip.anchor.y - point.y);
+      if (offset > distance) continue;
+      closest = grip;
+      distance = offset;
     }
-    return closest;
+    if (closest) return closest;
+
+    const item = this.hitAt(point);
+    if (item?.type !== 'text' && !(item?.type === 'horizontal' && item === selected)) return null;
+    return { item, xIndex: 0, yIndex: 0, anchor: this.handles(item)[0] };
   }
 
   pointerDown(event, point) {
-    if (this.mode || this.chart.rangeSelection) return false;
     const handle = this.handleAt(point);
     if (!handle) return false;
     this.drag = { ...handle, original: point, pointerId: event.pointerId };
     this.chart.container.setPointerCapture(event.pointerId);
+    this.chart.hover = null;
+    if (handle.item.id !== this.selected) this.onSelect(handle.item.id);
+    this.chart.schedule();
     return true;
   }
 
@@ -118,9 +125,10 @@ export class DrawingTools {
     if (drag?.pointerId !== event.pointerId) return false;
     if (!drag.draft && Math.hypot(point.x - drag.original.x, point.y - drag.original.y) < 3) return true;
     const { item, xIndex, yIndex, anchor, original } = drag;
+    const deltaX = point.x - original.x;
     const deltaY = point.y - original.y;
     const next = this.chart.drawingPoint({
-      x: anchor.x + point.x - original.x,
+      x: anchor.x + deltaX,
       y: anchor.y + deltaY,
     });
     const points = [...item.points];
@@ -128,9 +136,9 @@ export class DrawingTools {
     const extended = item.type === 'rectangle' && item.extend_right;
     const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
     if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
-    if (!priceOnly) points[xIndex] = { ...points[xIndex], time: next.time };
-    if (extended && xIndex !== right && next.time >= points[right].time) {
-      points[right] = { ...points[right], time: next.time };
+    if (!priceOnly && deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
+    if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
+      points[right] = { ...points[right], time: points[xIndex].time };
       if (right === 0) points.reverse();
     }
     drag.draft = { ...item, points };
@@ -141,10 +149,12 @@ export class DrawingTools {
 
   pointerUp(event) {
     if (this.drag?.pointerId !== event.pointerId) return false;
+    if (event.type === 'pointerup') this.pointerMove(event, this.chart.point(event));
     const { draft, item } = this.drag;
     this.drag = null;
     this.chart.container.style.cursor = '';
-    if (event.type === 'pointerup' && draft && JSON.stringify(draft) !== JSON.stringify(item)) {
+    if (event.type === 'pointerup' && draft?.points.some((point, index) =>
+      point.time !== item.points[index].time || point.price !== item.points[index].price)) {
       this.pending = draft;
       this.onChange(draft).finally(() => {
         if (this.pending === draft) this.pending = null;
@@ -167,8 +177,7 @@ export class DrawingTools {
       this.chart.schedule();
       return;
     }
-    const item = this.items.findLast(entry => entry.visible && this.hit(entry, point));
-    this.onSelect(item?.id ?? null);
+    this.onSelect(this.hitAt(point)?.id ?? null);
   }
 
   hit(item, point) {
@@ -207,7 +216,7 @@ export class DrawingTools {
 
   settings() {
     const chart = this.chart;
-    const item = this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
+    const item = this.selectedDrawing();
     if (!item || this.mode || !chart.range || !chart.bars.length) return null;
     const [a, b = a] = this.handles(item);
     const horizontal = item.type === 'horizontal';
@@ -271,6 +280,18 @@ export class DrawingTools {
     ctx.clip();
     if (this.mode?.points.length && hover) {
       this.drawItem(ctx, { type: this.mode.type, ...this.mode.style, points: [...this.mode.points, chart.drawingPoint(hover)] });
+    }
+    const selected = this.selectedDrawing();
+    if (selected && !this.mode && !chart.rangeSelection) {
+      const draft = this.drag?.draft ?? this.pending;
+      const item = draft?.id === selected.id ? draft : selected;
+      ctx.fillStyle = chart.colors.surface;
+      ctx.strokeStyle = chart.colors.label;
+      ctx.lineWidth = 2;
+      for (const { anchor: { x, y } } of this.grips(item)) {
+        ctx.fillRect(x - 4, y - 4, 8, 8);
+        ctx.strokeRect(x - 4, y - 4, 8, 8);
+      }
     }
     ctx.restore();
   }

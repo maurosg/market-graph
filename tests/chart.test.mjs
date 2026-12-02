@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
-import { DrawingTools, drawingPriceFormatter } from '../frontend/drawingTools.js';
+import { DrawingTools, formatDrawingPrice } from '../frontend/drawingTools.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
@@ -20,25 +20,20 @@ function atLatest() {
   return chart;
 }
 
-test('drawing prices use the number of tick decimals while keeping a free price', () => {
-  const two = drawingPriceFormatter('0.05');
-  assert.equal(two(12.03), '12.03');
-  assert.equal(two(12), '12.00');
-  assert.equal(two(1.005), '1.01');
-  assert.equal(two(-1.005), '-1.01');
-  assert.equal(drawingPriceFormatter(2)(12.5), '13');
-  assert.equal(drawingPriceFormatter(1e-8)(1.234567895), '1.23456790');
-  assert.equal(drawingPriceFormatter(1.25e-7)(0.00012345678), '0.000123457');
-  assert.equal(drawingPriceFormatter(null)(12.03456), '12.03456');
+test('drawing prices use two decimal places without snapping to a tick', () => {
+  assert.equal(formatDrawingPrice(12.03456), '12.03');
+  assert.equal(formatDrawingPrice(12), '12.00');
+  assert.equal(formatDrawingPrice(1.005), '1.01');
+  assert.equal(formatDrawingPrice(-1.005), '-1.01');
 });
 
 test('drawing points snap in time but keep a free price and an extended rectangle follows appended candles', () => {
   const chart = atLatest();
   chart.timeframe = 'D';
   const tools = new DrawingTools(chart, {});
-  const point = chart.drawingPoint({ x: chart.xAt(590) + 2, y: 123 });
+  const point = chart.drawingPoint({ x: chart.xAt(590) + 2, y: 123.27 });
   assert.equal(point.time, bars[590].time);
-  assert.ok(Math.abs(chart.yAt(point.price) - 123) < 1e-8);
+  assert.equal(point.price, 80.35);
   assert.equal(chart.drawingX(bars[590].time + 18 * 3600000), chart.xAt(590));
   const rectangle = { type: 'rectangle', points: [point, { time: bars[591].time, price: 37 }], extend_right: true };
   assert.equal(tools.handles(rectangle)[1].x, chart.xAt(599));
@@ -47,7 +42,7 @@ test('drawing points snap in time but keep a free price and an extended rectangl
   assert.equal(tools.handles({ ...rectangle, extend_right: false })[1].x, chart.xAt(591));
 });
 
-test('a rectangle can be resized at a mixed corner without drawing selection handles', () => {
+test('the selected rectangle draws four grips and can be resized at a mixed corner', () => {
   const chart = atLatest();
   chart.timeframe = 'D';
   chart.container = { style: {}, setPointerCapture() {} };
@@ -57,7 +52,20 @@ test('a rectangle can be resized at a mixed corner without drawing selection han
     points: [{ time: bars[550].time, price: 80 }, { time: bars[560].time, price: 40 }],
   };
   tools.setItems([rectangle]);
+  const marks = [];
+  chart.colors = { surface: '#fff', label: '#000' };
+  const ctx = {
+    save() {}, beginPath() {}, rect() {}, clip() {}, restore() {}, fillRect() {},
+    strokeRect(x, y) { marks.push([x + 4, y + 4]); },
+  };
+  tools.drawOverlay(ctx);
+  assert.equal(marks.length, 0);
   tools.select(rectangle.id);
+  tools.drawOverlay(ctx);
+  assert.deepEqual(marks, [
+    [chart.xAt(550), chart.yAt(80)], [chart.xAt(560), chart.yAt(40)],
+    [chart.xAt(550), chart.yAt(40)], [chart.xAt(560), chart.yAt(80)],
+  ]);
   const corner = { x: chart.xAt(560), y: chart.yAt(80) };
   assert.ok(tools.pointerDown({ pointerId: 1 }, corner));
   tools.pointerMove({ pointerId: 1 }, { x: chart.xAt(562), y: corner.y });
@@ -70,7 +78,33 @@ test('a rectangle can be resized at a mixed corner without drawing selection han
   ]);
   tools.cancel();
   assert.equal(tools.settings().x, chart.xAt(560));
-  tools.drawOverlay({ save() {}, beginPath() {}, rect() {}, clip() {}, restore() {} });
+});
+
+test('dragging unselected text commits the release position and ignores cancellation', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {}, getBoundingClientRect: () => ({ left: 0, top: 0 }) };
+  chart.ctx = { save() {}, restore() {}, measureText: () => ({ width: 65 }) };
+  const saved = [];
+  const tools = new DrawingTools(chart, {
+    enabled: () => true,
+    onSelect: id => tools.select(id),
+    onChange: async item => saved.push(item),
+  });
+  const point = { time: bars[550].time, price: 80 };
+  tools.setItems([{ id: 'note', type: 'text', visible: true, font_size: 14, points: [point], text: 'Nota' }]);
+  const start = { x: chart.xAt(550) + 35, y: chart.yAt(80) };
+  assert.ok(tools.pointerDown({ pointerId: 1 }, start));
+  assert.equal(tools.selected, 'note');
+  tools.pointerMove({ pointerId: 1 }, { x: start.x + 14, y: start.y + 10 });
+  tools.pointerUp({ type: 'pointercancel', pointerId: 1 });
+  assert.equal(saved.length, 0);
+
+  assert.ok(tools.pointerDown({ pointerId: 1 }, start));
+  tools.pointerMove({ pointerId: 1 }, { x: start.x + 14, y: start.y + 10 });
+  tools.pointerUp({ type: 'pointerup', pointerId: 1, clientX: start.x + 28, clientY: start.y + 12.27 });
+  assert.deepEqual(saved[0].points, [{ time: bars[554].time, price: 77.55 }]);
+  assert.equal(saved.length, 1);
 });
 
 test('custom volume profiles follow the selected candles and disappear when their anchor leaves the plot', () => {

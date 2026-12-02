@@ -1,3 +1,4 @@
+import { formatDrawingPrice } from './drawingTools.js';
 import { DASH_PATTERNS, DEFAULT_CUSTOM_POC_OPTIONS, resolveLineStyles } from './lineConfig.js';
 
 const AXIS_WIDTH = 88;
@@ -349,7 +350,7 @@ export class CandleChart {
     const { min, max } = this.range;
     return {
       time: this.bars[this.barAt(clamp(x, 0, this.plotWidth))].time,
-      price: max - clamp(y, 0, this.plotHeight) / this.plotHeight * (max - min),
+      price: Number(formatDrawingPrice(max - clamp(y, 0, this.plotHeight) / this.plotHeight * (max - min))),
     };
   }
 
