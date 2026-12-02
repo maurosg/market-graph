@@ -6,6 +6,17 @@ export const DRAWING_LABELS = {
 
 const POINT_TOLERANCE = 8;
 
+export function drawingPriceFormatter(tickSize) {
+  const tick = Number(tickSize);
+  if (!Number.isFinite(tick) || tick <= 0) return String;
+  const [mantissa, exponent = '0'] = String(tick).split('e');
+  const decimals = Math.max(0, (mantissa.split('.')[1]?.length ?? 0) - Number(exponent));
+  if (decimals > 100) return String;
+  return new Intl.NumberFormat('en-US', {
+    useGrouping: false, minimumFractionDigits: decimals, maximumFractionDigits: decimals,
+  }).format;
+}
+
 function segmentDistance(point, a, b) {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
@@ -107,15 +118,16 @@ export class DrawingTools {
     if (drag?.pointerId !== event.pointerId) return false;
     if (!drag.draft && Math.hypot(point.x - drag.original.x, point.y - drag.original.y) < 3) return true;
     const { item, xIndex, yIndex, anchor, original } = drag;
+    const deltaY = point.y - original.y;
     const next = this.chart.drawingPoint({
       x: anchor.x + point.x - original.x,
-      y: anchor.y + point.y - original.y,
+      y: anchor.y + deltaY,
     });
     const points = [...item.points];
     const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
     const extended = item.type === 'rectangle' && item.extend_right;
     const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
-    points[yIndex] = { ...points[yIndex], price: next.price };
+    if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
     if (!priceOnly) points[xIndex] = { ...points[xIndex], time: next.time };
     if (extended && xIndex !== right && next.time >= points[right].time) {
       points[right] = { ...points[right], time: next.time };

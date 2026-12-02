@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
-import { DrawingTools } from '../frontend/drawingTools.js';
+import { DrawingTools, drawingPriceFormatter } from '../frontend/drawingTools.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
@@ -19,6 +19,18 @@ function atLatest() {
   chart.right = chart.latestRight();
   return chart;
 }
+
+test('drawing prices use the number of tick decimals while keeping a free price', () => {
+  const two = drawingPriceFormatter('0.05');
+  assert.equal(two(12.03), '12.03');
+  assert.equal(two(12), '12.00');
+  assert.equal(two(1.005), '1.01');
+  assert.equal(two(-1.005), '-1.01');
+  assert.equal(drawingPriceFormatter(2)(12.5), '13');
+  assert.equal(drawingPriceFormatter(1e-8)(1.234567895), '1.23456790');
+  assert.equal(drawingPriceFormatter(1.25e-7)(0.00012345678), '0.000123457');
+  assert.equal(drawingPriceFormatter(null)(12.03456), '12.03456');
+});
 
 test('drawing points snap in time but keep a free price and an extended rectangle follows appended candles', () => {
   const chart = atLatest();
@@ -48,6 +60,10 @@ test('a rectangle can be resized at a mixed corner without drawing selection han
   tools.select(rectangle.id);
   const corner = { x: chart.xAt(560), y: chart.yAt(80) };
   assert.ok(tools.pointerDown({ pointerId: 1 }, corner));
+  tools.pointerMove({ pointerId: 1 }, { x: chart.xAt(562), y: corner.y });
+  assert.deepEqual(tools.drag.draft.points, [
+    { time: bars[550].time, price: 80 }, { time: bars[562].time, price: 40 },
+  ]);
   tools.pointerMove({ pointerId: 1 }, { x: chart.xAt(562), y: chart.yAt(75) });
   assert.deepEqual(tools.drag.draft.points, [
     { time: bars[550].time, price: 75 }, { time: bars[562].time, price: 40 },
