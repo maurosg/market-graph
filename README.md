@@ -147,9 +147,10 @@ Se una data salvata non ha una candela, la maniglia si appoggia alla prima o
 all’ultima candela compresa nell’intervallo. La data salvata cambia quando
 trascini la maniglia a una candela diversa.
 
-L’ingranaggio in alto, sul bordo destro di ciascun POC visibile, apre
-direttamente le sue proprietà. Gli ingranaggi vicini sono sfalsati in
-verticale. Il comando è disponibile anche con la fine automatica.
+Clicca la linea o il profilo di volume di un POC Custom per selezionarlo.
+L’ingranaggio in alto a destra apre le proprietà, anche con la fine automatica.
+Clicca in un punto libero del grafico o premi Esc per nascondere le maniglie
+e l’ingranaggio. Il POC resta visibile.
 
 **Estendi all’ultima candela** segue l’ultima candela disponibile nel timeframe
 originale del POC. Il grafico mostra un lucchetto sulla fine automatica.

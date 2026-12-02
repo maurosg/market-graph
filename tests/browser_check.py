@@ -93,12 +93,27 @@ with sync_playwright() as pw:
     expect(page.locator('#levels-summary tbody tr')).to_have_count(6)
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     page.get_by_role('button', name='Gestisci oggetti').click()
-    page.get_by_role('button', name='Seleziona', exact=True).click()
+    page.keyboard.press('Escape')
     chart = page.locator('#chart').bounding_box()
     # Latest daily candle (Oct 31) is 28px left of the 88px price axis and daily bars are 7px apart.
     latest_x = chart['x'] + chart['width'] - 88 - 28
     x = latest_x - (31 - 10 - 1) * 7
     y = chart['y'] + chart['height'] - 29 - 6
+    gears = page.get_by_role('button', name='Configura POC custom')
+
+    def poc_line_y(x, color):
+        return chart['y'] + page.wait_for_function("""({x, color}) => {
+            const canvas = document.querySelector('#plot');
+            const pixels = canvas.getContext('2d').getImageData(x - 5, 0, 11, canvas.height).data;
+            for (let i = 0; i < pixels.length; i += 4) {
+                if (color.every((channel, index) => pixels[i + index] === channel))
+                    return Math.floor(i / 44);
+            }
+            return false;
+        }""", arg={'x': round(x - chart['x']), 'color': color}).json_value()
+
+    profile_x = latest_x - (31 - 13 - 1) * 7
+    purple = [124, 58, 237]
     purchase_x = round(latest_x - chart['x'] - (31 - 14 - 1) * 7)
     page.wait_for_function("""x => {
         const canvas = document.querySelector('#plot');
@@ -106,6 +121,17 @@ with sync_playwright() as pw:
         return pixels.some((channel, i) => i % 4 === 0 && channel === 33
             && pixels[i + 1] === 102 && pixels[i + 2] === 177);
     }""", arg=purchase_x)
+    line_y = poc_line_y(profile_x, purple)
+    expect(gears).to_have_count(0)
+    page.mouse.click(profile_x, line_y)
+    expect(gears).to_have_count(1)
+    page.mouse.click(chart['x'] + 30, line_y)
+    expect(gears).to_have_count(0)
+    page.mouse.move(x, y)
+    assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') != 'ew-resize'
+    assert poc_line_y(profile_x, purple) == line_y
+    page.mouse.click(profile_x, line_y)
+    expect(gears).to_have_count(1)
     page.mouse.move(x, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
     page.mouse.down()
@@ -138,7 +164,6 @@ with sync_playwright() as pw:
     # The manually entered Oct 22 has no candle. The end handle sits on Oct 21.
     page.mouse.move(latest_x - (31 - 21 - 1) * 7, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
-    gears = page.get_by_role('button', name='Configura POC custom')
     expect(gears).to_have_count(1)
     gears.press('Enter')
     expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-09')
@@ -206,16 +231,20 @@ with sync_playwright() as pw:
     other_poc = {**custom_poc, 'id': '5c58700d-3928-4913-91ff-d45a297452ce',
                  'start': '2026-10-15', 'color': '#228844'}
     page.reload()
-    expect(gears).to_have_count(2)
+    expect(gears).to_have_count(0)
     page.wait_for_function('window.notePosition')
     assert page.evaluate('window.notePosition')[0] > note_x
-    first, second = [gear.bounding_box() for gear in gears.all()]
-    assert first['x'] == second['x']
-    assert second['y'] >= first['y'] + first['height']
-    gears.nth(1).click()
+    page.mouse.click(profile_x, poc_line_y(profile_x, purple))
+    expect(gears).to_have_count(1)
+    other_x = latest_x - (32 - 17 - 1) * 7
+    page.mouse.click(other_x, poc_line_y(other_x, [34, 136, 68]))
+    expect(gears).to_have_count(1)
+    gears.click()
     expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-15')
     expect(dialog.locator('#custom-poc-form').get_by_label('Colore', exact=True)).to_have_value('#228844')
     dialog.get_by_role('button', name='Annulla').click()
+    page.keyboard.press('Escape')
+    expect(gears).to_have_count(0)
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
     watchlist_mode = 'closed'

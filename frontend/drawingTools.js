@@ -88,7 +88,7 @@ export class DrawingTools {
   }
 
   hitAt(point) {
-    return this.items.findLast(entry => entry.visible && this.hit(entry, point));
+    return this.items.findLast(entry => entry.visible && entry.type !== 'custom_poc' && this.hit(entry, point));
   }
 
   handleAt(point) {
@@ -177,25 +177,11 @@ export class DrawingTools {
       this.chart.schedule();
       return;
     }
-    this.onSelect(this.hitAt(point)?.id ?? null);
+    this.onSelect(this.hitAt(point)?.id ?? this.chart.customPocAt(point.x, point.y));
   }
 
   hit(item, point) {
     const chart = this.chart;
-    if (item.type === 'custom_poc') {
-      const profile = chart.customPocs.find(poc => poc.id === item.id);
-      if (!profile || point.x < chart.drawingX(profile.start) - 6 || point.x > chart.drawingX(profile.end) + 6) return false;
-      const time = chart.bars[chart.barAt(point.x)].time;
-      const price = item.progressive && profile.points.findLast(entry => entry.time <= time)?.price;
-      if ((Number.isFinite(price) && Math.abs(chart.yAt(price) - point.y) < 7)
-          || (item.fixed && Number.isFinite(profile.fixedPrice) && Math.abs(chart.yAt(profile.fixedPrice) - point.y) < 7)) return true;
-      const rows = profile.volumeRows;
-      if (!item.show_volume_profile || !rows.length) return false;
-      const fromEnd = item.volume_profile_side === 'right';
-      const x = chart.drawingX(fromEnd ? profile.end : profile.start);
-      return x >= 0 && x < chart.plotWidth && Math.abs(x - point.x) <= 10
-        && point.y >= chart.yAt(rows.at(-1)[0]) - 5 && point.y <= chart.yAt(rows[0][0]) + 5;
-    }
     const [a, b] = this.handles(item);
     if (item.type === 'horizontal') return Math.abs(a.y - point.y) <= 7;
     if (item.type === 'segment') return segmentDistance(point, a, b) <= 7;

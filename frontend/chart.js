@@ -101,7 +101,6 @@ export class CandleChart {
     this.onNearStart = onNearStart;
     this.onAutoScaleChange = onAutoScaleChange;
     this.pocSettingsLayer = pocSettingsLayer;
-    this.pocSettingsButtons = new Map();
     pocSettingsLayer.addEventListener('pointerdown', event => event.stopPropagation());
     pocSettingsLayer.addEventListener('pointermove', event => {
       event.stopPropagation();
@@ -417,6 +416,7 @@ export class CandleChart {
     if (this.rangeSelection || y < 0) return handles;
     const resize = this.drag?.resize;
     for (const range of this.pocResizeRanges ?? []) {
+      if (range.id !== this.drawingTools?.selected) continue;
       const active = resize?.range.id === range.id ? resize : null;
       const startTime = active?.edge === 'start' ? active.time : range.start;
       const endTime = active?.edge === 'end' ? active.time : range.end;
@@ -502,10 +502,10 @@ export class CandleChart {
         this.schedule();
         return;
       }
-      if (this.drag.selection || this.drag.canClick) {
+      if (!this.drag.moved) {
         if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
+        this.drag.moved = true;
         this.drag.selection = null;
-        this.drag.canClick = false;
         this.container.style.cursor = 'grabbing';
         this.hover = null;
       }
@@ -543,12 +543,13 @@ export class CandleChart {
       if (time !== originTime) this.onPocResize(range.id, edge, time);
       return;
     }
-    const { selection, canClick } = this.drag;
+    const { selection, canClick, moved, x: startX, y: startY } = this.drag;
     this.drag = null;
     this.container.style.cursor = '';
-    if (event.type !== 'pointerup' || (selection && selection !== this.rangeSelection)) return;
+    if (event.type !== 'pointerup' || moved || (selection && selection !== this.rangeSelection)) return;
     const { x, y } = this.point(event);
     if (x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
+    if (Math.hypot(startX - x, startY - y) >= 4) return;
     if (!selection) {
       if (canClick) this.drawingTools.click({ x, y });
       return;
@@ -586,53 +587,82 @@ export class CandleChart {
   }
 
   drawPocSettings() {
-    const positions = [];
-    for (const range of this.pocSettingsRanges ?? []) {
-      const end = lowerBound(this.bars, range.end + 1) - 1;
-      if (end < 0 || this.bars[end].time < range.start) continue;
-      const edge = this.xAt(end) + this.spacing / 2;
-      if (edge < 0 || edge >= this.plotWidth) continue;
-      const left = clamp(edge - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
-      positions.push({ range, left });
+    const range = this.pocSettingsRanges?.find(item => item.id === this.drawingTools?.selected);
+    const end = range ? lowerBound(this.bars, range.end + 1) - 1 : -1;
+    const edge = this.xAt(end) + this.spacing / 2;
+    const poc = end >= 0 && this.bars[end].time >= range.start && edge >= 0 && edge < this.plotWidth
+      ? { ...range, x: edge } : null;
+    const selected = poc ?? this.drawingTools?.settings();
+    if (!selected || POC_SETTINGS_GAP + POC_SETTINGS_SIZE + POC_HANDLE_STEP > this.plotHeight) {
+      this.pocSettingsButton?.remove();
+      this.pocSettingsButton = null;
+      return;
     }
-    const object = this.drawingTools?.settings();
-    if (object) {
-      const left = clamp(object.x - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
-      positions.push({ range: object, left });
+    if (!this.pocSettingsButton) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'poc-settings-button';
+      button.setAttribute('aria-haspopup', 'dialog');
+      const icon = document.createElement('span');
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = '⚙︎';
+      button.append(icon);
+      button.addEventListener('click', () => this.onPocSettings(this.drawingTools.selected));
+      this.pocSettingsButton = button;
+      this.pocSettingsLayer.append(button);
     }
-    const shown = new Set();
-    const rowEnds = [];
-    for (const { range, left } of positions.sort((a, b) => a.left - b.left)) {
-      const available = rowEnds.findIndex(end => end <= left);
-      const row = available === -1 ? rowEnds.length : available;
-      const top = POC_SETTINGS_GAP + row * (POC_SETTINGS_SIZE + POC_SETTINGS_GAP);
-      if (top + POC_SETTINGS_SIZE + POC_HANDLE_STEP > this.plotHeight) continue;
-      rowEnds[row] = left + POC_SETTINGS_SIZE + POC_SETTINGS_GAP;
-      let button = this.pocSettingsButtons.get(range.id);
-      if (!button) {
-        button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'poc-settings-button';
-        button.setAttribute('aria-haspopup', 'dialog');
-        const icon = document.createElement('span');
-        icon.setAttribute('aria-hidden', 'true');
-        icon.textContent = '⚙︎';
-        button.append(icon);
-        button.addEventListener('click', () => this.onPocSettings(range.id));
-        this.pocSettingsButtons.set(range.id, button);
-        this.pocSettingsLayer.append(button);
+    const button = this.pocSettingsButton;
+    const left = clamp(selected.x - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
+    button.setAttribute('aria-label', selected.label);
+    button.title = selected.label;
+    button.style.left = `${left}px`;
+    button.style.top = `${POC_SETTINGS_GAP}px`;
+    button.style.color = selected.color;
+  }
+
+  customPocAt(x, y) {
+    if (!this.range || !this.customPocs?.length) return null;
+    const { ctx, bars, spacing } = this;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.lineWidth = 12;
+    ctx.setLineDash([]);
+    try {
+      for (let index = this.customPocs.length - 1; index >= 0; index--) {
+        const poc = this.customPocs[index];
+        const start = lowerBound(bars, poc.start);
+        const end = lowerBound(bars, poc.end + 1) - 1;
+        if (start > end) continue;
+        if (x >= this.xAt(start) - spacing / 2 - 6 && x <= this.xAt(end) + spacing / 2 + 6) {
+          if (poc.fixed && Number.isFinite(poc.fixedPrice) && Math.abs(y - this.yAt(poc.fixedPrice)) <= 6) {
+            return poc.id;
+          }
+          if (poc.progressive && poc.points.length) {
+            ctx.beginPath();
+            this.traceProgressivePoc(poc.points, start, end);
+            if (ctx.isPointInStroke(x, y)) return poc.id;
+          }
+        }
+        const volume = this.customVolumeGeometry(poc);
+        if (!volume) continue;
+        const { rows, originX, direction, width, maxVolume, opacity } = volume;
+        ctx.beginPath();
+        if (opacity > 0 || rows.length === 1) ctx.moveTo(originX, this.yAt(rows[0][0]));
+        rows.forEach(([price, amount], index) => {
+          const pointX = originX + direction * amount / maxVolume * width;
+          if (index === 0 && opacity === 0 && rows.length > 1) ctx.moveTo(pointX, this.yAt(price));
+          else ctx.lineTo(pointX, this.yAt(price));
+        });
+        if (opacity > 0 && rows.length > 1) {
+          ctx.lineTo(originX, this.yAt(rows.at(-1)[0]));
+          ctx.closePath();
+          if (ctx.isPointInPath(x, y)) return poc.id;
+        }
+        if (ctx.isPointInStroke(x, y)) return poc.id;
       }
-      button.setAttribute('aria-label', range.label);
-      button.title = range.label;
-      button.style.left = `${left}px`;
-      button.style.top = `${top}px`;
-      button.style.color = range.color;
-      shown.add(range.id);
-    }
-    for (const [id, button] of this.pocSettingsButtons) {
-      if (shown.has(id)) continue;
-      button.remove();
-      this.pocSettingsButtons.delete(id);
+      return null;
+    } finally {
+      ctx.restore();
     }
   }
 
@@ -743,29 +773,8 @@ export class CandleChart {
       ctx.lineWidth = 2;
       ctx.strokeStyle = profile.color;
       if (profile.progressive && profile.points.length) {
-        const { points } = profile;
-        let next = lowerBound(points, bars[start].time);
-        let price = points[next - 1]?.price;
-        let previousY;
         ctx.beginPath();
-        for (let index = start; index <= end; index += 1) {
-          while (next < points.length && points[next].time <= bars[index].time) {
-            price = points[next++].price;
-          }
-          if (!Number.isFinite(price)) {
-            previousY = undefined;
-            continue;
-          }
-          const x = this.xAt(index);
-          const y = this.yAt(price);
-          if (previousY === undefined) ctx.moveTo(x - spacing / 2, y);
-          else {
-            ctx.lineTo(x, previousY);
-            ctx.lineTo(x, y);
-          }
-          previousY = y;
-        }
-        if (previousY !== undefined) ctx.lineTo(this.xAt(end) + spacing / 2, previousY);
+        this.traceProgressivePoc(profile.points, start, end);
         ctx.stroke();
       }
       if (profile.fixed && Number.isFinite(profile.fixedPrice)) {
@@ -778,6 +787,56 @@ export class CandleChart {
       }
       ctx.restore();
     }
+  }
+
+  traceProgressivePoc(points, start, end) {
+    const { ctx, bars, spacing } = this;
+    let next = lowerBound(points, bars[start].time);
+    let price = points[next - 1]?.price;
+    let previousY;
+    for (let index = start; index <= end; index += 1) {
+      while (next < points.length && points[next].time <= bars[index].time) {
+        price = points[next++].price;
+      }
+      if (!Number.isFinite(price)) {
+        previousY = undefined;
+        continue;
+      }
+      const x = this.xAt(index);
+      const y = this.yAt(price);
+      if (previousY === undefined) ctx.moveTo(x - spacing / 2, y);
+      else {
+        ctx.lineTo(x, previousY);
+        ctx.lineTo(x, y);
+      }
+      previousY = y;
+    }
+    if (previousY !== undefined) ctx.lineTo(this.xAt(end) + spacing / 2, previousY);
+  }
+
+  customVolumeGeometry(poc) {
+    const rows = poc.volumeRows;
+    if (!poc.show_volume_profile || !rows?.length) return null;
+    const opacity = (poc.volume_profile_fill_opacity ?? DEFAULT_CUSTOM_POC_OPTIONS.volume_profile_fill_opacity) / 100;
+    if (poc.show_volume_profile_outline === false && opacity === 0) return null;
+    const { bars, plotWidth } = this;
+    const start = lowerBound(bars, poc.start);
+    const end = lowerBound(bars, poc.end + 1) - 1;
+    if (start > end) return null;
+    const fromEnd = poc.volume_profile_side === 'right';
+    const anchor = fromEnd ? end : start;
+    if (poc.timeframe === this.timeframe) {
+      if (bars[anchor].time !== (fromEnd ? poc.end : poc.start)) return null;
+    } else if (!fromEnd && this.hasOlderBars && poc.start < bars[0].time) {
+      // The first candle of a projected range may still be in an unloaded history page.
+      return null;
+    }
+    const originX = this.xAt(anchor);
+    if (originX < 0 || originX >= plotWidth) return null;
+    const maxVolume = rows.reduce((max, [, amount]) => Number.isFinite(amount) ? Math.max(max, amount) : max, 0);
+    if (maxVolume <= 0) return null;
+    const width = Math.min(plotWidth * 0.18, Math.max(0.5, end - start) * this.spacing);
+    return { rows, originX, direction: fromEnd ? -1 : 1, width, maxVolume, opacity };
   }
 
   drawVolumeProfiles() {
@@ -834,28 +893,10 @@ export class CandleChart {
     drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume, fillAlpha);
     drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume, fillAlpha);
     for (const poc of custom) {
-      const { bars } = this;
-      const start = lowerBound(bars, poc.start);
-      const end = lowerBound(bars, poc.end + 1) - 1;
-      if (start > end) continue;
-
-      const fromEnd = poc.volume_profile_side === 'right';
-      const anchor = fromEnd ? end : start;
-      if (poc.timeframe === this.timeframe) {
-        if (bars[anchor].time !== (fromEnd ? poc.end : poc.start)) continue;
-      } else if (!fromEnd && this.hasOlderBars && poc.start < bars[0].time) {
-        // The first candle of a projected range may still be in an unloaded history page.
-        continue;
-      }
-
-      const originX = this.xAt(anchor);
-      if (originX < 0 || originX >= plotWidth) continue;
-      const width = Math.min(maxWidth, Math.max(0.5, end - start) * this.spacing);
-      const opacity = poc.volume_profile_fill_opacity ?? DEFAULT_CUSTOM_POC_OPTIONS.volume_profile_fill_opacity;
-      drawArea(
-        poc.volumeRows, originX, fromEnd ? -1 : 1, width, poc.color, peak(poc.volumeRows),
-        opacity / 100, poc.show_volume_profile_outline,
-      );
+      const geometry = this.customVolumeGeometry(poc);
+      if (!geometry) continue;
+      const { rows, originX, direction, width, maxVolume, opacity } = geometry;
+      drawArea(rows, originX, direction, width, poc.color, maxVolume, opacity, poc.show_volume_profile_outline);
     }
 
     const drawPocLine = (price, label, style, alignRight) => {

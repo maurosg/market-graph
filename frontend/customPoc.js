@@ -170,6 +170,10 @@ export class CustomPocs {
         this.stopSelection();
       } else if (event.key === 'Escape' && this.chart.cancelPocResize()) {
         event.preventDefault();
+      } else if (event.key === 'Escape' && !this.dialog.open
+          && this.drawings.some(item => item.id === this.tools.selected && item.type === 'custom_poc')) {
+        event.preventDefault();
+        this.tools.select(null);
       }
     });
   }
@@ -355,7 +359,8 @@ export class CustomPocs {
       return;
     }
     const instructions = document.createElement('p');
-    instructions.textContent = 'Seleziona un oggetto per mostrare i punti da trascinare sul grafico. Puoi trascinare direttamente il testo.';
+    instructions.textContent = 'Seleziona un oggetto per mostrare i punti da trascinare sul grafico. Puoi trascinare direttamente il testo. '
+      + 'Per modificare le date di un POC Custom, selezionalo nel suo timeframe originale e trascina le maniglie in basso.';
     this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');

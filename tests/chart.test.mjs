@@ -14,7 +14,7 @@ function atLatest() {
   const chart = Object.create(CandleChart.prototype);
   Object.assign(chart, {
     bars, spacing: 7, plotWidth: 880, plotHeight: 500,
-    range: { min: 5, max: 105 }, wheels: [], schedule() {},
+    range: { min: 5, max: 105 }, container: { style: {} }, wheels: [], schedule() {},
   });
   chart.right = chart.latestRight();
   return chart;
@@ -254,6 +254,7 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   const fills = [];
   chart.cursorCtx = {
     clearRect() {}, setLineDash() {}, beginPath() {}, stroke() {},
+    save() {}, restore() {}, rect() {}, clip() {},
     fillRect(...rect) { fills.push(rect); },
     moveTo(...point) { lines.push(point); }, lineTo(...point) { lines.push(point); },
     measureText() { return { width: 90 }; },
@@ -263,6 +264,8 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   const end = bars[560].time;
   const saves = [];
   chart.setPocResizeRanges([{ id: 'poc', start, end }], (...patch) => saves.push(patch));
+  assert.equal(chart.pocHandles().length, 0);
+  new DrawingTools(chart, { enabled: () => false }).select('poc');
   const handles = chart.pocHandles();
   assert.deepEqual(handles.map(handle => handle.edge), ['start', 'end']);
   assert.ok(handles.every(handle => handle.y >= chart.plotHeight - 10));
@@ -297,6 +300,8 @@ test('custom POC handles resize one endpoint with the creation date label and ke
   chart.setPocResizeRanges([{ id: 'poc', start, end, extend_to_latest: true }], (...patch) => saves.push(patch));
   assert.equal(chart.pocHandleAt(handles[1]), undefined);
   assert.equal(chart.pocHandleAt(handles[0]).edge, 'start');
+  chart.drawingTools.select(null);
+  assert.equal(chart.pocHandles().length, 0);
 });
 
 test('custom POC endpoints without candles keep their handles on the adjacent candles inside the range', () => {
@@ -307,6 +312,7 @@ test('custom POC endpoints without candles keep their handles on the adjacent ca
   chart.right = chart.latestRight();
   const saves = [];
   chart.setPocResizeRanges([{ id: 'poc', start: bars[550].time, end: bars[560].time }], (...patch) => saves.push(patch));
+  new DrawingTools(chart, { enabled: () => false }).select('poc');
   const [start, end] = chart.pocHandles();
   assert.equal(start?.time, bars[551].time);
   assert.equal(end?.time, bars[559].time);
