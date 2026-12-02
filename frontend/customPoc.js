@@ -109,8 +109,8 @@ export class CustomPocs {
       this.refreshLatest();
     });
     byId('close-custom-poc').addEventListener('click', () => this.dialog.close());
-    byId('cancel-custom-poc').addEventListener('click', () => this.openList());
-    byId('cancel-drawing').addEventListener('click', () => this.openList());
+    byId('cancel-custom-poc').addEventListener('click', () => this.dialog.close());
+    byId('cancel-drawing').addEventListener('click', () => this.dialog.close());
     this.textEntry.querySelector('[data-cancel]').addEventListener('click', () => this.stopSelection());
     this.textEntry.addEventListener('submit', event => {
       event.preventDefault();
@@ -125,7 +125,6 @@ export class CustomPocs {
     });
     this.dialog.addEventListener('close', () => {
       this.editing = null;
-      this.editorFromChart = false;
     });
     this.form.addEventListener('submit', event => {
       event.preventDefault();
@@ -139,12 +138,21 @@ export class CustomPocs {
         byId('drawing-save-status').textContent = 'Inserisci il testo.';
         return;
       }
+      const points = this.readCoordinates();
+      if (!points) return;
       this.saveDrawing({
-        ...this.editing, color: fields.color.value, visible: fields.visible.checked,
+        ...this.editing, points, color: fields.color.value, visible: fields.visible.checked,
         width: fields.width.valueAsNumber, dash: fields.dash.value,
         fill: fields.fill.checked, fill_opacity: fields.fill_opacity.valueAsNumber,
         extend_right: fields.extend_right.checked, text, font_size: fields.font_size.valueAsNumber,
       }, true);
+    });
+    this.drawingForm.elements.extend_right.addEventListener('change', () => {
+      const fields = this.drawingForm.elements;
+      if (fields.extend_right.checked) this.manualDrawingEnd = fields.time_1.value;
+      else fields.time_1.value = this.manualDrawingEnd;
+      this.syncDrawingEnd();
+      this.refreshLatest();
     });
     this.form.elements.extend_to_latest.addEventListener('change', () => {
       this.syncEditorEnd();
@@ -221,6 +229,9 @@ export class CustomPocs {
     if (this.seriesReady && this.drawings.some(d => d.type === 'rectangle' && d.visible && d.extend_right)) {
       intervals.add(this.timeframe);
     }
+    if (this.seriesReady && this.editing?.type === 'rectangle' && this.drawingForm.elements.extend_right.checked) {
+      intervals.add(this.timeframe);
+    }
     if (!intervals.size) {
       this.latestFailed = false;
       this.feedback();
@@ -237,6 +248,7 @@ export class CustomPocs {
     this.latestRequest = null;
     this.latestFailed = results.some(result => result.status === 'rejected');
     this.syncEditorEnd();
+    this.syncDrawingEnd();
     if (this.dialog.open && !this.editing && !this.saving) this.renderList();
     this.refresh();
   }
@@ -326,10 +338,6 @@ export class CustomPocs {
 
   openList() {
     if (this.saving) return;
-    if (this.editorFromChart && this.editing) {
-      this.dialog.close();
-      return;
-    }
     this.editing = null;
     this.stopSelection();
     byId('custom-poc-title').textContent = 'Oggetti salvati · ' + this.item.ticker;
@@ -347,7 +355,7 @@ export class CustomPocs {
       return;
     }
     const instructions = document.createElement('p');
-    instructions.textContent = 'Seleziona un oggetto per trascinarne le maniglie sul grafico.';
+    instructions.textContent = 'Seleziona un oggetto per trascinarne direttamente i punti sul grafico.';
     this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');
@@ -401,6 +409,7 @@ export class CustomPocs {
   openEditor(drawing) {
     if (this.saving) return;
     this.editing = drawing;
+    this.tools.select(drawing.id);
     const isPoc = drawing.type === 'custom_poc';
     byId('custom-poc-title').textContent = 'Configura ' + (isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type]);
     if (isPoc) {
@@ -423,6 +432,7 @@ export class CustomPocs {
       for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size']) fields[key].value = drawing[key];
       fields.text.value = drawing.text ?? '';
       for (const key of ['visible', 'fill', 'extend_right']) fields[key].checked = drawing[key];
+      this.writeCoordinates(drawing);
       this.drawingForm.querySelector('[data-stroke]').hidden = drawing.type === 'text';
       this.drawingForm.querySelector('[data-rectangle]').hidden = drawing.type !== 'rectangle';
       this.drawingForm.querySelector('[data-text]').hidden = drawing.type !== 'text';
@@ -438,9 +448,61 @@ export class CustomPocs {
   openFromChart(id) {
     const drawing = this.drawings.find(item => item.id === id);
     if (!drawing || this.saving) return;
-    this.tools.select(id);
-    this.editorFromChart = true;
     this.openEditor(drawing);
+  }
+
+  writeCoordinates(drawing) {
+    const fields = this.drawingForm.elements;
+    const horizontal = drawing.type === 'horizontal';
+    const timeLabel = this.drawingForm.querySelector('[data-time]');
+    timeLabel.hidden = horizontal;
+    fields.time_0.disabled = horizontal;
+    timeLabel.querySelector('span').textContent = drawing.points.length === 2 ? 'Data primo punto (UTC)' : 'Data ancoraggio (UTC)';
+    this.drawingForm.querySelector('[data-price-label]').textContent = drawing.points.length === 2 ? 'Prezzo primo punto' : 'Prezzo';
+    const second = this.drawingForm.querySelector('[data-point="1"]');
+    second.disabled = second.hidden = drawing.points.length === 1;
+    fields.time_1.disabled = false;
+    this.drawingForm.querySelector('[data-end-label]').textContent = 'Data (UTC)';
+    drawing.points.forEach((point, index) => {
+      fields['time_' + index].value = new Date(point.time).toISOString().slice(0, -1);
+      fields['price_' + index].value = point.price;
+    });
+    this.manualDrawingEnd = fields.time_1.value;
+    this.syncDrawingEnd();
+  }
+
+  syncDrawingEnd() {
+    if (this.editing?.type !== 'rectangle' || this.saving) return;
+    const fields = this.drawingForm.elements;
+    const automatic = fields.extend_right.checked;
+    fields.time_1.disabled = automatic;
+    const latest = this.chart.bars.at(-1)?.time;
+    if (automatic && latest !== undefined) fields.time_1.value = new Date(latest).toISOString().slice(0, -1);
+    this.drawingForm.querySelector('[data-end-label]').textContent = automatic ? 'Data automatica (UTC)' : 'Data (UTC)';
+  }
+
+  readCoordinates() {
+    const { type, points } = this.editing;
+    const fields = this.drawingForm.elements;
+    const result = points.map((point, index) => ({
+      time: type === 'horizontal' ? point.time : fields['time_' + index].valueAsNumber,
+      price: fields['price_' + index].valueAsNumber,
+    }));
+    const automatic = type === 'rectangle' && fields.extend_right.checked;
+    const status = byId('drawing-save-status');
+    if (result.some(({ time, price }) => !Number.isFinite(time) || !Number.isFinite(price))) {
+      status.textContent = 'Inserisci date e prezzi validi.';
+      return null;
+    }
+    if (automatic) {
+      if (result[0].time > result[1].time) {
+        status.textContent = 'Il primo punto deve precedere o coincidere con l’ultima candela.';
+        return null;
+      }
+      const manualTime = this.manualDrawingEnd ? Date.parse(this.manualDrawingEnd + 'Z') : points[1].time;
+      result[1].time = Math.max(manualTime, result[0].time);
+    }
+    return result;
   }
 
   syncEditorEnd() {
@@ -495,8 +557,10 @@ export class CustomPocs {
         try { localStorage.setItem(STYLE_STORAGE, JSON.stringify(this.styles)); } catch {}
       }
       if (this.item?.ticker === ticker) {
-        if (this.dialog.open) this.openList();
-        else if (drawing) this.tools.select(drawing.id);
+        if (drawing) {
+          this.tools.select(drawing.id);
+          if (this.dialog.open) this.dialog.close();
+        } else if (this.dialog.open) this.openList();
       }
     } catch (error) {
       if (this.item?.ticker === ticker) {
@@ -508,6 +572,7 @@ export class CustomPocs {
       this.saving = false;
       controls.forEach(control => { control.disabled = false; });
       this.syncEditorEnd();
+      this.syncDrawingEnd();
       this.refresh();
     }
   }

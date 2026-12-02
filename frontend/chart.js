@@ -594,6 +594,11 @@ export class CandleChart {
       const left = clamp(edge - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
       positions.push({ range, left });
     }
+    const object = this.drawingTools?.settings();
+    if (object) {
+      const left = clamp(object.x - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
+      positions.push({ range: object, left });
+    }
     const shown = new Set();
     const rowEnds = [];
     for (const { range, left } of positions.sort((a, b) => a.left - b.left)) {
@@ -607,7 +612,6 @@ export class CandleChart {
         button = document.createElement('button');
         button.type = 'button';
         button.className = 'poc-settings-button';
-        button.title = 'Configura POC custom';
         button.setAttribute('aria-haspopup', 'dialog');
         const icon = document.createElement('span');
         icon.setAttribute('aria-hidden', 'true');
@@ -618,6 +622,7 @@ export class CandleChart {
         this.pocSettingsLayer.append(button);
       }
       button.setAttribute('aria-label', range.label);
+      button.title = range.label;
       button.style.left = `${left}px`;
       button.style.top = `${top}px`;
       button.style.color = range.color;

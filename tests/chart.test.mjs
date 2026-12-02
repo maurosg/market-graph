@@ -35,6 +35,28 @@ test('drawing points snap in time but keep a free price and an extended rectangl
   assert.equal(tools.handles({ ...rectangle, extend_right: false })[1].x, chart.xAt(591));
 });
 
+test('a rectangle can be resized at a mixed corner without drawing selection handles', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {} };
+  const tools = new DrawingTools(chart, { enabled: () => true });
+  const rectangle = {
+    id: 'rect', type: 'rectangle', visible: true,
+    points: [{ time: bars[550].time, price: 80 }, { time: bars[560].time, price: 40 }],
+  };
+  tools.setItems([rectangle]);
+  tools.select(rectangle.id);
+  const corner = { x: chart.xAt(560), y: chart.yAt(80) };
+  assert.ok(tools.pointerDown({ pointerId: 1 }, corner));
+  tools.pointerMove({ pointerId: 1 }, { x: chart.xAt(562), y: chart.yAt(75) });
+  assert.deepEqual(tools.drag.draft.points, [
+    { time: bars[550].time, price: 75 }, { time: bars[562].time, price: 40 },
+  ]);
+  tools.cancel();
+  assert.equal(tools.settings().x, chart.xAt(560));
+  tools.drawOverlay({ save() {}, beginPath() {}, rect() {}, clip() {}, restore() {} });
+});
+
 test('custom volume profiles follow the selected candles and disappear when their anchor leaves the plot', () => {
   const chart = atLatest();
   const strokes = [];

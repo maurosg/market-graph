@@ -4,7 +4,7 @@ export const DRAWING_LABELS = {
   segment: 'Linea generica', horizontal: 'Linea orizzontale', rectangle: 'Rettangolo', text: 'Testo',
 };
 
-const HANDLE_RADIUS = 6;
+const POINT_TOLERANCE = 8;
 
 function segmentDistance(point, a, b) {
   const dx = b.x - a.x;
@@ -73,9 +73,24 @@ export class DrawingTools {
   handleAt(point) {
     if (!this.enabled() || this.mode || this.chart.rangeSelection || !this.chart.range) return null;
     const item = this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
-    const index = item && this.handles(item).findIndex(handle => this.inPlot(handle) &&
-      Math.hypot(handle.x - point.x, handle.y - point.y) <= HANDLE_RADIUS + 2);
-    return index >= 0 && item ? { item, index } : null;
+    if (!item) return null;
+    const anchors = this.handles(item);
+    if (item.type === 'horizontal' || item.type === 'text') {
+      if (!this.hit(item, point)) return null;
+      return { item, xIndex: 0, yIndex: 0, anchor: anchors[0] };
+    }
+    const corners = item.type === 'rectangle' ? [[0, 0], [1, 1], [0, 1], [1, 0]] : [[0, 0], [1, 1]];
+    let closest = null;
+    let distance = POINT_TOLERANCE;
+    for (const [xIndex, yIndex] of corners) {
+      const anchor = { x: anchors[xIndex].x, y: anchors[yIndex].y };
+      const offset = Math.hypot(anchor.x - point.x, anchor.y - point.y);
+      if (this.inPlot(anchor) && offset <= distance) {
+        closest = { item, xIndex, yIndex, anchor };
+        distance = offset;
+      }
+    }
+    return closest;
   }
 
   pointerDown(event, point) {
@@ -91,14 +106,18 @@ export class DrawingTools {
     const drag = this.drag;
     if (drag?.pointerId !== event.pointerId) return false;
     if (!drag.draft && Math.hypot(point.x - drag.original.x, point.y - drag.original.y) < 3) return true;
-    const next = this.chart.drawingPoint(point);
-    const { item, index } = drag;
+    const { item, xIndex, yIndex, anchor, original } = drag;
+    const next = this.chart.drawingPoint({
+      x: anchor.x + point.x - original.x,
+      y: anchor.y + point.y - original.y,
+    });
     const points = [...item.points];
     const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
     const extended = item.type === 'rectangle' && item.extend_right;
-    const priceOnly = item.type === 'horizontal' || (extended && index === right);
-    points[index] = priceOnly ? { ...points[index], price: next.price } : next;
-    if (extended && index !== right && next.time >= points[right].time) {
+    const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
+    points[yIndex] = { ...points[yIndex], price: next.price };
+    if (!priceOnly) points[xIndex] = { ...points[xIndex], time: next.time };
+    if (extended && xIndex !== right && next.time >= points[right].time) {
       points[right] = { ...points[right], time: next.time };
       if (right === 0) points.reverse();
     }
@@ -174,6 +193,21 @@ export class DrawingTools {
     return point.x >= a.x - 6 && point.x <= a.x + width + 10 && Math.abs(point.y - a.y) <= item.font_size / 2 + 5;
   }
 
+  settings() {
+    const chart = this.chart;
+    const item = this.items.find(entry => entry.id === this.selected && entry.visible && entry.type !== 'custom_poc');
+    if (!item || this.mode || !chart.range || !chart.bars.length) return null;
+    const [a, b = a] = this.handles(item);
+    const horizontal = item.type === 'horizontal';
+    const left = horizontal ? 0 : Math.min(a.x, b.x);
+    const right = horizontal ? chart.plotWidth : Math.max(a.x, b.x);
+    if (right < 0 || left >= chart.plotWidth || Math.max(a.y, b.y) < 0 || Math.min(a.y, b.y) >= chart.plotHeight) return null;
+    return {
+      id: item.id, color: item.color, x: horizontal ? chart.plotWidth / 2 : Math.min(right, chart.plotWidth - 1),
+      label: 'Configura ' + DRAWING_LABELS[item.type].toLowerCase(),
+    };
+  }
+
   font(item) {
     return `${item.font_size}px "Segoe UI", system-ui, sans-serif`;
   }
@@ -225,17 +259,6 @@ export class DrawingTools {
     ctx.clip();
     if (this.mode?.points.length && hover) {
       this.drawItem(ctx, { type: this.mode.type, ...this.mode.style, points: [...this.mode.points, chart.drawingPoint(hover)] });
-    }
-    const item = this.drag?.draft ?? this.pending ?? this.items.find(entry => entry.id === this.selected);
-    if (item?.visible && item.type !== 'custom_poc') {
-      this.handles(item).forEach(({ x, y }) => {
-        if (!this.inPlot({ x, y })) return;
-        ctx.fillStyle = chart.colors.surface;
-        ctx.strokeStyle = item.color;
-        ctx.lineWidth = 2;
-        ctx.fillRect(x - HANDLE_RADIUS, y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
-        ctx.strokeRect(x - HANDLE_RADIUS, y - HANDLE_RADIUS, HANDLE_RADIUS * 2, HANDLE_RADIUS * 2);
-      });
     }
     ctx.restore();
   }

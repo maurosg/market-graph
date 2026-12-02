@@ -126,9 +126,8 @@ with sync_playwright() as pw:
     dialog.get_by_label('Inizio', exact=True).fill('2026-10-09')
     dialog.get_by_label('Fine', exact=True).fill('2026-10-22')
     dialog.get_by_role('button', name='Salva', exact=True).click()
-    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    expect(dialog).not_to_be_visible()
     assert (poc_saves[-1]['start'], poc_saves[-1]['end']) == ('2026-10-09', '2026-10-22')
-    dialog.get_by_role('button', name='Chiudi gestione oggetti').click()
     # The manually entered Oct 22 has no candle. The end handle sits on Oct 21.
     page.mouse.move(latest_x - (31 - 21 - 1) * 7, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
@@ -147,9 +146,8 @@ with sync_playwright() as pw:
     expect(end).to_be_disabled()
     expect(end).to_have_value('2026-10-31')
     dialog.get_by_role('button', name='Salva', exact=True).click()
-    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    expect(dialog).not_to_be_visible()
     assert poc_saves[-1]['extend_to_latest']
-    dialog.get_by_role('button', name='Chiudi gestione oggetti').click()
     gears.click()
     expect(toggle_end).to_be_checked()
     last_candle = 32

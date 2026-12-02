@@ -207,6 +207,18 @@
     </form>
     <form id="drawing-form" hidden>
       <div class="config-dialog-body custom-poc-fields">
+        <fieldset class="custom-poc-fields drawing-coordinates">
+          <legend>Coordinate</legend>
+          <div class="custom-poc-fields" data-point="0">
+            <label data-time><span>Data primo punto (UTC)</span> <input name="time_0" type="datetime-local" step="0.001" required></label>
+            <label><span data-price-label>Prezzo primo punto</span> <input name="price_0" type="number" step="any" required></label>
+          </div>
+          <fieldset class="custom-poc-fields" data-point="1">
+            <legend>Secondo punto</legend>
+            <label><span data-end-label>Data (UTC)</span> <input name="time_1" type="datetime-local" step="0.001" required></label>
+            <label>Prezzo <input name="price_1" type="number" step="any" required></label>
+          </fieldset>
+        </fieldset>
         <label>Colore <input name="color" type="color"></label>
         <label><input name="visible" type="checkbox"> Mostra sul grafico</label>
         <div class="custom-poc-fields" data-stroke>

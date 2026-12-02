@@ -123,7 +123,9 @@ I pulsanti accanto a POC e POCH inseriscono un segmento, una linea orizzontale,
 un rettangolo o un testo. Le date si agganciano alle candele e il prezzo è libero.
 Gli oggetti vengono salvati sul ticker usando l’ultimo stile salvato nel browser
 per lo stesso tipo. **Gestisci oggetti** raccoglie i disegni e i POC Custom.
-Seleziona un oggetto sul grafico o dall’elenco per visualizzarne le maniglie.
+Seleziona un oggetto sul grafico o dall’elenco per spostarne direttamente gli
+estremi o gli angoli. L’ingranaggio in alto apre le proprietà, dove puoi anche
+modificare le coordinate. Salva e Annulla riportano al grafico.
 Per estendere un rettangolo man mano che arrivano nuove candele, attiva
 **Estendi all’ultima candela** nelle proprietà del rettangolo.
 
