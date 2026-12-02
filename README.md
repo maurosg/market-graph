@@ -131,6 +131,10 @@ Se una data salvata non ha una candela, la maniglia si appoggia alla prima o
 all’ultima candela compresa nell’intervallo. La data salvata cambia quando
 trascini la maniglia a una candela diversa.
 
+L’ingranaggio in alto, sul bordo destro di ciascun POC visibile, apre
+direttamente le sue proprietà. Gli ingranaggi vicini sono sfalsati in
+verticale. Il comando è disponibile anche con la fine automatica.
+
 **Estendi all’ultima candela** segue l’ultima candela disponibile nel timeframe
 originale del POC. Il grafico mostra un lucchetto sulla fine automatica.
 A pagina visibile la data si aggiorna ogni minuto e al ritorno sulla pagina.

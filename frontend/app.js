@@ -63,6 +63,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onHover: showCandle,
   onNearStart: loadOlder,
   onAutoScaleChange: syncAutoScale,
+  pocSettingsLayer: byId('poc-settings'),
 });
 const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), readLatestPocCandle);
 

@@ -30,6 +30,7 @@ with sync_playwright() as pw:
         'timeframe': 'D', 'start': '2026-10-10', 'end': '2026-10-20',
         'color': '#7c3aed', 'visible': True, 'fixed': True, 'progressive': False,
     }
+    other_poc = None
     poc_saves = []
     poc_calculations = []
     chart_options = {}
@@ -57,7 +58,8 @@ with sync_playwright() as pw:
                     custom_poc.update(poc_saves[-1])
                 else:
                     chart_options.update(patch)
-            payload = {'options': chart_options, 'drawings': [custom_poc] if 'ticker=A' in path else []}
+            drawings = [custom_poc, other_poc] if other_poc else [custom_poc]
+            payload = {'options': chart_options, 'drawings': drawings if 'ticker=A' in path else []}
         elif '/api/volume-profile?' in path:
             payload = {'poch_price': 102, 'poch_peak_date': '2026-10-10', 'volume_high_profile': [[102, 10]]}
         elif '/api/custom-poc?' in path:
@@ -128,6 +130,13 @@ with sync_playwright() as pw:
     # The manually entered Oct 22 has no candle. The end handle sits on Oct 21.
     page.mouse.move(latest_x - (31 - 21 - 1) * 7, y)
     assert page.locator('#chart').evaluate('(chart) => chart.style.cursor') == 'ew-resize'
+    gears = page.get_by_role('button', name='Configura POC custom')
+    expect(gears).to_have_count(1)
+    gears.press('Enter')
+    expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-09')
+    expect(dialog.get_by_label('Fine', exact=True)).to_have_value('2026-10-22')
+    dialog.get_by_role('button', name='Annulla').click()
+    expect(dialog).not_to_be_visible()
     page.get_by_role('button', name='Gestisci POC').click()
     dialog.get_by_role('button', name='Modifica').click()
     toggle_end = dialog.get_by_label('Estendi all’ultima candela')
@@ -138,7 +147,9 @@ with sync_playwright() as pw:
     dialog.get_by_role('button', name='Salva', exact=True).click()
     expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
     assert poc_saves[-1]['extend_to_latest']
-    dialog.get_by_role('button', name='Modifica').click()
+    dialog.get_by_role('button', name='Chiudi gestione POC').click()
+    gears.click()
+    expect(toggle_end).to_be_checked()
     last_candle = 32
     page.clock.fast_forward(60_000)
     expect(end).to_have_value('2026-11-01')
@@ -146,11 +157,10 @@ with sync_playwright() as pw:
     expect(end).to_be_enabled()
     expect(end).to_have_value('2026-11-01')
     dialog.get_by_role('button', name='Salva', exact=True).click()
-    expect(dialog.get_by_role('button', name='Modifica')).to_be_visible()
+    expect(dialog).not_to_be_visible()
     assert poc_saves[-1]['end'] == '2026-11-01'
     assert not poc_saves[-1]['extend_to_latest']
     assert ('2026-10-09', '2026-11-01') in poc_calculations
-    dialog.get_by_role('button', name='Chiudi gestione POC').click()
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
     page.locator('#show-ticker-names').uncheck()
@@ -159,7 +169,17 @@ with sync_playwright() as pw:
     page.get_by_role('button', name='Attiva tema notte', exact=True).click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.screenshot(path='/tmp/graph-levels-dark.png')
+    other_poc = {**custom_poc, 'id': '5c58700d-3928-4913-91ff-d45a297452ce',
+                 'start': '2026-10-15', 'color': '#228844'}
     page.reload()
+    expect(gears).to_have_count(2)
+    first, second = [gear.bounding_box() for gear in gears.all()]
+    assert first['x'] == second['x']
+    assert second['y'] >= first['y'] + first['height']
+    gears.nth(1).click()
+    expect(dialog.get_by_label('Inizio', exact=True)).to_have_value('2026-10-15')
+    expect(dialog.get_by_label('Colore', exact=True)).to_have_value('#228844')
+    dialog.get_by_role('button', name='Annulla').click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
     watchlist_mode = 'closed'

@@ -8,6 +8,8 @@ const MAX_SPACING = 48;
 const RIGHT_MARGIN = 28;
 const POC_HANDLE_SIZE = 8;
 const POC_HANDLE_STEP = POC_HANDLE_SIZE + 2;
+const POC_SETTINGS_SIZE = 30;
+const POC_SETTINGS_GAP = 3;
 const FONT = '12px "Segoe UI", system-ui, sans-serif';
 const COLORS = {
   surface: '#ffffff', overlay: '#ffffffdd', grid: '#edf1f5', border: '#dce4ed', text: '#506277',
@@ -88,7 +90,7 @@ function niceStep(span, count) {
 }
 
 export class CandleChart {
-  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange }) {
+  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange, pocSettingsLayer }) {
     this.container = container;
     this.plot = plot;
     this.overlay = overlay;
@@ -97,6 +99,15 @@ export class CandleChart {
     this.onHover = onHover;
     this.onNearStart = onNearStart;
     this.onAutoScaleChange = onAutoScaleChange;
+    this.pocSettingsLayer = pocSettingsLayer;
+    this.pocSettingsButtons = new Map();
+    pocSettingsLayer.addEventListener('pointerdown', event => event.stopPropagation());
+    pocSettingsLayer.addEventListener('pointermove', event => {
+      event.stopPropagation();
+      if (!this.hover) return;
+      this.hover = null;
+      this.schedule();
+    });
     this.colors = { ...COLORS };
     this.bars = [];
     this.levels = [];
@@ -220,8 +231,15 @@ export class CandleChart {
     this.schedule();
   }
 
+  setPocSettings(ranges, onOpen) {
+    this.pocSettingsRanges = ranges;
+    this.onPocSettings = onOpen;
+    this.schedule(true);
+  }
+
   selectPocRange(onSelect) {
     this.rangeSelection = onSelect ? { onSelect } : null;
+    if (this.pocSettingsLayer) this.pocSettingsLayer.hidden = Boolean(onSelect);
     this.schedule();
   }
 
@@ -528,8 +546,55 @@ export class CandleChart {
       this.applyWheels();
       this.clampRight();
       this.drawPlot();
+      this.drawPocSettings();
     }
     this.drawCursor();
+  }
+
+  drawPocSettings() {
+    const positions = [];
+    for (const range of this.pocSettingsRanges ?? []) {
+      const end = lowerBound(this.bars, range.end + 1) - 1;
+      if (end < 0 || this.bars[end].time < range.start) continue;
+      const edge = this.xAt(end) + this.spacing / 2;
+      if (edge < 0 || edge >= this.plotWidth) continue;
+      const left = clamp(edge - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
+      positions.push({ range, left });
+    }
+    const shown = new Set();
+    const rowEnds = [];
+    for (const { range, left } of positions.sort((a, b) => a.left - b.left)) {
+      const available = rowEnds.findIndex(end => end <= left);
+      const row = available === -1 ? rowEnds.length : available;
+      const top = POC_SETTINGS_GAP + row * (POC_SETTINGS_SIZE + POC_SETTINGS_GAP);
+      if (top + POC_SETTINGS_SIZE + POC_HANDLE_STEP > this.plotHeight) continue;
+      rowEnds[row] = left + POC_SETTINGS_SIZE + POC_SETTINGS_GAP;
+      let button = this.pocSettingsButtons.get(range.id);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'poc-settings-button';
+        button.title = 'Configura POC custom';
+        button.setAttribute('aria-haspopup', 'dialog');
+        const icon = document.createElement('span');
+        icon.setAttribute('aria-hidden', 'true');
+        icon.textContent = '⚙︎';
+        button.append(icon);
+        button.addEventListener('click', () => this.onPocSettings(range.id));
+        this.pocSettingsButtons.set(range.id, button);
+        this.pocSettingsLayer.append(button);
+      }
+      button.setAttribute('aria-label', range.label);
+      button.style.left = `${left}px`;
+      button.style.top = `${top}px`;
+      button.style.color = range.color;
+      shown.add(range.id);
+    }
+    for (const [id, button] of this.pocSettingsButtons) {
+      if (shown.has(id)) continue;
+      button.remove();
+      this.pocSettingsButtons.delete(id);
+    }
   }
 
   drawPlot() {

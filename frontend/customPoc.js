@@ -241,7 +241,7 @@ export class CustomPocs {
       return;
     }
     const instructions = document.createElement('p');
-    instructions.textContent = 'Modifica le date qui oppure trascina le maniglie in basso sul grafico nel timeframe originale del POC.';
+    instructions.textContent = 'Puoi aprire le proprietà anche dall’ingranaggio sul grafico. Nel timeframe originale, trascina le maniglie in basso per spostare le date.';
     this.list.append(instructions);
     for (const drawing of this.drawings) {
       const row = document.createElement('div');
@@ -303,6 +303,13 @@ export class CustomPocs {
     this.form.hidden = false;
     if (!this.dialog.open) this.dialog.showModal();
     this.form.elements.color.focus();
+  }
+
+  openFromChart(id) {
+    const drawing = this.drawings.find(item => item.id === id);
+    if (!drawing || this.saving) return;
+    this.manageBeforeEdit = false;
+    this.openEditor(drawing);
   }
 
   syncEditorEnd() {
@@ -375,6 +382,7 @@ export class CustomPocs {
       ? this.drawings.filter(d => d.visible && (d.progressive || d.fixed || d.show_volume_profile))
         .map(d => this.effectiveDrawing(d)).filter(d => d.start <= d.end) : [];
     const displayed = [];
+    const settings = [];
     const keys = new Set();
     for (const drawing of active) {
       const key = JSON.stringify([
@@ -383,6 +391,13 @@ export class CustomPocs {
       keys.add(key);
       const result = this.results.get(key) ?? this.fetchProfile(key, drawing);
       if (result.data) displayed.push({ ...drawing, ...result.data });
+      const bounds = drawing.timeframe === this.timeframe
+        ? { start: candleTime(drawing.start), end: candleTime(drawing.end) }
+        : result.data;
+      if (bounds) settings.push({
+        id: drawing.id, color: drawing.color, start: bounds.start, end: bounds.end,
+        label: 'Configura POC custom · ' + rangeLabel(drawing),
+      });
     }
     // Keep requests only for ranges still in use, including after a visibility change.
     for (const [key, result] of this.results) {
@@ -392,6 +407,7 @@ export class CustomPocs {
       }
     }
     this.chart.setCustomPocs(displayed);
+    this.chart.setPocSettings(settings, id => this.openFromChart(id));
     const editable = this.resizing ? [] : active.filter(drawing => drawing.timeframe === this.timeframe);
     this.chart.setPocResizeRanges(editable.map(({ id, color, start, end, extend_to_latest }) => ({
       id, color, start: candleTime(start), end: candleTime(end), extend_to_latest,
