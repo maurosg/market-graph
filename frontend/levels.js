@@ -25,11 +25,41 @@ export function sourceTime(snapshot) {
 /** Build presentation rows from the saved plan; quantities never infer executions. */
 export function levelRows(payload, currency) {
   const plan = payload.position;
+  const hasMatchingPlan = Boolean(plan && plan.currency === currency);
   const rows = [];
-  const entryPrice = plan && plan.currency === currency && positive(Number(plan.entry_price))
+  const entryPrice = hasMatchingPlan && positive(Number(plan.entry_price))
     ? Number(plan.entry_price)
     : null;
-  if (plan && plan.currency === currency) {
+  const entryQuantity = hasMatchingPlan && positive(Number(plan.entry_quantity))
+    ? Number(plan.entry_quantity)
+    : null;
+  const quote = payload.quote;
+  if (positive(quote?.current_price)) {
+    const liveLabel = sources[quote.price_source] || 'Prezzo corrente';
+    rows.push({
+      label: liveLabel, price: quote.current_price,
+      quantity: entryQuantity,
+      color: '#8044af', live: true, kind: 'live', isEntry: false,
+    });
+    if (entryQuantity !== null) {
+      let reachedTpQuantity = 0;
+      for (const prefix of ['profit_1', 'profit_2', 'profit_3']) {
+        if (plan[prefix + '_reached'] === true) {
+          const qty = Number(plan[prefix + '_quantity']);
+          if (positive(qty)) reachedTpQuantity += qty;
+        }
+      }
+      if (reachedTpQuantity > 0) {
+        const remainingQuantity = Math.max(0, Number((entryQuantity - reachedTpQuantity).toFixed(10)));
+        rows.push({
+          label: liveLabel + ' residua', price: quote.current_price,
+          quantity: remainingQuantity,
+          color: '#8044af', live: true, residual: true, chartOverlay: false, kind: 'live', isEntry: false,
+        });
+      }
+    }
+  }
+  if (hasMatchingPlan) {
     for (const [prefix, label, color] of [
       ['entry', 'Acquisto', '#2166b1'], ['stop', 'Stop loss', '#bd3345'],
       ['profit_1', 'TP1', '#008477'], ['profit_2', 'TP2', '#008477'], ['profit_3', 'TP3', '#008477'],
@@ -46,12 +76,6 @@ export function levelRows(payload, currency) {
       });
     }
   }
-  const quote = payload.quote;
-  if (positive(quote?.current_price)) rows.push({
-    label: sources[quote.price_source] || 'Prezzo corrente', price: quote.current_price,
-    quantity: plan?.currency === currency && positive(plan.entry_quantity) ? plan.entry_quantity : null,
-    color: '#8044af', live: true, kind: 'live', isEntry: false,
-  });
   const fx = payload.fx;
   const rate = positive(fx?.current_price) ? fx.current_price : null;
   return rows.map(row => {
@@ -103,8 +127,9 @@ export class PositionLevels {
   }
 
   updateChart() {
-    this.chart.setLevels(this.rows, this.visible);
-    byId('fit-levels').disabled = !this.visible || !this.rows.length;
+    const chartRows = this.rows.filter(row => row.chartOverlay !== false);
+    this.chart.setLevels(chartRows, this.visible);
+    byId('fit-levels').disabled = !this.visible || !chartRows.length;
   }
 
   async load() {
@@ -197,7 +222,8 @@ export class PositionLevels {
         cells.push(row.isEntry ? '' : row.variationEuro === null ? '—' : formatSignedAmount(row.variationEuro));
       }
       for (const text of cells) tr.insertCell().textContent = text;
-      if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
+      if (row.residual) tr.title = 'Controvalore indicativo sulla quantità di ingresso al netto dei take profit raggiunti';
+      else if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
     }
     byId('levels-summary').replaceChildren(...(this.rows.length ? [table] : []));
   }

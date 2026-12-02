@@ -82,20 +82,19 @@
         </div>
       </div>
       <section id="levels-panel" class="levels-panel" aria-label="Livelli Long Position e prezzo live">
-        <p id="fx-status" class="fx-status"></p>
         <div class="levels-actions">
           <button id="toggle-levels" type="button" aria-pressed="true">Livelli e prezzo live</button>
           <button id="fit-levels" type="button" disabled>Inquadra livelli</button>
           <button id="refresh-levels" type="button" disabled>Aggiorna livelli e live</button>
         </div>
-        <p id="levels-status" role="status"></p>
+        <p class="levels-meta"><span id="levels-status" role="status"></span><span id="fx-status" class="fx-status"></span></p>
         <div id="levels-summary"></div>
         <details><summary>Come leggere i livelli</summary>
           <p>I livelli provengono dalla posizione attiva di Long Position. Quelli raggiunti sono grigi.
           La verticale nello stile Acquisto indica la data dell’ultimo acquisto registrato in portafoglio.
           Il controvalore è prezzo × quantità del singolo livello, al lordo di costi e imposte.
           Var % è la variazione percentuale rispetto al prezzo di acquisto; la variazione è (prezzo − acquisto) × quantità.
-          La riga live usa la quantità di ingresso, non una ricostruzione delle azioni ancora detenute.
+          La riga live usa la quantità di ingresso; quando almeno un take profit è raggiunto compare anche la riga live residua con la quantità di ingresso al netto dei take profit raggiunti.
           I valori USD sono convertiti dividendo per EUR/USD al cambio disponibile, anche per l’acquisto:
           non rappresentano il costo storico in euro. Senza cambio il valore EUR resta vuoto.
           Prezzi, piano e cambio vengono riletti ogni minuto mentre la pagina è visibile; le candele restano storiche.

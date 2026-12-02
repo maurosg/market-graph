@@ -196,8 +196,9 @@ h2 { font-size: 14px; }
 .levels-actions button[aria-pressed="true"] { background: #d8eee7; }
 button:disabled { opacity: .5; cursor: default; }
 .levels-panel p { margin: 5px 0; color: var(--muted); }
-.levels-panel .fx-status { margin: 0 0 6px; font-weight: 500; color: inherit; }
+.levels-panel .levels-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; }
 .levels-panel .fx-status:empty { display: none; }
+.levels-panel #levels-status:not(:empty) + .fx-status:not(:empty)::before { content: ' · '; white-space: pre; }
 .levels-panel table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .levels-panel th, .levels-panel td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--border); }
 .levels-panel th:first-child, .levels-panel td:first-child { text-align: left; }
