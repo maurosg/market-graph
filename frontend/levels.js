@@ -22,14 +22,55 @@ export function sourceTime(snapshot) {
   return Number.isFinite(parsed.getTime()) ? dateTime.format(parsed) + ' Europe/Rome' : 'data/ora non disponibili';
 }
 
-/** Build presentation rows from the saved plan; quantities never infer executions. */
+/** Build presentation rows from the saved plan; Live goes first, followed by Live residua when TP reached with remaining qty > 0. */
 export function levelRows(payload, currency) {
   const plan = payload.position;
   const rows = [];
-  const entryPrice = plan && plan.currency === currency && positive(Number(plan.entry_price))
+  const planMatches = Boolean(plan && plan.currency === currency);
+  const entryPrice = planMatches && positive(Number(plan.entry_price))
     ? Number(plan.entry_price)
     : null;
-  if (plan && plan.currency === currency) {
+  const entryQuantity = planMatches && positive(Number(plan.entry_quantity))
+    ? Number(plan.entry_quantity)
+    : null;
+  const quote = payload.quote;
+  if (positive(quote?.current_price)) {
+    rows.push({
+      label: sources[quote.price_source] || 'Prezzo corrente',
+      price: quote.current_price,
+      quantity: entryQuantity,
+      color: '#8044af',
+      live: true,
+      kind: 'live',
+      isEntry: false,
+    });
+    if (planMatches && entryQuantity !== null) {
+      let reachedTp = false;
+      let soldQuantity = 0;
+      for (const prefix of ['profit_1', 'profit_2', 'profit_3']) {
+        if (plan[prefix + '_reached'] === true) {
+          reachedTp = true;
+          const qty = Number(plan[prefix + '_quantity']);
+          if (positive(qty)) soldQuantity += qty;
+        }
+      }
+      const residualQuantity = Math.round((entryQuantity - soldQuantity) * 1e10) / 1e10;
+      if (reachedTp && residualQuantity > 0) {
+        rows.push({
+          label: 'Live residua',
+          price: quote.current_price,
+          quantity: residualQuantity,
+          color: '#8044af',
+          live: true,
+          residual: true,
+          tableOnly: true,
+          kind: 'live',
+          isEntry: false,
+        });
+      }
+    }
+  }
+  if (planMatches) {
     for (const [prefix, label, color] of [
       ['entry', 'Acquisto', '#2166b1'], ['stop', 'Stop loss', '#bd3345'],
       ['profit_1', 'TP1', '#008477'], ['profit_2', 'TP2', '#008477'], ['profit_3', 'TP3', '#008477'],
@@ -46,12 +87,6 @@ export function levelRows(payload, currency) {
       });
     }
   }
-  const quote = payload.quote;
-  if (positive(quote?.current_price)) rows.push({
-    label: sources[quote.price_source] || 'Prezzo corrente', price: quote.current_price,
-    quantity: plan?.currency === currency && positive(plan.entry_quantity) ? plan.entry_quantity : null,
-    color: '#8044af', live: true, kind: 'live', isEntry: false,
-  });
   const fx = payload.fx;
   const rate = positive(fx?.current_price) ? fx.current_price : null;
   return rows.map(row => {
@@ -103,8 +138,9 @@ export class PositionLevels {
   }
 
   updateChart() {
-    this.chart.setLevels(this.rows, this.visible);
-    byId('fit-levels').disabled = !this.visible || !this.rows.length;
+    const chartRows = this.rows.filter(row => !row.tableOnly);
+    this.chart.setLevels(chartRows, this.visible);
+    byId('fit-levels').disabled = !this.visible || !chartRows.length;
   }
 
   async load() {
@@ -197,7 +233,8 @@ export class PositionLevels {
         cells.push(row.isEntry ? '' : row.variationEuro === null ? '—' : formatSignedAmount(row.variationEuro));
       }
       for (const text of cells) tr.insertCell().textContent = text;
-      if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
+      if (row.residual) tr.title = 'Controvalore sul prezzo live per la quantità netta residua dopo i TP raggiunti';
+      else if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
     }
     byId('levels-summary').replaceChildren(...(this.rows.length ? [table] : []));
   }
