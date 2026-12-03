@@ -168,10 +168,11 @@ class WatchlistTest(GraphTestCase):
         def handler(request):
             if request.url.path == '/tickers':
                 return httpx.Response(200, json={
-                    'total': 2,
+                    'total': 3,
                     'rows': [
-                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD'},
-                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR'},
+                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'exchange': 'NMS'},
+                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'exchange': 'MIL'},
+                        {'ticker': 'SAP.DE', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'USD'},
                     ],
                 })
             if request.url.path == '/config/note':
@@ -195,7 +196,10 @@ class WatchlistTest(GraphTestCase):
         self.assertEqual(response.status_code, 200)
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
+        self.assertEqual(by_ticker['AAPL']['market'], 'USA')
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
+        self.assertEqual(by_ticker['ENI.MI']['market'], 'EU')
+        self.assertEqual(by_ticker['SAP.DE']['market'], 'EU')
 
     def test_chart_config_defaults_and_persistence_preserve_drawings(self):
         with TestClient(graph.app) as client:

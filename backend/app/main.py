@@ -107,6 +107,41 @@ async def active_brokers_by_ticker(request: Request) -> dict[str, list[str]]:
     return {symbol: sorted(values, key=str.casefold) for symbol, values in brokers.items()}
 
 
+US_EXCHANGES = frozenset({
+    "ASE", "BTS", "NCM", "NGM", "NMS", "NYQ", "PCX", "NIM", "SNP",
+    "NAS", "NASDAQ", "NYSE", "AMEX", "ARCA", "BATS", "PNK", "OQX", "OQB",
+})
+EU_EXCHANGES = frozenset({
+    "MIL", "GER", "LSE", "PAR", "AMS", "BRU", "MCE", "MAD", "SWX", "EBS",
+    "VIE", "CPH", "STO", "OSL", "HEL", "LIS", "DUB", "ISE", "FRA", "MUN",
+    "STU", "BER", "DUS", "HAM", "HAN", "ETR", "XETRA", "BIT", "EPA", "WSE",
+    "ATH", "PRG", "BUD",
+})
+EU_TICKER_SUFFIXES = (
+    ".MI", ".DE", ".L", ".PA", ".AS", ".BR", ".MC", ".SW", ".VI", ".CO",
+    ".ST", ".OL", ".HE", ".LS", ".IR", ".F", ".WA", ".AT",
+)
+EU_CURRENCIES = frozenset({"EUR", "GBP", "GBX", "CHF", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF"})
+
+
+def market_session_region(row: dict[str, Any]) -> str:
+    """Classify a ticker into EU or USA trading hours using exchange, suffix, then currency."""
+    exchange = str(row.get("exchange") or "").strip().upper()
+    if exchange in US_EXCHANGES:
+        return "USA"
+    if exchange in EU_EXCHANGES:
+        return "EU"
+    symbol = str(row.get("ticker") or "").strip().upper()
+    if symbol.endswith(EU_TICKER_SUFFIXES):
+        return "EU"
+    currency = str(row.get("currency") or "").strip().upper()
+    if currency in EU_CURRENCIES:
+        return "EU"
+    if currency == "USD":
+        return "USA"
+    return ""
+
+
 @app.get("/api/tickers")
 async def tickers(request: Request):
     first, config, brokers = await asyncio.gather(
@@ -137,6 +172,7 @@ async def tickers(request: Request):
             "name": row.get("shortName") or "",
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
+            "market": market_session_region(row),
             "tick_size": row.get("tick_size"),
             "brokers": brokers.get(symbol.strip().upper(), []),
         })

@@ -3,11 +3,18 @@ import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
-import { WatchlistPrices } from './watchlist.js';
+import {
+  ALL_BROKERS,
+  WatchlistPrices,
+  buildBrokerMarketOptions,
+  isPurchasedStatus,
+  matchesBrokerFilter,
+} from './watchlist.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
+const brokerFilterGroup = byId('broker-filter-group');
 const brokerFilter = byId('broker-filter');
 const pocAllButton = byId('toggle-poc-all');
 const pocHighButton = byId('toggle-poc-high');
@@ -25,8 +32,6 @@ const cache = new Map();
 const profileCache = new Map();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
-const ALL_BROKERS = '__all__';
-const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
 
 const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
 
@@ -84,7 +89,10 @@ const watchlistPrices = new WatchlistPrices(tickerList);
 function remember() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      timeframe, status: statusFilter.value, broker: brokerFilter.value, ticker: selected?.ticker,
+      timeframe,
+      status: statusFilter.value,
+      broker: isPurchasedStatus(statusFilter.value) ? brokerFilter.value : ALL_BROKERS,
+      ticker: selected?.ticker,
     }));
   } catch {
     // Storage is optional.
@@ -389,10 +397,12 @@ async function loadOlder(retry = false) {
 
 function applyStatus(preferredTicker) {
   const status = statusFilter.value;
-  const broker = brokerFilter.value;
+  const showBroker = isPurchasedStatus(status);
+  brokerFilterGroup.hidden = !showBroker;
+  const broker = showBroker ? brokerFilter.value : ALL_BROKERS;
   const visible = tickers.filter(item =>
     (status === ALL_STATUSES || item.status === status) &&
-    (broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === broker.toLowerCase())),
+    matchesBrokerFilter(item, broker),
   );
   const next = visible.find(item => item.ticker === preferredTicker) ?? visible[0];
   const fragment = document.createDocumentFragment();
@@ -445,7 +455,15 @@ async function loadTickers() {
     );
     statusFilter.value = [saved.status, 'Acquistato'].find(status => status === ALL_STATUSES || populated.has(status))
       ?? ALL_STATUSES;
-    brokerFilter.value = BROKER_OPTIONS.includes(saved.broker) ? saved.broker : ALL_BROKERS;
+    const brokerOptions = buildBrokerMarketOptions(tickers);
+    brokerFilter.replaceChildren(
+      new Option('Tutti', ALL_BROKERS),
+      ...brokerOptions.map(option => new Option(option.label, option.value)),
+    );
+    const validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
+    brokerFilter.value = isPurchasedStatus(statusFilter.value) && validBrokerValues.has(saved.broker)
+      ? saved.broker
+      : ALL_BROKERS;
     statusFilter.disabled = !tickers.length;
     brokerFilter.disabled = !tickers.length;
     applyStatus(selected?.ticker ?? saved.ticker);
@@ -466,7 +484,10 @@ tickerList.addEventListener('click', event => {
   selected = item;
   selectSeries();
 });
-statusFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+statusFilter.addEventListener('change', () => {
+  brokerFilter.value = ALL_BROKERS;
+  applyStatus(selected?.ticker);
+});
 brokerFilter.addEventListener('change', () => applyStatus(selected?.ticker));
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
 pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
