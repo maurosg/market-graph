@@ -24,7 +24,7 @@ services:
     mem_limit: 256m
     pids_limit: 64
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      test: [CMD, /usr/local/bin/busybox, wget, -q, -T, "3", -O, /dev/null, "http://127.0.0.1:8000/health"]
       interval: 10s
       timeout: 5s
       retries: 6
