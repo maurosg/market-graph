@@ -170,9 +170,9 @@ class WatchlistTest(GraphTestCase):
                 return httpx.Response(200, json={
                     'total': 3,
                     'rows': [
-                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'exchange': 'NMS'},
-                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'exchange': 'MIL'},
-                        {'ticker': 'SAP.DE', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'USD'},
+                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'market': 'USA'},
+                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'market': 'EU'},
+                        {'ticker': 'SAP.DE', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'USD', 'market': 'EU'},
                     ],
                 })
             if request.url.path == '/config/note':
@@ -180,8 +180,14 @@ class WatchlistTest(GraphTestCase):
             if request.url.path == '/long-positions':
                 return httpx.Response(200, json={
                     'total': 1,
-                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Directa, IBKR'}],
+                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Ignored'}],
                 })
+            if request.url.path == '/portfolio/positions/broker-markets':
+                return httpx.Response(200, json={'rows': [
+                    {'ticker': 'AAPL', 'broker': 'Directa', 'market': 'USA'},
+                    {'ticker': 'AAPL', 'broker': 'IBKR', 'market': 'USA'},
+                    {'ticker': 'ENI.MI', 'broker': 'Directa', 'market': 'EU'},
+                ]})
             return httpx.Response(404)
 
         with TestClient(graph.app) as client:
@@ -197,6 +203,10 @@ class WatchlistTest(GraphTestCase):
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
         self.assertEqual(by_ticker['AAPL']['market'], 'USA')
+        self.assertEqual(by_ticker['AAPL']['broker_markets'], [
+            {'broker': 'Directa', 'market': 'USA'}, {'broker': 'IBKR', 'market': 'USA'},
+        ])
+        self.assertEqual(by_ticker['ENI.MI']['broker_markets'], [])
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
         self.assertEqual(by_ticker['ENI.MI']['market'], 'EU')
         self.assertEqual(by_ticker['SAP.DE']['market'], 'EU')

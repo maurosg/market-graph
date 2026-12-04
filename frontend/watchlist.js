@@ -5,21 +5,8 @@ export const ALL_BROKERS = '__all__';
 const PURCHASED_STATUS = 'acquistato';
 const BROKER_MARKET_SEPARATOR = '::';
 const MARKET_ORDER = { EU: 0, USA: 1, Altro: 2 };
-const EU_SUFFIXES = ['.MI', '.DE', '.L', '.PA', '.AS', '.BR', '.MC', '.SW', '.VI', '.CO', '.ST', '.OL', '.HE', '.LS', '.IR', '.F', '.WA', '.AT'];
-const EU_CURRENCIES = new Set(['EUR', 'GBP', 'GBX', 'CHF', 'SEK', 'NOK', 'DKK', 'PLN', 'CZK', 'HUF']);
 
 export const isPurchasedStatus = status => String(status || '').trim().toLowerCase() === PURCHASED_STATUS;
-
-export function tickerMarket(item) {
-  const explicit = String(item?.market || '').trim().toUpperCase();
-  if (explicit === 'EU' || explicit === 'USA') return explicit;
-  const symbol = String(item?.ticker || '').trim().toUpperCase();
-  if (EU_SUFFIXES.some(suffix => symbol.endsWith(suffix))) return 'EU';
-  const currency = String(item?.currency || '').trim().toUpperCase();
-  if (EU_CURRENCIES.has(currency)) return 'EU';
-  if (currency === 'USD') return 'USA';
-  return 'Altro';
-}
 
 export function brokerMarketKey(broker, market) {
   return broker + BROKER_MARKET_SEPARATOR + market;
@@ -29,10 +16,7 @@ export function buildBrokerMarketOptions(items) {
   const seen = new Map();
   for (const item of items) {
     if (!isPurchasedStatus(item.status)) continue;
-    const market = tickerMarket(item);
-    for (const rawBroker of item.brokers || []) {
-      const broker = String(rawBroker || '').trim();
-      if (!broker) continue;
+    for (const { broker, market } of item.broker_markets || []) {
       const id = broker.toLowerCase() + BROKER_MARKET_SEPARATOR + market;
       if (!seen.has(id)) {
         seen.set(id, { value: brokerMarketKey(broker, market), broker, market, label: `${broker} · ${market}` });
@@ -52,8 +36,9 @@ export function matchesBrokerFilter(item, selection) {
   if (sep < 0) return true;
   const selectedBroker = selection.slice(0, sep).toLowerCase();
   const selectedMarket = selection.slice(sep + BROKER_MARKET_SEPARATOR.length);
-  return tickerMarket(item) === selectedMarket &&
-    (item.brokers || []).some(name => String(name || '').trim().toLowerCase() === selectedBroker);
+  return (item.broker_markets || []).some(({ broker, market }) =>
+    broker.toLowerCase() === selectedBroker && market === selectedMarket,
+  );
 }
 
 /** Refresh visible ticker changes in bounded batches, clearing closed/stale results. */
