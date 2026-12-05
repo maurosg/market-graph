@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
 import { DrawingTools, formatDrawingPrice } from '../frontend/drawingTools.js';
+import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
@@ -622,4 +623,29 @@ test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates wee
   assert.equal(chart.bars[1].low, 101.5);
   assert.equal(chart.bars[1].close, 101.5);
   assert.equal(chart.bars[1].provisionalSource, 'D+live');
+});
+
+
+test('note alerts start on the next candle, follow the last candle and keep independent styles', () => {
+  const chart = atLatest();
+  const day = 86_400_000;
+  const start = candleTime('2026-11-27');
+  chart.bars = [0, 3, 4].map(offset => ({ time: start + offset * day }));
+  chart.right = chart.latestRight();
+  const levels = noteAlertLevels({ date: '2026-11-28', alert_breakout: 55, alert_pull_back: 45 });
+  assert.equal(levels.length, 2);
+  for (const level of levels) {
+    assert.deepEqual(chart.levelSpan(level), {
+      start: chart.xAt(1) - chart.spacing / 2,
+      end: chart.xAt(2) + chart.spacing / 2,
+    });
+  }
+  assert.equal(chart.levelSpan({ ...levels[0], startDate: '2026-12-10' }), null);
+  chart.bars.push({ time: start + 5 * day });
+  chart.right = chart.latestRight();
+  assert.equal(chart.levelSpan(levels[0]).end, chart.xAt(3) + chart.spacing / 2);
+  assert.deepEqual(noteAlertLevels(null), []);
+  const styles = resolveLineStyles({ alert_pull_back: { dash: 'dashed' } });
+  assert.equal(styles.alert_pull_back.dash, 'dashed');
+  assert.equal(styles.alert_breakout.dash, 'dotted');
 });

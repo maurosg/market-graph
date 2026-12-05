@@ -92,6 +92,15 @@ export function levelRows(payload, currency) {
   });
 }
 
+/** Convert active Journal prices into dated chart overlays. */
+export function noteAlertLevels(alerts) {
+  if (!alerts?.date) return [];
+  return [
+    { kind: 'alert_pull_back', label: 'Pullback', price: alerts.alert_pull_back, startDate: alerts.date },
+    { kind: 'alert_breakout', label: 'Breakout', price: alerts.alert_breakout, startDate: alerts.date },
+  ].filter(level => positive(level.price));
+}
+
 /** Own read-only overlay loading, cancellation, visible-page refresh and controls. */
 export class PositionLevels {
   constructor(chart, { onQuoteUpdate } = {}) {
@@ -99,6 +108,7 @@ export class PositionLevels {
     this.onQuoteUpdate = onQuoteUpdate;
     this.visible = true;
     this.rows = [];
+    this.noteAlerts = [];
     byId('toggle-levels').addEventListener('click', () => {
       this.visible = !this.visible;
       byId('toggle-levels').setAttribute('aria-pressed', String(this.visible));
@@ -119,6 +129,7 @@ export class PositionLevels {
     this.controller?.abort();
     this.item = item;
     this.rows = [];
+    this.noteAlerts = [];
     this.updateChart();
     byId('levels-summary').replaceChildren();
     byId('fx-status').textContent = '';
@@ -127,7 +138,7 @@ export class PositionLevels {
   }
 
   updateChart() {
-    const chartRows = this.rows.filter(row => row.chartOverlay !== false);
+    const chartRows = [...this.rows.filter(row => row.chartOverlay !== false), ...this.noteAlerts];
     this.chart.setLevels(chartRows, this.visible);
     byId('fit-levels').disabled = !this.visible || !chartRows.length;
   }
@@ -151,11 +162,13 @@ export class PositionLevels {
       const payload = await response.json();
       if (controller.signal.aborted) return;
       this.rows = levelRows(payload, item.currency);
+      this.noteAlerts = noteAlertLevels(payload.note_alert_levels);
       this.render(payload, item);
       this.onQuoteUpdate?.(payload.quote, item);
     } catch {
       if (controller.signal.aborted) return;
       this.rows = [];
+      this.noteAlerts = [];
       byId('levels-summary').replaceChildren();
       byId('fx-status').textContent = '';
       byId('levels-status').textContent = 'Livelli e prezzo live non disponibili. Usa Aggiorna livelli e live per riprovare.';
@@ -174,6 +187,7 @@ export class PositionLevels {
     else if (!payload.position) messages.push('Nessuna posizione attiva.');
     else if (payload.position.currency !== item.currency) messages.push('Valuta Long Position diversa dal grafico: livelli non visualizzati.');
     else if (!this.rows.some(row => !row.live)) messages.push('Nessun prezzo configurato in Long Position.');
+    if (payload.note_alerts_status === 'unavailable') messages.push('Allarmi del diario non disponibili.');
     const quote = payload.quote;
     if (!positive(quote?.current_price)) messages.push('Prezzo live non disponibile.');
     else {

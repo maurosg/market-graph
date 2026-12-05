@@ -148,12 +148,37 @@ with sync_playwright() as pw:
     page.once('dialog', lambda dialog: dialog.accept())
     page.locator('#ticker-list button[data-ticker=A]').click()
     expect(journal_frame.locator('#ticker')).to_have_text('A')
+    grip = page.get_by_role('separator', name='Larghezza Diario titoli')
+    initial_width = journal_panel.evaluate('(panel) => panel.offsetWidth')
+    box = grip.bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 100, y, steps=5)
+    assert journal_panel.evaluate('(panel) => panel.offsetWidth') == initial_width + 100
+    assert page.evaluate("localStorage.getItem('market-graph.journal-width')") is None
+    page.mouse.up()
+    expect(grip).to_have_attribute('aria-valuenow', str(initial_width + 100))
+    grip.press('ArrowRight')
+    saved_width = initial_width + 80
+    expect(grip).to_have_attribute('aria-valuenow', str(saved_width))
+    assert page.evaluate("localStorage.getItem('market-graph.journal-width')") == str(saved_width)
+    page.set_viewport_size({'width': 800, 'height': 850})
+    expect(grip).to_have_attribute('aria-valuenow', '400')
+    assert journal_panel.bounding_box()['width'] == 400
     page.set_viewport_size({'width': 390, 'height': 850})
     assert journal_panel.bounding_box()['width'] == 380
+    expect(grip).to_be_hidden()
     journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
     expect(journal_panel).to_be_hidden()
     expect(journal_button).to_be_focused()
     page.set_viewport_size({'width': 1360, 'height': 950})
+    journal_button.click()
+    expect(grip).to_have_attribute('aria-valuenow', str(saved_width))
+    page.reload()
+    journal_button.click()
+    expect(grip).to_have_attribute('aria-valuenow', str(saved_width))
+    journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     page.get_by_role('button', name='Gestisci oggetti').click()
     page.keyboard.press('Escape')
@@ -413,4 +438,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, mobile.')
+print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, Journal resize and persistence, mobile.')

@@ -30,6 +30,7 @@ CONFIG_URL = os.getenv("CONFIG_SERVICE_URL", "http://config-router:8001").rstrip
 LONG_POSITION_URL = os.getenv("LONG_POSITION_SERVICE_URL", "http://market-long-position-engine:8015").rstrip("/")
 LIVE_PRICING_URL = os.getenv("LIVE_PRICING_SERVICE_URL", "http://live-pricing-service:8008").rstrip("/")
 MARKET_DATA_URL = os.getenv("MARKET_DATA_SERVICE_URL", "http://market-data-router:8003").rstrip("/")
+NOTES_URL = os.getenv("NOTES_SERVICE_URL", "http://notes-router:8005").rstrip("/")
 GRAPH_DATABASE_URL = os.getenv("GRAPH_DATABASE_URL", "")
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend"
 PAGE_SIZE = 1000
@@ -428,7 +429,7 @@ async def levels(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
 ):
-    """Read a ticker's active plan and effective price/FX snapshots independently.
+    """Read a ticker's active plan, Journal levels and price/FX snapshots independently.
 
     Exact identity is checked after the upstream substring search. Pagination is
     bounded and ambiguity never silently chooses a different position. No writes
@@ -514,7 +515,12 @@ async def levels(
                 pass
         return None
 
-    plan, quotes = await asyncio.gather(position(), prices(), return_exceptions=True)
+    async def note_alerts():
+        payload = await upstream(request, f"{NOTES_URL}/notes/alerts", ticker=symbol)
+        return payload["alert_levels"]
+
+    plan, quotes, alerts = await asyncio.gather(position(), prices(), note_alerts(), return_exceptions=True)
+    alerts_failed = isinstance(alerts, Exception)
     plan_failed = isinstance(plan, Exception)
     prices_failed = isinstance(quotes, Exception)
     quotes = {} if prices_failed else quotes
@@ -524,6 +530,8 @@ async def levels(
     return {
         "position": None if plan_failed else plan,
         "position_status": "unavailable" if plan_failed else "ok",
+        "note_alert_levels": None if alerts_failed else alerts,
+        "note_alerts_status": "unavailable" if alerts_failed else "ok",
         "quote": quotes.get(symbol),
         "fx": fx,
         "prices_status": "unavailable" if prices_failed else "ok",
@@ -701,7 +709,7 @@ class ChartConfigPatch(BaseModel):
         return self
 
 
-ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "poc_high"}
+ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "poc_high", "alert_pull_back", "alert_breakout"}
 
 
 class GlobalConfigPayload(BaseModel):

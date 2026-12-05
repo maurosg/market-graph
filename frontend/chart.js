@@ -253,9 +253,22 @@ export class CandleChart {
     return resolveLineStyles(this.lineStyles, theme);
   }
 
+  levelSpan(level) {
+    if (!level.startDate) return { start: 0, end: this.plotWidth };
+    const time = candleTime(level.startDate);
+    if (!Number.isFinite(time)) return null;
+    const first = lowerBound(this.bars, time);
+    const last = this.bars.length - 1;
+    if (first > last) return null;
+    const start = Math.max(0, this.xAt(first) - this.spacing / 2);
+    const end = Math.min(this.plotWidth, this.xAt(last) + this.spacing / 2);
+    return start < end ? { start, end } : null;
+  }
+
   fitLevels() {
     if (!this.range || !this.levelsVisible || !this.levels.length) return;
-    const prices = this.levels.map(level => level.price);
+    const prices = this.levels.filter(level => this.levelSpan(level)).map(level => level.price);
+    if (!prices.length) return;
     const first = clamp(Math.floor(this.indexAt(0)), 0, this.bars.length - 1);
     const last = clamp(Math.ceil(this.indexAt(this.plotWidth)), first, this.bars.length - 1);
     const candles = this.bars.slice(first, last + 1);
@@ -734,27 +747,28 @@ export class CandleChart {
       const entry = this.levels.find(level => level.isEntry);
       this.drawDateMarker(this.dateMarker(entry?.purchaseDate), styles[entry?.kind]);
       let previousLabelY = -Infinity;
-      const visible = this.levels.filter(level => this.yAt(level.price) >= 0 && this.yAt(level.price) <= plotHeight)
-        .sort((a, b) => b.price - a.price);
-      for (const [index, level] of visible.entries()) {
-        const y = this.yAt(level.price);
-        if (y < 0 || y > plotHeight) continue;
+      const visible = this.levels.map(level => ({ level, span: this.levelSpan(level), y: this.yAt(level.price) }))
+        .filter(({ span, y }) => span && y >= 0 && y <= plotHeight)
+        .sort((a, b) => a.y - b.y);
+      for (const [index, { level, span, y }] of visible.entries()) {
         const style = styles[level.kind];
         const color = style?.color || this.colors[level.kind] || level.color;
         ctx.strokeStyle = color;
         ctx.lineWidth = style?.width ?? 1;
         ctx.setLineDash(style ? (DASH_PATTERNS[style.dash] ?? []) : (level.live ? [2, 4] : [7, 4]));
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(plotWidth, y);
+        ctx.moveTo(span.start, y);
+        ctx.lineTo(span.end, y);
         ctx.stroke();
         const labelY = Math.max(10, previousLabelY + 19, Math.min(y, plotHeight - 10 - (visible.length - index - 1) * 19));
         previousLabelY = labelY;
         const text = level.label + ' ' + formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
+        const labelWidth = ctx.measureText(text).width + 10;
+        const labelX = clamp(span.start + 5, 5, Math.max(5, plotWidth - labelWidth - 5));
         ctx.fillStyle = this.colors.overlay;
-        ctx.fillRect(5, labelY - 9, ctx.measureText(text).width + 10, 18);
+        ctx.fillRect(labelX, labelY - 9, labelWidth, 18);
         ctx.fillStyle = color;
-        ctx.fillText(text, 10, labelY);
+        ctx.fillText(text, labelX + 5, labelY);
       }
       ctx.setLineDash([]);
       ctx.lineWidth = 1;

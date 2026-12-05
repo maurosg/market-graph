@@ -81,7 +81,7 @@ const positionLevels = new PositionLevels(chart, {
 setupPreferences(chart);
 setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
-const journal = setupJournal();
+const journal = setupJournal(() => positionLevels.load());
 let appliedStatus;
 let appliedBroker;
 

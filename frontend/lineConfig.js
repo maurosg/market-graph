@@ -4,6 +4,8 @@ export const LINE_DEFINITIONS = [
   { key: 'target', label: 'Target (TP1–TP3)', light: '#008477', dark: '#67dac2', width: 1, dash: 'dashed' },
   { key: 'reached', label: 'Livello raggiunto', light: '#737b86', dark: '#a4adba', width: 1, dash: 'dashed' },
   { key: 'live', label: 'Prezzo live', light: '#8044af', dark: '#c49aff', width: 1, dash: 'dotted' },
+  { key: 'alert_pull_back', label: 'Pullback', light: '#bd3345', dark: '#ff596e', width: 1, dash: 'dotted' },
+  { key: 'alert_breakout', label: 'Breakout', light: '#bd3345', dark: '#ff596e', width: 1, dash: 'dotted' },
   { key: 'poc_all', label: 'POC (tutto orizzonte)', light: '#64748b', dark: '#94a3b8', width: 1.5, dash: 'solid' },
   { key: 'poc_high', label: 'POCH (dal massimo)', light: '#c2410c', dark: '#fb923c', width: 1.5, dash: 'solid' },
 ];

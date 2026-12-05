@@ -51,6 +51,7 @@ class LevelsTest(GraphTestCase):
         data = self.request(handler).json()
         self.assertEqual(data["position_status"], "unavailable")
         self.assertEqual(data["quote"]["current_price"], 42)
+        self.assertEqual(data["note_alerts_status"], "unavailable")
 
     def test_price_outage_does_not_hide_plan(self):
         def handler(request):
@@ -67,6 +68,21 @@ class LevelsTest(GraphTestCase):
         data = self.request(handler).json()
         self.assertEqual(data["position_status"], "ok")
         self.assertIsNone(data["position"])
+
+    def test_note_alerts_are_exact_and_independent_from_other_levels(self):
+        def handler(request):
+            if request.url.path == "/notes/alerts":
+                self.assertEqual(request.url.params["ticker"], "A")
+                return httpx.Response(200, json={
+                    "alert_levels": {"date": "2026-10-16", "alert_breakout": 42.0},
+                })
+            return httpx.Response(503)
+
+        data = self.request(handler, ticker=" a ").json()
+        self.assertEqual(data["note_alerts_status"], "ok")
+        self.assertEqual(data["note_alert_levels"], {"date": "2026-10-16", "alert_breakout": 42.0})
+        self.assertEqual(data["position_status"], "unavailable")
+        self.assertEqual(data["prices_status"], "unavailable")
 
     def test_invalid_query(self):
         with TestClient(graph.app) as client:
@@ -264,6 +280,8 @@ class WatchlistTest(GraphTestCase):
                 'line_styles': {
                     'stop': {'color': '#ff0000', 'width': 2.5, 'dash': 'solid'},
                     'poc_all': {'color': '#112233', 'width': 2.0, 'dash': 'solid'},
+                    'alert_pull_back': {'color': '#dd2020', 'width': 1.5, 'dash': 'dashed'},
+                    'alert_breakout': {'color': '#bf1212', 'width': 2.0, 'dash': 'dashdot'},
                     'unknown_key': {'color': '#000000', 'width': 1.0, 'dash': 'solid'},
                 },
             })
@@ -276,3 +294,5 @@ class WatchlistTest(GraphTestCase):
             reloaded = client.get('/api/global-config')
             self.assertEqual(reloaded.status_code, 200)
             self.assertEqual(reloaded.json()['line_styles']['stop']['color'], '#ff0000')
+            self.assertEqual(reloaded.json()['line_styles']['alert_pull_back']['dash'], 'dashed')
+            self.assertEqual(reloaded.json()['line_styles']['alert_breakout']['dash'], 'dashdot')

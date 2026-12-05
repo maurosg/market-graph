@@ -57,6 +57,13 @@ cambiare zoom temporale e scorrimento; doppio clic sull'asse prezzi torna automa
 anche al cambio ticker, ogni minuto a pagina visibile e al ritorno sulla pagina.
 Errori del piano o prezzi sono indipendenti e non impediscono lo storico.
 
+Pullback e Breakout usano i prezzi dell’ultima nota del ticker quando il suo stato
+ha **Allarmi** attivo in Market Config. Ogni segmento parte dalla prima candela
+con data uguale o successiva a quella della nota e termina sull’ultima candela
+del grafico, anche dopo che il livello è stato raggiunto. I due stili sono
+configurabili separatamente e iniziano rossi e punteggiati. Il salvataggio o
+l’eliminazione di una nota dal diario incorporato aggiorna subito questi livelli.
+
 ### Contratto e dipendenze
 
 `GET /api/levels?ticker=...` restituisce `position` (o null), `position_status`
@@ -68,10 +75,16 @@ la provenienza del servizio prezzi. `position_status=ok` con `position=null` sig
 assenza di posizione attiva, non errore. La ricerca paginata rifiuta risultati
 incompleti oltre 10.000 candidati e controlla l'identità dopo il filtro substring.
 
-Il backend legge solo le API private `GET /long-positions` e
+Lo stesso endpoint include `note_alert_levels` e `note_alerts_status`. I livelli
+sono letti da `GET /notes/alerts` attraverso `NOTES_SERVICE_URL`
+(default `http://notes-router:8005`). `note_alert_levels=null` con stato `ok`
+indica assenza di livelli attivi. Con stato `unavailable`, il piano e i prezzi
+restano disponibili secondo lo stato dei rispettivi servizi.
+
+Per il piano e i prezzi, il backend legge le API private `GET /long-positions` e
 `POST /live-prices/resolved-summary`. Configurare `LONG_POSITION_SERVICE_URL`
 (default `http://market-long-position-engine:8015`) e `LIVE_PRICING_SERVICE_URL`
-(default `http://live-pricing-service:8008`). Fuori Docker impostare URL raggiungibili dei due servizi privati (non esposti
+(default `http://live-pricing-service:8008`). Fuori Docker impostare URL raggiungibili dei servizi privati (non esposti
 sull’host dal Compose locale predefinito).
 Non viene aggiunto alcun database o dipendenza frontend.
 
@@ -176,7 +189,10 @@ Il pulsante **Diario titoli** fra Configurazione e Giorno/Notte apre a destra le
 note, le soglie e gli allegati del ticker selezionato. Il pannello segue i cambi
 nella watchlist. Prima di chiudere una nota in modifica o cambiare ticker con
 l’editor aperto viene chiesta conferma. Durante un salvataggio attendi l’esito.
-Su schermi stretti il pannello si sovrappone al grafico.
+Su desktop trascina la maniglia sul bordo sinistro per cambiare la larghezza,
+oppure usa le frecce quando la maniglia ha il focus. La larghezza viene salvata
+nel browser e riproposta alla riapertura e al ricaricamento. Su schermi piccoli il
+pannello occupa la larghezza disponibile e conserva la preferenza desktop.
 
 Graph incorpora `/embed` di Market Journal. In locale il Journal è sulla porta
 8093 dello stack Market. In produzione, configura l’accesso condiviso con

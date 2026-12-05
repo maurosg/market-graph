@@ -84,7 +84,7 @@
           <button id="retry-chart" type="button" hidden>Riprova</button>
         </div>
       </div>
-      <section id="levels-panel" class="levels-panel" aria-label="Livelli Long Position e prezzo live">
+      <section id="levels-panel" class="levels-panel" aria-label="Livelli, allarmi e prezzo live">
         <div class="levels-actions">
           <button id="toggle-levels" type="button" aria-pressed="true">Livelli e prezzo live</button>
           <button id="fit-levels" type="button" disabled>Inquadra livelli</button>
@@ -100,7 +100,9 @@
           La riga live usa la quantità di ingresso; quando almeno un take profit è raggiunto compare anche la riga live residua con la quantità di ingresso al netto dei take profit raggiunti.
           I valori USD sono convertiti dividendo per EUR/USD al cambio disponibile, anche per l’acquisto:
           non rappresentano il costo storico in euro. Senza cambio il valore EUR resta vuoto.
-          Prezzi, piano e cambio vengono riletti ogni minuto mentre la pagina è visibile; le candele restano storiche.
+          Pullback e Breakout provengono dall’ultima nota del ticker quando il suo stato ha Allarmi attivo.
+          I segmenti vanno dalla candela della data della nota all’ultima disponibile. Puoi cambiarne lo stile in Configurazione.
+          Prezzi, piano, allarmi e cambio vengono riletti ogni minuto mentre la pagina è visibile; le candele restano storiche.
           “Inquadra livelli” include i livelli nella scala; doppio clic sull’asse prezzi ripristina la scala automatica.</p>
         </details>
       </section>
@@ -136,6 +138,9 @@
       <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
     </aside>
     <aside id="journal-panel" class="journal-panel" aria-labelledby="journal-heading" hidden>
+      <div id="journal-resize" class="journal-resize" role="separator" aria-label="Larghezza Diario titoli"
+        aria-controls="journal-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
+        title="Ridimensiona Diario titoli"></div>
       <header>
         <h2 id="journal-heading">Diario titoli</h2>
         <button id="journal-close" type="button" aria-label="Chiudi Diario titoli" title="Chiudi Diario titoli">✕</button>
