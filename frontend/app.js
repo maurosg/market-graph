@@ -4,6 +4,7 @@ import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
 import { WatchlistPrices } from './watchlist.js';
+import { setupJournal } from './journal.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
@@ -80,6 +81,9 @@ const positionLevels = new PositionLevels(chart, {
 setupPreferences(chart);
 setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
+const journal = setupJournal();
+let appliedStatus;
+let appliedBroker;
 
 function remember() {
   try {
@@ -310,6 +314,7 @@ async function selectSeries(anchor = null) {
   loadController = new AbortController();
   const { signal } = loadController;
   const item = selected;
+  journal.select(item?.ticker);
   positionLevels.select(item);
   customPocs.setContext(item, timeframe);
   loadChartConfig(item);
@@ -395,6 +400,13 @@ function applyStatus(preferredTicker) {
     (broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === broker.toLowerCase())),
   );
   const next = visible.find(item => item.ticker === preferredTicker) ?? visible[0];
+  if (!journal.canLeave(next?.ticker)) {
+    statusFilter.value = appliedStatus;
+    brokerFilter.value = appliedBroker;
+    return;
+  }
+  appliedStatus = status;
+  appliedBroker = broker;
   const fragment = document.createDocumentFragment();
   for (const item of visible) {
     const row = document.createElement('li');
@@ -460,7 +472,7 @@ tickerList.addEventListener('click', event => {
   const button = event.target.closest('button[data-ticker]');
   if (!button || selected?.ticker === button.dataset.ticker) return;
   const item = tickers.find(row => row.ticker === button.dataset.ticker);
-  if (!item) return;
+  if (!item || !journal.canLeave(item.ticker)) return;
   tickerList.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
   button.setAttribute('aria-pressed', 'true');
   selected = item;

@@ -330,3 +330,41 @@ button:disabled { opacity: .5; cursor: default; }
 .config-dialog-footer .config-save { background: var(--accent); color: #fff; border-color: transparent; font-weight: 600; }
 [data-theme="dark"] .config-dialog-footer .config-save { color: #0f1b24; }
 #config-status { flex: 1; text-align: center; font-size: 12px; color: var(--muted); }
+
+#journal-toggle[aria-expanded="true"] { color: #a7efdf; background: #23443f; }
+.journal-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.journal-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  min-height: 39px;
+  border-bottom: 1px solid var(--border);
+}
+.journal-panel button { border: 1px solid var(--border); border-radius: 4px; background: var(--surface); }
+.journal-feedback:has(:not([hidden])) { padding: 8px 10px; }
+.journal-feedback p { margin: 0; }
+.journal-feedback a { color: var(--accent); margin-right: 8px; }
+.journal-panel iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+@media (min-width: 1101px) {
+  .workspace:has(.journal-panel:not([hidden])) {
+    grid-template-columns: minmax(0, 1fr) minmax(200px, 17vw) minmax(330px, 29vw);
+  }
+  .workspace:has(.journal-panel:not([hidden])) .toolbar { flex-wrap: wrap; }
+}
+@media (max-width: 1100px) {
+  .journal-panel { position: fixed; inset: 43px 5px 5px auto; width: min(440px, calc(100% - 10px)); z-index: 4; }
+}
+@media (max-width: 700px) {
+  .journal-panel { width: calc(100% - 10px); }
+}

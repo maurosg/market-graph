@@ -95,6 +95,65 @@ with sync_playwright() as pw:
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
+    journal_requests = []
+    journal_blocked = True
+    def journal(route):
+        journal_requests.append(route.request.url)
+        if journal_blocked:
+            route.fulfill(status=401, body='Access session required')
+            return
+        route.fulfill(content_type='text/html', body="""<p id="ticker"></p><script>
+            const host = new URL(document.referrer).origin;
+            const symbol = document.getElementById('ticker');
+            function select(ticker) {
+                symbol.textContent = ticker;
+                parent.postMessage({type:'market-journal:ready', ticker}, host);
+            }
+            window.addEventListener('message', event => {
+                if (event.origin === host && event.source === parent && event.data.type === 'market-journal:select') {
+                    select(event.data.ticker);
+                }
+            });
+            window.reportEditor = (open, busy) => parent.postMessage({
+                type: 'market-journal:editor', ticker: symbol.textContent, open, busy
+            }, host);
+            select(new URLSearchParams(location.search).get('ticker'));
+            parent.postMessage({type:'market-journal:selection-ready'}, host);
+        </script>""")
+    page.route('http://127.0.0.1:8093/embed?**', journal)
+    journal_button = page.get_by_role('button', name='Diario titoli', exact=True)
+    journal_panel = page.locator('#journal-panel')
+    journal_frame = journal_panel.frame_locator('iframe')
+    journal_button.click()
+    expect(journal_panel.get_by_role('heading')).to_have_text('Diario titoli · A')
+    page.clock.fast_forward(4600)
+    expect(journal_panel.get_by_role('link', name='Accedi a Diario titoli')).to_have_attribute('href', 'http://127.0.0.1:8093/?ticker=A')
+    journal_blocked = False
+    journal_panel.get_by_role('button', name='Riprova').click()
+    expect(journal_frame.locator('#ticker')).to_have_text('A')
+    expect(journal_panel.get_by_role('status')).to_be_hidden()
+    page.locator('#ticker-list button[data-ticker=B]').click()
+    expect(journal_frame.locator('#ticker')).to_have_text('B')
+    expect(journal_panel.get_by_role('heading')).to_have_text('Diario titoli · B')
+    assert len(journal_requests) == 2, journal_requests
+    journal_frame.locator('#ticker').evaluate('() => window.reportEditor(true, true)')
+    page.locator('#ticker-list button[data-ticker=A]').click()
+    expect(journal_panel.get_by_role('status')).to_contain_text('Attendi')
+    expect(journal_frame.locator('#ticker')).to_have_text('B')
+    journal_frame.locator('#ticker').evaluate('() => window.reportEditor(true, false)')
+    expect(journal_panel.get_by_role('status')).to_be_hidden()
+    page.once('dialog', lambda dialog: dialog.dismiss())
+    page.locator('#ticker-list button[data-ticker=A]').click()
+    expect(journal_frame.locator('#ticker')).to_have_text('B')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('#ticker-list button[data-ticker=A]').click()
+    expect(journal_frame.locator('#ticker')).to_have_text('A')
+    page.set_viewport_size({'width': 390, 'height': 850})
+    assert journal_panel.bounding_box()['width'] == 380
+    journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
+    expect(journal_panel).to_be_hidden()
+    expect(journal_button).to_be_focused()
+    page.set_viewport_size({'width': 1360, 'height': 950})
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     page.get_by_role('button', name='Gestisci oggetti').click()
     page.keyboard.press('Escape')

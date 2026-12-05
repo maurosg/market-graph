@@ -25,6 +25,9 @@
       <button id="config-toggle" class="icon-toggle" type="button" aria-label="Configurazione linee grafico" title="Configurazione linee grafico">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       </button>
+      <button id="journal-toggle" class="icon-toggle" type="button" aria-label="Diario titoli" title="Diario titoli" aria-expanded="false" aria-controls="journal-panel" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
+      </button>
       <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Attiva tema notte" title="Attiva tema notte">
         <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>
         <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
@@ -131,6 +134,17 @@
       </div>
       <div class="watchlist-prices"><span id="watchlist-price-status" role="status"></span><button id="retry-ticker-prices" type="button" hidden>Riprova</button></div>
       <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
+    </aside>
+    <aside id="journal-panel" class="journal-panel" aria-labelledby="journal-heading" hidden>
+      <header>
+        <h2 id="journal-heading">Diario titoli</h2>
+        <button id="journal-close" type="button" aria-label="Chiudi Diario titoli" title="Chiudi Diario titoli">✕</button>
+      </header>
+      <div class="journal-feedback">
+        <p id="journal-status" role="status" hidden></p>
+        <a id="journal-sign-in" target="_blank" rel="noopener" hidden>Accedi a Diario titoli</a>
+        <button id="journal-retry" type="button" hidden>Riprova</button>
+      </div>
     </aside>
   </main>
   <dialog id="config-dialog" class="config-dialog" aria-labelledby="config-dialog-title">

@@ -169,3 +169,16 @@ livello POCH. Indica la prima seduta con la chiusura massima storica e mostra
 la data al passaggio del mouse. In W è ancorata alla relativa settimana, in H
 alla prima candela della data. Il backend inoltra la data `poch_peak_date`
 restituita da Market Data insieme al profilo.
+
+## Diario titoli
+
+Il pulsante **Diario titoli** fra Configurazione e Giorno/Notte apre a destra le
+note, le soglie e gli allegati del ticker selezionato. Il pannello segue i cambi
+nella watchlist. Prima di chiudere una nota in modifica o cambiare ticker con
+l’editor aperto viene chiesta conferma. Durante un salvataggio attendi l’esito.
+Su schermi stretti il pannello si sovrappone al grafico.
+
+Graph incorpora `/embed` di Market Journal. In locale il Journal è sulla porta
+8093 dello stack Market. In produzione, configura l’accesso condiviso con
+Dashboard e Journal come descritto nel documento **Routing delle applicazioni
+Market**, sezione **Accesso condiviso a Graph, Dashboard e Journal**.
