@@ -49,6 +49,7 @@
           <button id="toggle-poc-high" class="poc-toggle" data-poc="high" type="button" aria-pressed="false" aria-label="Attiva Volume Profile e POC dal massimo ad oggi" title="Volume Profile e POC dal punto di massimo ad oggi">POCH</button>
           <button id="add-custom-poc" class="poc-toggle" type="button" aria-pressed="false" disabled>POC Custom</button>
           <div class="drawing-buttons" role="group" aria-label="Strumenti di disegno">
+            <button type="button" data-drawing="measure" aria-label="Misura variazione prezzo" title="Misura variazione prezzo" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5h14M5 19h14M12 6v12m0-12-3 3m3-3 3 3"/></svg></button>
             <button type="button" data-drawing="segment" aria-label="Linea generica" title="Linea generica" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 18 12-12"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="5" r="2"/></svg></button>
             <button type="button" data-drawing="horizontal" aria-label="Linea orizzontale" title="Linea orizzontale" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 12h18"/><circle cx="12" cy="12" r="2"/></svg></button>
             <button type="button" data-drawing="rectangle" aria-label="Rettangolo" title="Rettangolo" aria-pressed="false" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1"/></svg></button>
@@ -283,6 +284,9 @@
         <div class="custom-poc-fields" data-stroke>
           <label>Spessore <input name="width" type="number" min="0.5" max="5" step="0.5"></label>
           <label>Tratto <select name="dash"><option value="solid">Continuo</option><option value="dashed">Tratteggiato</option><option value="dotted">Punteggiato</option><option value="dashdot">Tratto-punto</option></select></label>
+        </div>
+        <div class="custom-poc-fields" data-measure>
+          <label><input name="show_price_delta" type="checkbox"> Mostra delta prezzo</label>
         </div>
         <div class="custom-poc-fields" data-rectangle>
           <label><input name="fill" type="checkbox"> Riempimento</label>

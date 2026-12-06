@@ -1,7 +1,7 @@
 import { DASH_PATTERNS } from './lineConfig.js';
 
 export const DRAWING_LABELS = {
-  segment: 'Linea generica', horizontal: 'Linea orizzontale', rectangle: 'Rettangolo', text: 'Testo',
+  measure: 'Misura', segment: 'Linea generica', horizontal: 'Linea orizzontale', rectangle: 'Rettangolo', text: 'Testo',
 };
 
 const POINT_TOLERANCE = 8;
@@ -9,6 +9,26 @@ const POINT_TOLERANCE = 8;
 export const formatDrawingPrice = new Intl.NumberFormat('en-US', {
   useGrouping: false, minimumFractionDigits: 2, maximumFractionDigits: 2,
 }).format;
+
+const formatMeasurePercent = new Intl.NumberFormat('it-IT', {
+  minimumFractionDigits: 1, maximumFractionDigits: 1,
+}).format;
+
+export function formatMeasureLabel(item, digits = 2) {
+  const [start, end] = item.points ?? [];
+  if (!start || !end || !Number.isFinite(start.price) || !Number.isFinite(end.price)) return '';
+  const delta = end.price - start.price;
+  const rawPct = start.price > 0 ? (delta / start.price) * 100 : null;
+  const pct = rawPct !== null && Math.abs(rawPct) < 0.05 ? 0 : rawPct;
+  const pctText = pct === null ? '—' : `${pct > 0 ? '+' : ''}${formatMeasurePercent(pct)}%`;
+  if (!item.show_price_delta) return pctText;
+  const precision = Math.min(6, Math.max(digits || 2, 2));
+  const cleanDelta = Math.abs(delta) < Math.pow(10, -precision) / 2 ? 0 : delta;
+  const deltaText = new Intl.NumberFormat('it-IT', {
+    minimumFractionDigits: precision, maximumFractionDigits: precision,
+  }).format(cleanDelta);
+  return `${pctText} (${cleanDelta > 0 ? '+' : ''}${deltaText})`;
+}
 
 function segmentDistance(point, a, b) {
   const dx = b.x - a.x;
@@ -77,7 +97,7 @@ export class DrawingTools {
   grips(item) {
     const anchors = this.handles(item);
     const indices = item.type === 'rectangle' ? [[0, 0], [1, 1], [0, 1], [1, 0]]
-      : item.type === 'segment' ? [[0, 0], [1, 1]] : [[0, 0]];
+      : (item.type === 'segment' || item.type === 'measure') ? [[0, 0], [1, 1]] : [[0, 0]];
     return indices.map(([xIndex, yIndex]) => ({
       item, xIndex, yIndex, anchor: { x: anchors[xIndex].x, y: anchors[yIndex].y },
     })).filter(({ anchor }) => this.inPlot(anchor));
@@ -180,11 +200,36 @@ export class DrawingTools {
     this.onSelect(this.hitAt(point)?.id ?? this.chart.customPocAt(point.x, point.y));
   }
 
+  measureLabelBox(ctx, item, a, b) {
+    const text = formatMeasureLabel(item, this.chart.digits);
+    if (!text) return null;
+    ctx.save();
+    ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+    const textWidth = ctx.measureText(text).width;
+    ctx.restore();
+    const boxWidth = textWidth + 10;
+    const boxHeight = 18;
+    const preferRight = b.x + 8 + boxWidth <= this.chart.plotWidth - 4;
+    const x = Math.max(4, Math.min(this.chart.plotWidth - boxWidth - 4, preferRight ? b.x + 8 : b.x - boxWidth - 8));
+    const y = Math.max(4, Math.min(this.chart.plotHeight - boxHeight - 4, (a.y + b.y) / 2 - boxHeight / 2));
+    return { text, x, y, width: boxWidth, height: boxHeight };
+  }
+
   hit(item, point) {
     const chart = this.chart;
     const [a, b] = this.handles(item);
     if (item.type === 'horizontal') return Math.abs(a.y - point.y) <= 7;
     if (item.type === 'segment') return segmentDistance(point, a, b) <= 7;
+    if (item.type === 'measure') {
+      const baseEnd = { x: b.x, y: a.y };
+      const topStart = { x: a.x, y: b.y };
+      if (segmentDistance(point, baseEnd, b) <= 7
+          || segmentDistance(point, a, baseEnd) <= 7
+          || segmentDistance(point, topStart, b) <= 7) return true;
+      const box = this.measureLabelBox(chart.ctx, item, a, b);
+      return Boolean(box && point.x >= box.x - 4 && point.x <= box.x + box.width + 4
+        && point.y >= box.y - 4 && point.y <= box.y + box.height + 4);
+    }
     if (item.type === 'rectangle') {
       const left = Math.min(a.x, b.x), right = Math.max(a.x, b.x);
       const top = Math.min(a.y, b.y), bottom = Math.max(a.y, b.y);
@@ -230,6 +275,50 @@ export class DrawingTools {
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       ctx.fillText(item.text, a.x + 5, a.y);
+    } else if (item.type === 'measure') {
+      const guideX0 = a.x, guideX1 = b.x;
+      if (Math.abs(guideX1 - guideX0) > 0.5) {
+        ctx.save();
+        ctx.lineWidth = 1;
+        ctx.globalAlpha = 0.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(guideX0, a.y);
+        ctx.lineTo(guideX1, a.y);
+        ctx.moveTo(guideX0, b.y);
+        ctx.lineTo(guideX1, b.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.moveTo(b.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      const dy = b.y - a.y;
+      if (Math.abs(dy) >= 4) {
+        const dir = dy > 0 ? 1 : -1;
+        const head = Math.min(8, Math.abs(dy) * 0.45);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(b.x - head * 0.65, b.y - dir * head);
+        ctx.lineTo(b.x, b.y);
+        ctx.lineTo(b.x + head * 0.65, b.y - dir * head);
+        ctx.stroke();
+      }
+      const box = this.measureLabelBox(ctx, item, a, b);
+      if (box) {
+        ctx.setLineDash([]);
+        ctx.fillStyle = this.chart.colors.overlay;
+        ctx.fillRect(box.x, box.y, box.width, box.height);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = item.color;
+        ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.width - 1, box.height - 1);
+        ctx.fillStyle = item.color;
+        ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(box.text, box.x + 5, box.y + box.height / 2);
+      }
     } else if (item.type === 'rectangle') {
       const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
       const width = Math.abs(b.x - a.x), height = Math.abs(b.y - a.y);

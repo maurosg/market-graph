@@ -705,19 +705,20 @@ class DrawingPoint(BaseModel):
 
 
 class DrawingObject(LineStylePayload):
-    type: Literal["segment", "horizontal", "rectangle", "text"]
+    type: Literal["measure", "segment", "horizontal", "rectangle", "text"]
     id: PocId
     points: Annotated[list[DrawingPoint], Field(min_length=1, max_length=2)]
     visible: bool = True
     fill: bool = True
     fill_opacity: Annotated[int, Field(ge=0, le=100)] = 20
     extend_right: bool = False
+    show_price_delta: bool = False
     text: Annotated[str, Field(max_length=200)] = ""
     font_size: Annotated[int, Field(ge=10, le=40)] = 14
 
     @model_validator(mode="after")
     def validate_geometry(self):
-        if len(self.points) != (2 if self.type in ("segment", "rectangle") else 1):
+        if len(self.points) != (2 if self.type in ("measure", "segment", "rectangle") else 1):
             raise ValueError("Numero di punti non valido.")
         if self.type == "rectangle":
             self.points.sort(key=lambda point: point.time)

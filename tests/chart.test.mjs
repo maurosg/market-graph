@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
-import { DrawingTools, formatDrawingPrice } from '../frontend/drawingTools.js';
+import { DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
 import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
@@ -648,4 +648,44 @@ test('note alerts start on the next candle, follow the last candle and keep inde
   const styles = resolveLineStyles({ alert_pull_back: { dash: 'dashed' } });
   assert.equal(styles.alert_pull_back.dash, 'dashed');
   assert.equal(styles.alert_breakout.dash, 'dotted');
+});
+
+test('measure tool formats percentage with 1 decimal, optional price delta, two grips and settings', () => {
+  const up = {
+    type: 'measure', id: 'm1', visible: true, color: '#2563eb', width: 1.5, dash: 'solid',
+    show_price_delta: false,
+    points: [{ time: bars[520].time, price: 20 }, { time: bars[550].time, price: 25 }],
+  };
+  assert.equal(formatMeasureLabel(up, 2), '+25,0%');
+  assert.equal(formatMeasureLabel({ ...up, show_price_delta: true }, 2), '+25,0% (+5,00)');
+  const down = { ...up, show_price_delta: true, points: [{ time: bars[520].time, price: 50 }, { time: bars[550].time, price: 45.75 }] };
+  assert.equal(formatMeasureLabel(down, 2), '-8,5% (-4,25)');
+
+  const chart = atLatest();
+  const texts = [];
+  chart.digits = 2;
+  chart.colors = { surface: '#111', label: '#fff', overlay: '#222' };
+  chart.ctx = {
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, rect() {}, clip() {},
+    setLineDash() {}, fillRect() {}, strokeRect() {},
+    measureText: text => ({ width: text.length * 7 }),
+    fillText(text) { texts.push(text); },
+  };
+  let inserted = null;
+  const tools = new DrawingTools(chart, { onSelect() {}, onChange: async () => {}, enabled: () => true });
+  tools.insert('measure', { color: '#2563eb', width: 1.5, dash: 'solid', show_price_delta: false }, points => { inserted = points; });
+  tools.click({ x: chart.xAt(520), y: chart.yAt(20) });
+  assert.equal(inserted, null);
+  tools.drawOverlay(chart.ctx, { x: chart.xAt(550), y: chart.yAt(25) });
+  assert.equal(texts.at(-1), '+25,0%');
+  tools.click({ x: chart.xAt(550), y: chart.yAt(25) });
+  assert.equal(inserted?.length, 2);
+
+  tools.setItems([up]);
+  tools.select('m1');
+  assert.equal(tools.grips(up).length, 2);
+  assert.equal(tools.settings()?.label, 'Configura misura');
+  const [a, b] = tools.handles(up);
+  assert.equal(tools.hit(up, { x: b.x, y: (a.y + b.y) / 2 }), true);
+  assert.equal(tools.hit(up, { x: (a.x + b.x) / 2, y: a.y }), true);
 });

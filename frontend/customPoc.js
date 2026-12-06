@@ -1,13 +1,13 @@
 import { candleTime, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
-import { DRAWING_LABELS, DrawingTools, formatDrawingPrice } from './drawingTools.js';
+import { DRAWING_LABELS, DrawingTools, formatDrawingPrice, formatMeasureLabel } from './drawingTools.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
 const PROFILE_PAGE_DAYS = { H: 14, D: 365, W: 7 * 365 };
 const DRAWING_STYLE = {
   color: '#2563eb', width: 1.5, dash: 'solid', visible: true,
-  fill: true, fill_opacity: 20, extend_right: false, font_size: 14,
+  fill: true, fill_opacity: 20, extend_right: false, show_price_delta: false, font_size: 14,
 };
 const STYLE_STORAGE = 'market-graph.drawing-styles';
 const POC_STYLE = { ...DEFAULT_CUSTOM_POC_OPTIONS, extend_to_latest: false };
@@ -147,7 +147,8 @@ export class CustomPocs {
         ...this.editing, points, color: fields.color.value, visible: fields.visible.checked,
         width: fields.width.valueAsNumber, dash: fields.dash.value,
         fill: fields.fill.checked, fill_opacity: fields.fill_opacity.valueAsNumber,
-        extend_right: fields.extend_right.checked, text, font_size: fields.font_size.valueAsNumber,
+        extend_right: fields.extend_right.checked, show_price_delta: fields.show_price_delta.checked,
+        text, font_size: fields.font_size.valueAsNumber,
       }, true);
     });
     this.drawingForm.elements.extend_right.addEventListener('change', () => {
@@ -211,7 +212,7 @@ export class CustomPocs {
     this.drawings = (drawings ?? [])
       .filter(drawing => drawing?.type === 'custom_poc'
         || (Object.hasOwn(DRAWING_LABELS, drawing?.type) && Array.isArray(drawing.points)
-          && drawing.points.length === (['segment', 'rectangle'].includes(drawing.type) ? 2 : 1)))
+          && drawing.points.length === (['measure', 'segment', 'rectangle'].includes(drawing.type) ? 2 : 1)))
       .map(drawing => ({ ...(drawing.type === 'custom_poc' ? POC_STYLE : DRAWING_STYLE), ...drawing }));
     this.tools.setItems(this.drawings);
     this.refresh();
@@ -383,7 +384,9 @@ export class CustomPocs {
       const isPoc = drawing.type === 'custom_poc';
       label.textContent = [
         isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type],
-        isPoc ? rangeLabel(this.effectiveDrawing(drawing)) : drawing.type === 'text' ? drawing.text : '',
+        isPoc ? rangeLabel(this.effectiveDrawing(drawing))
+          : drawing.type === 'text' ? drawing.text
+            : drawing.type === 'measure' ? formatMeasureLabel(drawing, this.chart.digits) : '',
         isPoc && modes.join(' + '), !drawing.visible && 'Nascosto',
       ].filter(Boolean).join(' · ');
       const select = document.createElement('button');
@@ -437,9 +440,10 @@ export class CustomPocs {
       const fields = this.drawingForm.elements;
       for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size']) fields[key].value = drawing[key];
       fields.text.value = drawing.text ?? '';
-      for (const key of ['visible', 'fill', 'extend_right']) fields[key].checked = drawing[key];
+      for (const key of ['visible', 'fill', 'extend_right', 'show_price_delta']) fields[key].checked = Boolean(drawing[key]);
       this.writeCoordinates(drawing);
       this.drawingForm.querySelector('[data-stroke]').hidden = drawing.type === 'text';
+      this.drawingForm.querySelector('[data-measure]').hidden = drawing.type !== 'measure';
       this.drawingForm.querySelector('[data-rectangle]').hidden = drawing.type !== 'rectangle';
       this.drawingForm.querySelector('[data-text]').hidden = drawing.type !== 'text';
       byId('drawing-save-status').textContent = '';
