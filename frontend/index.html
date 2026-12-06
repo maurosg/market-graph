@@ -160,6 +160,19 @@
       </div>
     </aside>
   </main>
+  <dialog id="journal-image-dialog" class="config-dialog journal-image-dialog" aria-labelledby="journal-image-title">
+    <header class="config-dialog-header">
+      <h2 id="journal-image-title"></h2>
+      <button id="journal-image-close" class="config-close" type="button" aria-label="Chiudi immagine" autofocus>✕</button>
+    </header>
+    <div class="journal-image-body">
+      <img id="journal-image" alt="" hidden>
+      <p id="journal-image-status" role="status" hidden></p>
+    </div>
+    <footer class="journal-image-footer">
+      <button id="journal-image-resize" type="button" aria-label="Ridimensiona immagine con le frecce" title="Trascina per ridimensionare o usa le frecce">↘</button>
+    </footer>
+  </dialog>
   <dialog id="config-dialog" class="config-dialog" aria-labelledby="config-dialog-title">
     <header class="config-dialog-header">
       <h2 id="config-dialog-title">Configurazione linee grafico</h2>

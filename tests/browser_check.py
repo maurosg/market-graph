@@ -166,7 +166,7 @@ with sync_playwright() as pw:
         if journal_blocked:
             route.fulfill(status=401, body='Access session required')
             return
-        route.fulfill(content_type='text/html', body="""<p id="ticker"></p><script>
+        route.fulfill(content_type='text/html', body="""<p id="ticker"></p><button id="open-image">Apri immagine</button><script>
             const host = new URL(document.referrer).origin;
             const symbol = document.getElementById('ticker');
             function select(ticker) {
@@ -174,10 +174,16 @@ with sync_playwright() as pw:
                 parent.postMessage({type:'market-journal:ready', ticker}, host);
             }
             window.addEventListener('message', event => {
-                if (event.origin === host && event.source === parent && event.data.type === 'market-journal:select') {
-                    select(event.data.ticker);
-                }
+                if (event.origin !== host || event.source !== parent) return;
+                if (event.data.type === 'market-journal:select') select(event.data.ticker);
+                if (event.data.type === 'market-journal:image-closed') document.getElementById('open-image').focus();
             });
+            window.openImage = (src, ticker = symbol.textContent) => parent.postMessage({
+                type: 'market-journal:open-image', ticker, image: 'Nota.png', src
+            }, host);
+            document.getElementById('open-image').onclick = () => window.openImage(
+                location.origin + '/api/journal/123/image'
+            );
             window.reportEditor = (open, busy) => parent.postMessage({
                 type: 'market-journal:editor', ticker: symbol.textContent, open, busy
             }, host);
@@ -185,6 +191,12 @@ with sync_playwright() as pw:
             parent.postMessage({type:'market-journal:selection-ready'}, host);
         </script>""")
     page.route('http://127.0.0.1:8093/embed?**', journal)
+    page.route('http://127.0.0.1:8093/api/journal/123/image', lambda route: route.fulfill(
+        content_type='image/png', body=bytes.fromhex(
+            '89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02'
+            '0000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082'
+        )
+    ))
     journal_button = page.get_by_role('button', name='Diario titoli', exact=True)
     journal_panel = page.locator('#journal-panel')
     journal_frame = journal_panel.frame_locator('iframe')
@@ -200,6 +212,48 @@ with sync_playwright() as pw:
     expect(journal_frame.locator('#ticker')).to_have_text('B')
     expect(journal_panel.get_by_role('heading')).to_have_text('Diario titoli · B')
     assert len(journal_requests) == 2, journal_requests
+    assert 'imagePreview=parent' in journal_requests[-1]
+    viewer = page.get_by_role('dialog', name='Nota.png')
+    image_button = journal_frame.get_by_role('button', name='Apri immagine')
+    image_button.evaluate("""() => {
+        openImage('https://example.test/api/journal/123/image');
+        openImage(location.origin + '/api/journal/123/image', 'OTHER');
+    }""")
+    # Process a following valid frame message before checking the two rejected previews.
+    journal_frame.locator('#ticker').evaluate('() => window.reportEditor(true, true)')
+    page.locator('#ticker-list button[data-ticker=A]').click()
+    expect(journal_panel.get_by_role('status')).to_contain_text('Attendi')
+    expect(viewer).to_be_hidden()
+    journal_frame.locator('#ticker').evaluate('() => window.reportEditor(false, false)')
+    image_button.click()
+    expect(viewer.get_by_role('img', name='Nota.png')).to_be_visible()
+    assert viewer.bounding_box()['width'] > journal_panel.bounding_box()['width']
+    assert viewer.bounding_box()['width'] == 800
+    assert viewer.bounding_box()['height'] == 600
+    resize = viewer.get_by_role('button', name='Ridimensiona immagine con le frecce')
+    box = resize.bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 40, y + 30, steps=4)
+    assert page.evaluate("localStorage.getItem('market-graph.journal-image-size')") is None
+    page.mouse.up()
+    assert viewer.bounding_box()['width'] == 880
+    assert viewer.bounding_box()['height'] == 660
+    resize.press('ArrowDown')
+    page.keyboard.press('Escape')
+    expect(viewer).to_be_hidden()
+    expect(image_button).to_be_focused()
+    page.set_viewport_size({'width': 390, 'height': 550})
+    image_button.click()
+    assert viewer.bounding_box()['width'] == 366
+    assert viewer.bounding_box()['height'] == 526
+    viewer.get_by_role('button', name='Chiudi immagine').click()
+    page.set_viewport_size({'width': 1360, 'height': 950})
+    image_button.click()
+    assert viewer.bounding_box()['width'] == 880
+    assert viewer.bounding_box()['height'] == 680
+    page.keyboard.press('Escape')
     journal_frame.locator('#ticker').evaluate('() => window.reportEditor(true, true)')
     page.locator('#ticker-list button[data-ticker=A]').click()
     expect(journal_panel.get_by_role('status')).to_contain_text('Attendi')
@@ -242,6 +296,11 @@ with sync_playwright() as pw:
     page.reload()
     journal_button.click()
     expect(grip).to_have_attribute('aria-valuenow', str(saved_width))
+    image_button.click()
+    expect(viewer.get_by_role('img', name='Nota.png')).to_be_visible()
+    assert viewer.bounding_box()['width'] == 880
+    assert viewer.bounding_box()['height'] == 680
+    page.keyboard.press('Escape')
     journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     page.get_by_role('button', name='Gestisci oggetti').click()

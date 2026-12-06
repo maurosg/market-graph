@@ -1,3 +1,5 @@
+import { setupJournalImage } from './journal-image.js';
+
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 const origin = local ? `http://${location.hostname}:8093` : 'https://market-journal.zsolver.it';
 
@@ -90,6 +92,10 @@ export function setupJournal(onChange) {
   let editorOpen = false;
   let busy = false;
   let timer;
+  const openImage = setupJournalImage(origin, () => {
+    frame?.focus();
+    frame?.contentWindow.postMessage({ type: 'market-journal:image-closed', ticker }, origin);
+  });
 
   function url(path) {
     const target = new URL(path, origin);
@@ -124,7 +130,9 @@ export function setupJournal(onChange) {
     waitForJournal();
     frame = document.createElement('iframe');
     frame.title = 'Diario titoli di ' + ticker;
-    frame.src = url('/embed');
+    const target = url('/embed');
+    target.searchParams.set('imagePreview', 'parent');
+    frame.src = target;
     panel.append(frame);
   }
 
@@ -194,6 +202,7 @@ export function setupJournal(onChange) {
       frame.contentWindow.postMessage({ type: 'market-journal:select', ticker }, origin);
     }
     if (message?.ticker !== ticker) return;
+    if (message.type === 'market-journal:open-image') openImage(message);
     if (message.type === 'market-journal:changed') onChange?.();
     if (message.type === 'market-journal:ready') {
       clearTimeout(timer);

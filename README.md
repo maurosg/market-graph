@@ -213,6 +213,16 @@ oppure usa le frecce quando la maniglia ha il focus. La larghezza viene salvata
 nel browser e riproposta alla riapertura e al ricaricamento. Su schermi piccoli il
 pannello occupa la larghezza disponibile e conserva la preferenza desktop.
 
+Clicca un’immagine del diario per aprirla in una finestra sopra il grafico.
+Trascina l’angolo in basso a destra o usa le frecce sulla maniglia per cambiare
+larghezza e altezza. Il browser riutilizza le dimensioni per le immagini
+successive anche dopo aver ricaricato Graph. Su uno schermo più piccolo la
+finestra si adatta allo spazio disponibile. Chiudi con Esc o con la X.
+
+Graph richiede le anteprime con `imagePreview=parent` su `/embed`. Accetta il
+messaggio `market-journal:open-image` dal frame Journal del ticker corrente.
+Gli allegati salvati sono letti dall’origine Journal.
+
 Graph incorpora `/embed` di Market Journal. In locale il Journal è sulla porta
 8093 dello stack Market. Per la produzione, vedi la
 [configurazione di Cloudflare Access in Market Journal](https://github.com/maurosg/market-journal/blob/main/README.md#shared-cloudflare-access-with-dashboard-and-graph).
