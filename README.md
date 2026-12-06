@@ -29,7 +29,7 @@ Verifica via HTTPS la pagina, la lista ticker e una serie H/D/W dopo l’accesso
 
 ## Filtri della watchlist
 
-**Broker** è sotto **Stato** ed è disponibile per **Acquistato** e **Da vendere**.
+**Broker** compare sotto **Stato** solo per **Acquistato** e **Da vendere**.
 Quando lo stato ha **Allarmi** abilitato in Market Config, il filtro **Allarmi**
 offre **Tutti**, **Con allarmi** e **Con allarmi attivi**. **Con allarmi** richiede
 una soglia positiva Breakout o Pullback nell’ultima nota del ticker. **Con allarmi

@@ -412,7 +412,9 @@ function normalizeWatchlistFilters({ status, broker, alert }) {
 function displayWatchlistFilters({ status, broker, alert }) {
   statusFilter.value = status;
   brokerFilter.value = broker;
-  brokerFilter.disabled = statusFilter.disabled || !BROKER_STATUSES.has(status.toLowerCase());
+  const brokerAvailable = BROKER_STATUSES.has(status.toLowerCase());
+  brokerFilter.disabled = statusFilter.disabled || !brokerAvailable;
+  byId('broker-filter-field').hidden = !brokerAvailable;
   alertFilter.value = alert;
   alertFilter.disabled = statusFilter.disabled || !alertStatuses.has(status);
   byId('alert-filter-field').hidden = !alertStatuses.has(status);

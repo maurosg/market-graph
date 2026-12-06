@@ -117,9 +117,11 @@ with sync_playwright() as pw:
     expect(page.locator('#ticker-list button')).to_have_count(1)
     status_filter.select_option('Da vendere')
     expect(broker_filter).to_be_enabled()
+    expect(broker_filter).to_be_visible()
+    assert broker_filter.bounding_box()['y'] > status_filter.bounding_box()['y']
     expect(page.locator('#ticker-list [data-ticker=F]')).to_be_visible()
     status_filter.select_option('Attenzione')
-    expect(broker_filter).to_be_disabled()
+    expect(broker_filter).to_be_hidden()
     expect(broker_filter).to_have_value('__all__')
     expect(page.locator('#ticker-list button')).to_have_count(3)
     expect(alert_filter).to_be_visible()
@@ -143,9 +145,10 @@ with sync_playwright() as pw:
     expect(page.locator('#ticker-status')).to_be_empty()
     status_filter.select_option('__all__')
     expect(alert_filter).to_be_hidden()
-    expect(broker_filter).to_be_disabled()
+    expect(broker_filter).to_be_hidden()
     status_filter.select_option('Acquistato')
     expect(broker_filter).to_be_enabled()
+    expect(broker_filter).to_be_visible()
     expect(page.locator('#ticker-list button')).to_have_count(2)
     journal_requests = []
     journal_blocked = True
