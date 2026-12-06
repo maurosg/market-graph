@@ -28,6 +28,9 @@
       <button id="journal-toggle" class="icon-toggle" type="button" aria-label="Diario titoli" title="Diario titoli" aria-expanded="false" aria-controls="journal-panel" disabled>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
       </button>
+      <button id="ticker-info-toggle" class="icon-toggle" type="button" aria-label="Informazioni titolo" title="Informazioni titolo" aria-expanded="false" aria-controls="ticker-info-panel" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/></svg>
+      </button>
       <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Attiva tema notte" title="Attiva tema notte">
         <svg class="moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20.8 14A9 9 0 0 1 10 3.2 9 9 0 1 0 20.8 14Z"/></svg>
         <svg class="sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
@@ -145,20 +148,36 @@
       <div class="watchlist-prices"><span id="watchlist-price-status" role="status"></span><button id="retry-ticker-prices" type="button" hidden>Riprova</button></div>
       <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
     </aside>
-    <aside id="journal-panel" class="journal-panel" aria-labelledby="journal-heading" hidden>
-      <div id="journal-resize" class="journal-resize" role="separator" aria-label="Larghezza Diario titoli"
-        aria-controls="journal-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
-        title="Ridimensiona Diario titoli"></div>
-      <header>
-        <h2 id="journal-heading">Diario titoli</h2>
-        <button id="journal-close" type="button" aria-label="Chiudi Diario titoli" title="Chiudi Diario titoli">✕</button>
-      </header>
-      <div class="journal-feedback">
-        <p id="journal-status" role="status" hidden></p>
-        <a id="journal-sign-in" target="_blank" rel="noopener" hidden>Accedi a Diario titoli</a>
-        <button id="journal-retry" type="button" hidden>Riprova</button>
-      </div>
-    </aside>
+    <div class="side-panels">
+      <aside id="journal-panel" class="side-panel" aria-labelledby="journal-heading" hidden>
+        <div id="journal-resize" class="side-panel-resize" role="separator" aria-label="Larghezza Diario titoli"
+          aria-controls="journal-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
+          title="Ridimensiona Diario titoli"></div>
+        <header>
+          <h2 id="journal-heading">Diario titoli</h2>
+          <button id="journal-close" type="button" aria-label="Chiudi Diario titoli" title="Chiudi Diario titoli">✕</button>
+        </header>
+        <div class="side-panel-feedback">
+          <p id="journal-status" role="status" hidden></p>
+          <a id="journal-sign-in" target="_blank" rel="noopener" hidden>Accedi a Diario titoli</a>
+          <button id="journal-retry" type="button" hidden>Riprova</button>
+        </div>
+      </aside>
+      <aside id="ticker-info-panel" class="side-panel" aria-labelledby="ticker-info-heading" hidden>
+        <div class="side-panel-resize" role="separator" aria-label="Larghezza Informazioni titolo"
+          aria-controls="ticker-info-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
+          title="Ridimensiona Informazioni titolo"></div>
+        <header>
+          <h2 id="ticker-info-heading">Informazioni titolo</h2>
+          <button id="ticker-info-close" type="button" aria-label="Chiudi Informazioni titolo" title="Chiudi Informazioni titolo">✕</button>
+        </header>
+        <div class="side-panel-feedback">
+          <p id="ticker-info-status" role="status" hidden></p>
+          <a id="ticker-info-sign-in" target="_blank" rel="noopener" hidden>Accedi a Market Ticker</a>
+          <button id="ticker-info-retry" type="button" hidden>Riprova</button>
+        </div>
+      </aside>
+    </div>
   </main>
   <dialog id="journal-image-dialog" class="config-dialog journal-image-dialog" aria-labelledby="journal-image-title">
     <header class="config-dialog-header">

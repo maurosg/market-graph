@@ -1,0 +1,101 @@
+import { setupPanelWidth } from './panel-width.js';
+
+const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+const origin = local ? `http://${location.hostname}:8094` : 'https://market-ticker.zsolver.it';
+
+/** Show the Market Ticker detail for the selected chart symbol. */
+export function setupTickerPanel() {
+  const button = document.getElementById('ticker-info-toggle');
+  const panel = document.getElementById('ticker-info-panel');
+  const heading = document.getElementById('ticker-info-heading');
+  const close = document.getElementById('ticker-info-close');
+  const status = document.getElementById('ticker-info-status');
+  const retry = document.getElementById('ticker-info-retry');
+  const signIn = document.getElementById('ticker-info-sign-in');
+  const applyWidth = setupPanelWidth(panel, 'market-graph.ticker-info-width');
+  let ticker = '';
+  let frame;
+  let ready = false;
+  let timer;
+
+  function clearFrame() {
+    clearTimeout(timer);
+    frame?.remove();
+    frame = undefined;
+    ready = false;
+  }
+
+  function showStatus(message, failed = false) {
+    status.textContent = message;
+    status.hidden = !message;
+    retry.hidden = !failed;
+    signIn.hidden = !failed;
+  }
+
+  function mount() {
+    clearFrame();
+    showStatus('Caricamento informazioni titolo…');
+    timer = setTimeout(() => showStatus('Market Ticker non risponde.', true), 4500);
+    frame = document.createElement('iframe');
+    frame.title = heading.textContent;
+    frame.src = origin + '/embed?' + new URLSearchParams({ ticker, mode: 'info' });
+    panel.append(frame);
+  }
+
+  function updatePanel() {
+    heading.textContent = ticker ? 'Informazioni titolo · ' + ticker : 'Informazioni titolo';
+    if (!ticker) {
+      clearFrame();
+      showStatus('Seleziona un ticker per vedere le informazioni.');
+      return;
+    }
+    signIn.href = origin + '/?' + new URLSearchParams({ ticker });
+    if (!ready) {
+      mount();
+      return;
+    }
+    frame.title = heading.textContent;
+    frame.contentWindow.postMessage({ type: 'market-ticker:select', ticker }, origin);
+  }
+
+  function toggle() {
+    if (!panel.hidden) {
+      clearFrame();
+      panel.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      button.disabled = !ticker;
+      if (ticker) button.focus();
+      return;
+    }
+    if (!ticker) return;
+    panel.hidden = false;
+    applyWidth();
+    button.setAttribute('aria-expanded', 'true');
+    updatePanel();
+    close.focus();
+  }
+
+  window.addEventListener('message', event => {
+    if (!frame || event.origin !== origin || event.source !== frame.contentWindow) return;
+    if (event.data?.type !== 'market-ticker:selection-ready') return;
+    ready = true;
+    clearTimeout(timer);
+    showStatus('');
+  });
+
+  button.addEventListener('click', toggle);
+  close.addEventListener('click', toggle);
+  retry.addEventListener('click', mount);
+  panel.addEventListener('keydown', event => {
+    if (!event.defaultPrevented && event.key === 'Escape') toggle();
+  });
+
+  return {
+    select(symbol = '') {
+      button.disabled = !symbol && panel.hidden;
+      if (symbol === ticker) return;
+      ticker = symbol;
+      if (!panel.hidden) updatePanel();
+    },
+  };
+}

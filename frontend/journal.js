@@ -1,86 +1,15 @@
+import { setupPanelWidth } from './panel-width.js';
 import { setupJournalImage } from './journal-image.js';
 
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 const origin = local ? `http://${location.hostname}:8093` : 'https://market-journal.zsolver.it';
 
 const normalizeTicker = ticker => ticker?.trim().toUpperCase() ?? '';
-const widthKey = 'market-graph.journal-width';
-
-function setupPanelWidth(panel) {
-  const grip = document.getElementById('journal-resize');
-  const workspace = panel.parentElement;
-  const wide = matchMedia('(min-width: 701px)');
-  const minWidth = 330;
-  const maxWidth = () => Math.floor(workspace.clientWidth / 2);
-  let savedWidth;
-  let drag;
-
-  try {
-    const width = Number(localStorage.getItem(widthKey));
-    if (Number.isFinite(width) && width > 0) savedWidth = width;
-  } catch {
-    // The panel remains resizable when storage is unavailable.
-  }
-
-  function apply(width = savedWidth) {
-    if (panel.hidden || !wide.matches) return;
-    if (width === undefined) {
-      workspace.style.removeProperty('--journal-width');
-    } else {
-      const clamped = Math.round(Math.max(minWidth, Math.min(maxWidth(), width)));
-      workspace.style.setProperty('--journal-width', clamped + 'px');
-    }
-    const currentWidth = panel.offsetWidth;
-    grip.setAttribute('aria-valuemin', String(minWidth));
-    grip.setAttribute('aria-valuemax', String(maxWidth()));
-    grip.setAttribute('aria-valuenow', String(currentWidth));
-    grip.setAttribute('aria-valuetext', currentWidth + ' pixel');
-  }
-
-  function save() {
-    savedWidth = panel.offsetWidth;
-    try { localStorage.setItem(widthKey, String(savedWidth)); } catch {}
-  }
-
-  grip.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || drag) return;
-    grip.focus();
-    grip.setPointerCapture(event.pointerId);
-    drag = { id: event.pointerId, x: event.clientX, width: panel.offsetWidth };
-    panel.classList.add('is-resizing');
-    event.preventDefault();
-  });
-  grip.addEventListener('pointermove', event => {
-    if (drag?.id === event.pointerId) apply(drag.width + drag.x - event.clientX);
-  });
-  function endDrag(event) {
-    if (drag?.id !== event.pointerId) return;
-    const startWidth = drag.width;
-    drag = undefined;
-    panel.classList.remove('is-resizing');
-    if (event.type === 'pointerup' && wide.matches && panel.offsetWidth !== startWidth) save();
-    apply();
-  }
-  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-    grip.addEventListener(type, endDrag);
-  }
-  grip.addEventListener('keydown', event => {
-    const width = panel.offsetWidth;
-    const targets = { ArrowLeft: width + 20, ArrowRight: width - 20, Home: minWidth, End: maxWidth() };
-    if (!Object.hasOwn(targets, event.key)) return;
-    event.preventDefault();
-    apply(targets[event.key]);
-    if (panel.offsetWidth !== width) save();
-  });
-  window.addEventListener('resize', () => apply());
-  return apply;
-}
-
 /** Keep the embedded Journal in sync with the chart's ticker while it is open. */
 export function setupJournal(onChange) {
   const button = document.getElementById('journal-toggle');
   const panel = document.getElementById('journal-panel');
-  const applyWidth = setupPanelWidth(panel);
+  const applyWidth = setupPanelWidth(panel, 'market-graph.journal-width');
   const heading = document.getElementById('journal-heading');
   const close = document.getElementById('journal-close');
   const status = document.getElementById('journal-status');

@@ -5,6 +5,7 @@ import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
 import { matchTickerAlerts, WatchlistPrices } from './watchlist.js';
 import { setupJournal } from './journal.js';
+import { setupTickerPanel } from './ticker-panel.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
@@ -92,6 +93,8 @@ const journal = setupJournal(() => {
   positionLevels.load();
   refreshWatchlistAlerts();
 });
+
+const tickerPanel = setupTickerPanel();
 
 function remember() {
   try {
@@ -323,6 +326,7 @@ async function selectSeries(anchor = null) {
   const { signal } = loadController;
   const item = selected;
   journal.select(item?.ticker);
+  tickerPanel.select(item?.ticker);
   positionLevels.select(item);
   customPocs.setContext(item, timeframe);
   loadChartConfig(item);

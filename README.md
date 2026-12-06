@@ -226,3 +226,17 @@ Gli allegati salvati sono letti dall’origine Journal.
 Graph incorpora `/embed` di Market Journal. In locale il Journal è sulla porta
 8093 dello stack Market. Per la produzione, vedi la
 [configurazione di Cloudflare Access in Market Journal](https://github.com/maurosg/market-journal/blob/main/README.md#shared-cloudflare-access-with-dashboard-and-graph).
+
+## Informazioni titolo
+
+Il pulsante **Informazioni titolo** accanto a **Diario titoli** apre la scheda
+del ticker selezionato. Mostra gli stessi campi di **Ticker master** nella
+Dashboard in sola lettura e segue la selezione nella watchlist. I due pannelli
+possono restare aperti insieme. Su desktop trascina il bordo sinistro o usa le
+frecce sulla maniglia per cambiare la larghezza della scheda. Graph la salva nel
+browser (`market-graph.ticker-info-width`) e la ripropone anche al ricaricamento.
+Su schermi piccoli il pannello usa la larghezza disponibile.
+
+Graph incorpora `/embed?ticker=…&mode=info` dell’app Market Ticker, sulla porta
+locale 8094. In produzione, Market Ticker deve consentire l’origine Graph per
+`/embed`. Se la sessione non è attiva, usa **Accedi a Market Ticker** e **Riprova**.

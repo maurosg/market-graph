@@ -266,6 +266,67 @@ with sync_playwright() as pw:
     page.once('dialog', lambda dialog: dialog.accept())
     page.locator('#ticker-list button[data-ticker=A]').click()
     expect(journal_frame.locator('#ticker')).to_have_text('A')
+
+    ticker_requests = []
+    ticker_blocked = True
+
+    def ticker_info(route):
+        ticker_requests.append(route.request.url)
+        if ticker_blocked:
+            route.fulfill(status=401, body='Access session required')
+            return
+        route.fulfill(content_type='text/html', body="""<p id="ticker"></p><script>
+            const host = new URL(document.referrer).origin;
+            const symbol = document.getElementById('ticker');
+            symbol.textContent = new URLSearchParams(location.search).get('ticker');
+            window.addEventListener('message', event => {
+                if (event.origin !== host || event.source !== parent) return;
+                if (event.data.type === 'market-ticker:select') symbol.textContent = event.data.ticker;
+            });
+            parent.postMessage({type:'market-ticker:selection-ready'}, host);
+        </script>""")
+
+    page.route('http://127.0.0.1:8094/embed?**', ticker_info)
+    ticker_button = page.get_by_role('button', name='Informazioni titolo', exact=True)
+    ticker_panel = page.locator('#ticker-info-panel')
+    ticker_frame = ticker_panel.frame_locator('iframe')
+    ticker_grip = ticker_panel.get_by_role('separator')
+    expect(ticker_panel).to_be_hidden()
+    assert ticker_requests == []
+    ticker_button.click()
+    expect(ticker_panel.get_by_role('heading')).to_have_text('Informazioni titolo · A')
+    expect(ticker_panel.get_by_role('link', name='Accedi a Market Ticker')).to_have_attribute(
+        'href', 'http://127.0.0.1:8094/?ticker=A'
+    )
+    ticker_blocked = False
+    ticker_panel.get_by_role('button', name='Riprova').click()
+    expect(ticker_frame.locator('#ticker')).to_have_text('A')
+    expect(ticker_panel.get_by_role('status')).to_be_hidden()
+    assert all('mode=info' in url for url in ticker_requests)
+    expect(journal_panel).to_be_visible()
+    page.locator('#ticker-list button[data-ticker=B]').click()
+    expect(ticker_frame.locator('#ticker')).to_have_text('B')
+    expect(journal_frame.locator('#ticker')).to_have_text('B')
+    assert len(ticker_requests) == 2, ticker_requests
+    page.locator('#ticker-list button[data-ticker=A]').click()
+    expect(ticker_frame.locator('#ticker')).to_have_text('A')
+
+    initial_ticker_width = ticker_panel.evaluate('(panel) => panel.offsetWidth')
+    box = ticker_grip.bounding_box()
+    x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x - 60, y, steps=3)
+    page.mouse.up()
+    ticker_grip.press('ArrowLeft')
+    saved_ticker_width = initial_ticker_width + 80
+    expect(ticker_grip).to_have_attribute('aria-valuenow', str(saved_ticker_width))
+    assert page.evaluate("localStorage.getItem('market-graph.ticker-info-width')") == str(saved_ticker_width)
+    assert page.evaluate("localStorage.getItem('market-graph.journal-width')") is None
+    ticker_grip.press('Escape')
+    expect(ticker_panel).to_be_hidden()
+    expect(ticker_button).to_be_focused()
+
     grip = page.get_by_role('separator', name='Larghezza Diario titoli')
     initial_width = journal_panel.evaluate('(panel) => panel.offsetWidth')
     box = grip.bounding_box()
@@ -296,6 +357,14 @@ with sync_playwright() as pw:
     page.reload()
     journal_button.click()
     expect(grip).to_have_attribute('aria-valuenow', str(saved_width))
+    ticker_button.click()
+    expect(ticker_grip).to_have_attribute('aria-valuenow', str(saved_ticker_width))
+    page.set_viewport_size({'width': 390, 'height': 850})
+    assert ticker_panel.bounding_box()['width'] == 380
+    expect(ticker_grip).to_be_hidden()
+    page.set_viewport_size({'width': 1360, 'height': 950})
+    expect(ticker_grip).to_have_attribute('aria-valuenow', str(saved_ticker_width))
+    ticker_panel.get_by_role('button', name='Chiudi Informazioni titolo').click()
     image_button.click()
     expect(viewer.get_by_role('img', name='Nota.png')).to_be_visible()
     assert viewer.bounding_box()['width'] == 880
@@ -561,4 +630,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, Journal resize and persistence, mobile.')
+print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, Journal and ticker panel resize and persistence, mobile.')
