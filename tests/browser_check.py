@@ -44,13 +44,17 @@ with sync_playwright() as pw:
     def api(route):
         path = route.request.url
         if '/api/tickers' in path:
-            payload = {'statuses': ['Acquistato', 'Da vendere', 'Attenzione'], 'alert_statuses': ['Attenzione'], 'tickers': [
+            payload = {'statuses': ['Acquistato', 'Da vendere', 'Attenzione', 'In osservazione'],
+                       'portfolio_statuses': ['Acquistato', 'Da vendere', 'In osservazione'],
+                       'alert_statuses': ['Attenzione'], 'tickers': [
                 {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR']},
                 {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa']},
                 {'ticker': 'C', 'currency': 'USD', 'status': 'Attenzione'},
                 {'ticker': 'D', 'currency': 'USD', 'status': 'Attenzione'},
                 {'ticker': 'E', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR']}]}
+                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR']},
+                {'ticker': 'G', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa']},
+                {'ticker': 'H', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR']}]}
         elif '/api/ticker-alerts' in path:
             alert_calls.append(route.request.post_data_json)
             if alert_unavailable:
@@ -120,6 +124,11 @@ with sync_playwright() as pw:
     expect(broker_filter).to_be_visible()
     assert broker_filter.bounding_box()['y'] > status_filter.bounding_box()['y']
     expect(page.locator('#ticker-list [data-ticker=F]')).to_be_visible()
+    status_filter.select_option('In osservazione')
+    expect(broker_filter).to_be_visible()
+    broker_filter.select_option('Directa')
+    expect(page.locator('#ticker-list [data-ticker=G]')).to_be_visible()
+    expect(page.locator('#ticker-list button')).to_have_count(1)
     status_filter.select_option('Attenzione')
     expect(broker_filter).to_be_hidden()
     expect(broker_filter).to_have_value('__all__')

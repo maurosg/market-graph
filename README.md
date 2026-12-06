@@ -29,7 +29,10 @@ Verifica via HTTPS la pagina, la lista ticker e una serie H/D/W dopo l’accesso
 
 ## Filtri della watchlist
 
-**Broker** compare sotto **Stato** solo per **Acquistato** e **Da vendere**.
+**Broker** compare sotto **Stato** quando lo stato selezionato ha **In portafoglio**
+attivo in Market Config. Il valore iniziale è attivo per **Acquistato** e
+**Da vendere**. Scegliendo uno stato con la spunta disattivata si azzera anche
+il filtro broker.
 Quando lo stato ha **Allarmi** abilitato in Market Config, il filtro **Allarmi**
 offre **Tutti**, **Con allarmi** e **Con allarmi attivi**. **Con allarmi** richiede
 una soglia positiva Breakout o Pullback nell’ultima nota del ticker. **Con allarmi
@@ -37,7 +40,7 @@ attivi** richiede anche un massimo successivo sopra il Breakout o un minimo
 successivo sotto il Pullback. Basta un superamento nello storico, anche se il
 prezzo è già rientrato. L’intervallo H/D/W del grafico è indipendente dal filtro.
 
-`GET /api/tickers` include `alert_statuses`. L’app chiede a Journal i risultati
+`GET /api/tickers` include `portfolio_statuses` e `alert_statuses`. L’app chiede a Journal i risultati
 per i soli ticker da filtrare, tramite `POST /api/ticker-alerts` in blocchi da
 250. Aggiorna i risultati ogni minuto a pagina visibile e dopo una modifica
 della nota nel diario incorporato. Se il filtro è temporaneamente indisponibile,
@@ -211,6 +214,5 @@ nel browser e riproposta alla riapertura e al ricaricamento. Su schermi piccoli 
 pannello occupa la larghezza disponibile e conserva la preferenza desktop.
 
 Graph incorpora `/embed` di Market Journal. In locale il Journal è sulla porta
-8093 dello stack Market. In produzione, configura l’accesso condiviso con
-Dashboard e Journal come descritto nel documento **Routing delle applicazioni
-Market**, sezione **Accesso condiviso a Graph, Dashboard e Journal**.
+8093 dello stack Market. Per la produzione, vedi la
+[configurazione di Cloudflare Access in Market Journal](https://github.com/maurosg/market-journal/blob/main/README.md#shared-cloudflare-access-with-dashboard-and-graph).

@@ -143,6 +143,7 @@ async def tickers(request: Request):
         })
     return {
         "statuses": states + sorted(extra_states, key=str.casefold),
+        "portfolio_statuses": [state for state in states if definitions[state].get("in_portfolio") is True],
         "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
         "tickers": items,
     }

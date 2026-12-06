@@ -29,7 +29,6 @@ const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
 const ALL_BROKERS = '__all__';
 const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
-const BROKER_STATUSES = new Set(['acquistato', 'da vendere']);
 
 const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
 
@@ -43,6 +42,7 @@ let timeframe = ['H', 'D', 'W'].includes(saved.timeframe) ? saved.timeframe : 'D
 let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
+let portfolioStatuses = new Set();
 let appliedFilters = { status: ALL_STATUSES, broker: ALL_BROKERS, alert: 'all' };
 let filterRequest;
 let failedFilter;
@@ -403,7 +403,7 @@ async function loadOlder(retry = false) {
 function normalizeWatchlistFilters({ status, broker, alert }) {
   return {
     status,
-    broker: BROKER_STATUSES.has(status.toLowerCase()) && BROKER_OPTIONS.includes(broker)
+    broker: portfolioStatuses.has(status) && BROKER_OPTIONS.includes(broker)
       ? broker : ALL_BROKERS,
     alert: alertStatuses.has(status) && ['configured', 'active'].includes(alert) ? alert : 'all',
   };
@@ -412,7 +412,7 @@ function normalizeWatchlistFilters({ status, broker, alert }) {
 function displayWatchlistFilters({ status, broker, alert }) {
   statusFilter.value = status;
   brokerFilter.value = broker;
-  const brokerAvailable = BROKER_STATUSES.has(status.toLowerCase());
+  const brokerAvailable = portfolioStatuses.has(status);
   brokerFilter.disabled = statusFilter.disabled || !brokerAvailable;
   byId('broker-filter-field').hidden = !brokerAvailable;
   alertFilter.value = alert;
@@ -516,6 +516,7 @@ async function loadTickers() {
     tickers = payload.tickers.sort((a, b) => collator.compare(a.ticker, b.ticker));
     const statuses = [...payload.statuses];
     alertStatuses = new Set(payload.alert_statuses ?? []);
+    portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
     const populated = new Set(tickers.map(item => item.status));
     if (populated.has('')) statuses.push('');
     statusFilter.replaceChildren(

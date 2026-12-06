@@ -192,7 +192,10 @@ class WatchlistTest(GraphTestCase):
                 })
             if request.url.path == '/config/note':
                 return httpx.Response(200, json={'payload': {'note_statuses': {
-                    'Acquistato': {'order': 1}, 'Attenzione': {'order': 2, 'alerts_enabled': True},
+                    'Acquistato': {'order': 1, 'in_portfolio': False},
+                    'Attenzione': {'order': 2, 'alerts_enabled': True},
+                    'Da vendere': {'order': 3, 'in_portfolio': True},
+                    'In osservazione': {'order': 4, 'in_portfolio': True},
                 }}})
             if request.url.path == '/long-positions':
                 return httpx.Response(200, json={
@@ -212,6 +215,7 @@ class WatchlistTest(GraphTestCase):
                 client.portal.call(mock.aclose)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['alert_statuses'], ['Attenzione'])
+        self.assertEqual(response.json()['portfolio_statuses'], ['Da vendere', 'In osservazione'])
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
