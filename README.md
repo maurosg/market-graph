@@ -240,3 +240,12 @@ Su schermi piccoli il pannello usa la larghezza disponibile.
 Graph incorpora `/embed?ticker=…&mode=info` dell’app Market Ticker, sulla porta
 locale 8094. In produzione, Market Ticker deve consentire l’origine Graph per
 `/embed`. Se la sessione non è attiva, usa **Accedi a Market Ticker** e **Riprova**.
+
+Accanto a **Ricarica ticker**, **Aggiorna dati storici** rigenera lo storico
+Yahoo H, D e W del ticker selezionato. D e W partono dalla data di inizio storico
+del titolo. H usa la finestra recente disponibile dalla fonte. Market Jobs
+esegue l’importazione e il ricalcolo POC e POCH in coda, con avanzamento nel
+pannello. Al completamento Graph invalida la cache delle candele H/D/W e dei
+profili del ticker e ricarica il grafico se il ticker è ancora selezionato.
+Puoi cambiare ticker o chiudere il pannello durante l’elaborazione. Il frame
+rimane attivo nella stessa pagina per seguire il job.

@@ -4,7 +4,7 @@ const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 const origin = local ? `http://${location.hostname}:8094` : 'https://market-ticker.zsolver.it';
 
 /** Show the Market Ticker detail for the selected chart symbol. */
-export function setupTickerPanel() {
+export function setupTickerPanel(onHistoryUpdated) {
   const button = document.getElementById('ticker-info-toggle');
   const panel = document.getElementById('ticker-info-panel');
   const heading = document.getElementById('ticker-info-heading');
@@ -45,7 +45,7 @@ export function setupTickerPanel() {
   function updatePanel() {
     heading.textContent = ticker ? 'Informazioni titolo · ' + ticker : 'Informazioni titolo';
     if (!ticker) {
-      clearFrame();
+      if (frame) frame.hidden = true;
       showStatus('Seleziona un ticker per vedere le informazioni.');
       return;
     }
@@ -54,13 +54,15 @@ export function setupTickerPanel() {
       mount();
       return;
     }
+    frame.hidden = false;
+    showStatus('');
     frame.title = heading.textContent;
     frame.contentWindow.postMessage({ type: 'market-ticker:select', ticker }, origin);
   }
 
   function toggle() {
     if (!panel.hidden) {
-      clearFrame();
+      if (!ready) clearFrame();
       panel.hidden = true;
       button.setAttribute('aria-expanded', 'false');
       button.disabled = !ticker;
@@ -77,10 +79,16 @@ export function setupTickerPanel() {
 
   window.addEventListener('message', event => {
     if (!frame || event.origin !== origin || event.source !== frame.contentWindow) return;
-    if (event.data?.type !== 'market-ticker:selection-ready') return;
-    ready = true;
-    clearTimeout(timer);
-    showStatus('');
+    const message = event.data;
+    if (message?.type === 'market-ticker:selection-ready') {
+      ready = true;
+      clearTimeout(timer);
+      if (ticker) showStatus('');
+    }
+    if (message?.type === 'market-ticker:history-updated' &&
+        typeof message.ticker === 'string' && message.ticker.length <= 128) {
+      onHistoryUpdated(message.ticker);
+    }
   });
 
   button.addEventListener('click', toggle);

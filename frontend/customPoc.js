@@ -183,12 +183,12 @@ export class CustomPocs {
     });
   }
 
-  setContext(item, timeframe) {
+  setContext(item, timeframe, refreshHistory = false) {
     this.stopSelection();
     this.latestRequest?.abort();
     this.latestRequest = null;
     this.latestFailed = false;
-    if (this.item?.ticker !== item?.ticker || this.timeframe !== timeframe) {
+    if (refreshHistory || this.item?.ticker !== item?.ticker || this.timeframe !== timeframe) {
       for (const result of this.results.values()) result.controller.abort();
       this.results.clear();
     }

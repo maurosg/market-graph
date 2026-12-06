@@ -29,6 +29,7 @@ with sync_playwright() as pw:
     active_alerts = ['C']
     alert_unavailable = False
     last_candle = 31
+    candle_requests = []
     custom_poc = {
         'id': 'e3729bba-da7a-4bdb-b7a3-4fcee7f70946', 'type': 'custom_poc',
         'timeframe': 'D', 'start': '2026-10-10', 'end': '2026-10-20',
@@ -66,6 +67,7 @@ with sync_playwright() as pw:
                 route.fulfill(status=503, body='unavailable'); return
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
         elif '/api/candles' in path:
+            candle_requests.append(path)
             days = [f'2026-10-{d:02}' for d in range(1, 32) if d != 22]
             if last_candle == 32:
                 days.append('2026-11-01')
@@ -283,6 +285,7 @@ with sync_playwright() as pw:
                 if (event.origin !== host || event.source !== parent) return;
                 if (event.data.type === 'market-ticker:select') symbol.textContent = event.data.ticker;
             });
+            window.historyUpdated = ticker => parent.postMessage({type:'market-ticker:history-updated', ticker}, host);
             parent.postMessage({type:'market-ticker:selection-ready'}, host);
         </script>""")
 
@@ -310,6 +313,34 @@ with sync_playwright() as pw:
     assert len(ticker_requests) == 2, ticker_requests
     page.locator('#ticker-list button[data-ticker=A]').click()
     expect(ticker_frame.locator('#ticker')).to_have_text('A')
+
+    # Prime all intervals and the profile, then refresh while the panel is closed.
+    for interval in ('H', 'W', 'D'):
+        page.locator(f'[data-timeframe={interval}]').click()
+        expect(page.locator('#chart-message')).to_be_hidden()
+    page.locator('#toggle-poc-all').click()
+    expect(page.locator('#toggle-poc-all')).to_have_attribute('aria-pressed', 'true')
+    page.wait_for_function("() => document.querySelector('#toggle-poc-all').disabled === false")
+    ticker_frame.locator('#ticker').evaluate("() => window.historyUpdated('B')")
+    with page.expect_response('**/api/candles?ticker=A&timeframe=D&*'), \
+         page.expect_response('**/api/volume-profile?ticker=A*'):
+        ticker_button.click()
+        expect(ticker_panel).to_be_hidden()
+        page.evaluate("window.postMessage({type:'market-ticker:history-updated',ticker:'A'}, '*')")
+        ticker_frame.locator('#ticker').evaluate("() => window.historyUpdated('A')")
+    expect(page.locator('#chart-message')).to_be_hidden()
+    for interval in ('H', 'W'):
+        with page.expect_response(f'**/api/candles?ticker=A&timeframe={interval}&*'):
+            page.locator(f'[data-timeframe={interval}]').click()
+        expect(page.locator('#chart-message')).to_be_hidden()
+    candles_before = len(candle_requests)
+    page.locator('[data-timeframe=D]').click()
+    expect(page.locator('#chart-message')).to_be_hidden()
+    assert len(candle_requests) == candles_before
+    page.locator('#toggle-poc-all').click()
+    expect(page.locator('#toggle-poc-all')).to_have_attribute('aria-pressed', 'false')
+    ticker_button.click()
+    assert len(ticker_requests) == 2, ticker_requests
 
     initial_ticker_width = ticker_panel.evaluate('(panel) => panel.offsetWidth')
     box = ticker_grip.bounding_box()

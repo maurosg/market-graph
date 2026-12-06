@@ -94,7 +94,7 @@ const journal = setupJournal(() => {
   refreshWatchlistAlerts();
 });
 
-const tickerPanel = setupTickerPanel();
+const tickerPanel = setupTickerPanel(refreshImportedHistory);
 
 function remember() {
   try {
@@ -216,8 +216,9 @@ function syncPocButtons() {
   pocHighButton.setAttribute('aria-label', (highOn ? 'Disattiva' : 'Attiva') + ' Volume Profile e POC dal massimo ad oggi');
 }
 
-async function ensureVolumeProfile(item, signal) {
+async function ensureVolumeProfile(item) {
   if (!item) return;
+  const signal = loadController?.signal;
   const cached = profileCache.get(item.ticker);
   if (cached && Date.now() - cached.loadedAt <= CACHE_AGE) {
     chart.setVolumeProfile(cached.data, chartConfig.options);
@@ -251,7 +252,7 @@ function applyChartConfig(remote) {
 async function loadChartConfig(item, retry = false) {
   if (!retry && item && loadedConfigTicker === item.ticker) {
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
-      ensureVolumeProfile(item, configController?.signal);
+      ensureVolumeProfile(item);
     }
     return;
   }
@@ -271,7 +272,7 @@ async function loadChartConfig(item, retry = false) {
     loadedConfigTicker = item.ticker;
     applyChartConfig(remote);
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
-      await ensureVolumeProfile(item, controller.signal);
+      await ensureVolumeProfile(item);
     }
   } catch {
     if (!controller.signal.aborted) customPocs.setConfig(null, true);
@@ -312,14 +313,22 @@ async function togglePoc(key) {
   try {
     await saveChartPatch({ [key]: !chartConfig.options[key] });
     if (selected === item && (chartConfig.options.poc_all || chartConfig.options.poc_high)) {
-      ensureVolumeProfile(item, configController?.signal);
+      ensureVolumeProfile(item);
     }
   } catch {
     if (selected === item) customPocs.reportSaveFailure();
   }
 }
 
-async function selectSeries(anchor = null) {
+function refreshImportedHistory(ticker) {
+  for (const interval of ['H', 'D', 'W']) cache.delete(JSON.stringify([ticker, interval]));
+  profileCache.delete(ticker);
+  if (selected?.ticker !== ticker) return;
+  chart.setVolumeProfile(undefined, chartConfig.options);
+  void selectSeries(active ? chart.anchor() : requestedAnchor, true);
+}
+
+async function selectSeries(anchor = null, refreshHistory = false) {
   requestedAnchor = anchor;
   loadController?.abort();
   loadController = new AbortController();
@@ -328,7 +337,7 @@ async function selectSeries(anchor = null) {
   journal.select(item?.ticker);
   tickerPanel.select(item?.ticker);
   positionLevels.select(item);
-  customPocs.setContext(item, timeframe);
+  customPocs.setContext(item, timeframe, refreshHistory);
   loadChartConfig(item);
   const interval = timeframe;
   active = null;
