@@ -18,10 +18,10 @@ class CustomPocTest(unittest.TestCase):
         poc = {"id": str(uuid4()), "timeframe": "D", "start": "2026-10-12", "end": "2026-10-14"}
         shapes = [
             {"id": str(uuid4()), "type": kind, "color": "#123456", "points": points[:count]}
-            for kind, count in (("segment", 2), ("horizontal", 1), ("rectangle", 2), ("text", 1))
+            for kind, count in (("measure", 2), ("segment", 2), ("horizontal", 1), ("rectangle", 2), ("text", 1))
         ]
-        shapes[2].update(points=points[::-1], extend_right=True, fill_opacity=30)
-        shapes[3]["text"] = " Nota "
+        shapes[3].update(points=points[::-1], extend_right=True, fill_opacity=30)
+        shapes[4]["text"] = " Nota "
         with patch.dict("os.environ", {"GRAPH_DATABASE_URL": ""}), TestClient(graph.app) as client:
             path = "/api/chart-config?ticker=ABC"
             client.patch(path, json={"custom_poc": poc, "poc_high": True}).raise_for_status()
@@ -29,17 +29,24 @@ class CustomPocTest(unittest.TestCase):
                 client.patch(path, json={"drawing": shape}).raise_for_status()
             saved = client.get(path).json()
             self.assertTrue(saved["options"]["poc_high"])
-            self.assertEqual([item["type"] for item in saved["drawings"]], ["custom_poc", "segment", "horizontal", "rectangle", "text"])
-            self.assertTrue(saved["drawings"][3]["extend_right"])
-            self.assertEqual(saved["drawings"][3]["points"], points)
-            self.assertEqual(saved["drawings"][4]["text"], "Nota")
+            self.assertEqual([item["type"] for item in saved["drawings"]], ["custom_poc", "measure", "segment", "horizontal", "rectangle", "text"])
+            self.assertFalse(saved["drawings"][1]["show_price_delta"])
+            self.assertTrue(saved["drawings"][4]["extend_right"])
+            self.assertEqual(saved["drawings"][4]["points"], points)
+            self.assertEqual(saved["drawings"][5]["text"], "Nota")
             self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
             self.assertEqual(client.patch(path, json={"drawing": {**shapes[0], "points": points[:1]}}).status_code, 422)
-            self.assertEqual(client.patch(path, json={"drawing": {**shapes[3], "text": " "}}).status_code, 422)
+            self.assertEqual(client.patch(path, json={"drawing": {**shapes[4], "text": " "}}).status_code, 422)
             self.assertEqual(client.patch(path, json={"remove_custom_poc": shapes[0]["id"]}).status_code, 409)
-            client.patch(path, json={"drawing": {**shapes[1], "points": [points[1]]}}).raise_for_status()
+            client.patch(path, json={"drawing": {**shapes[0], "show_price_delta": True}}).raise_for_status()
+            client.patch(path, json={"drawing": {**shapes[2], "points": [points[1]]}}).raise_for_status()
+            updated = client.get(path).json()
+            self.assertEqual(len(updated["drawings"]), 6)
+            self.assertTrue(updated["drawings"][1]["show_price_delta"])
             result = client.patch(path, json={"remove_drawing": shapes[0]["id"]}).raise_for_status().json()
-            self.assertEqual(result["drawings"][1]["points"], [points[1]])
+            self.assertEqual(len(result["drawings"]), 5)
+            self.assertNotIn("measure", [item["type"] for item in result["drawings"]])
+            self.assertEqual(result["drawings"][2]["points"], [points[1]])
             self.assertEqual(result["drawings"][0], saved["drawings"][0])
 
     def test_edit_and_remove_one_poc_preserves_ticker_options_and_other_drawings(self):

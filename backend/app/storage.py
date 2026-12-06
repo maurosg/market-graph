@@ -5,6 +5,8 @@ from threading import Lock
 from typing import Any
 
 DEFAULT_OPTIONS = {"poc_all": False, "poc_high": False}
+DRAWING_TYPES = ("measure", "segment", "horizontal", "rectangle", "text")
+STORED_OBJECT_TYPES = ("custom_poc", *DRAWING_TYPES)
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chart_configs (
@@ -90,7 +92,7 @@ class ChartConfigStore:
                 index = next((
                     index for index, item in enumerate(drawings)
                     if isinstance(item, dict) and item.get("id") == drawing_id
-                    and item.get("type") in ("custom_poc", "segment", "horizontal", "rectangle", "text")
+                    and item.get("type") in STORED_OBJECT_TYPES
                 ), len(drawings))
                 if index < len(drawings):
                     if target_type and drawings[index].get("type") != target_type:

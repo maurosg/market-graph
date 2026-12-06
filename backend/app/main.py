@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 try:
-    from app.storage import ChartConfigStore
+    from app.storage import ChartConfigStore, DRAWING_TYPES
 except ImportError:
     _storage_spec = importlib.util.spec_from_file_location(
         "market_graph_storage", Path(__file__).resolve().with_name("storage.py")
@@ -22,6 +22,7 @@ except ImportError:
     _storage_mod = importlib.util.module_from_spec(_storage_spec)
     _storage_spec.loader.exec_module(_storage_mod)
     ChartConfigStore = _storage_mod.ChartConfigStore
+    DRAWING_TYPES = _storage_mod.DRAWING_TYPES
 
 
 SERVICE = "market-graph"
@@ -705,7 +706,7 @@ class DrawingPoint(BaseModel):
 
 
 class DrawingObject(LineStylePayload):
-    type: Literal["measure", "segment", "horizontal", "rectangle", "text"]
+    type: Literal[*DRAWING_TYPES]
     id: PocId
     points: Annotated[list[DrawingPoint], Field(min_length=1, max_length=2)]
     visible: bool = True
