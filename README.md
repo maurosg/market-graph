@@ -27,6 +27,22 @@ Dalla directory della release su server, avvia `docker compose -f compose.prod.y
 
 Verifica via HTTPS la pagina, la lista ticker e una serie H/D/W dopo l’accesso. Conferma che l’API rifiuti richieste senza sessione e che il Compose avvii solo il backend. Per tornare a una release precedente, conserva l’immagine con il tag `RELEASE_ID` e riavviala con il Compose della stessa release usando `--no-build`.
 
+## Filtri della watchlist
+
+**Broker** è sotto **Stato** ed è disponibile per **Acquistato** e **Da vendere**.
+Quando lo stato ha **Allarmi** abilitato in Market Config, il filtro **Allarmi**
+offre **Tutti**, **Con allarmi** e **Con allarmi attivi**. **Con allarmi** richiede
+una soglia positiva Breakout o Pullback nell’ultima nota del ticker. **Con allarmi
+attivi** richiede anche un massimo successivo sopra il Breakout o un minimo
+successivo sotto il Pullback. Basta un superamento nello storico, anche se il
+prezzo è già rientrato. L’intervallo H/D/W del grafico è indipendente dal filtro.
+
+`GET /api/tickers` include `alert_statuses`. L’app chiede a Journal i risultati
+per i soli ticker da filtrare, tramite `POST /api/ticker-alerts` in blocchi da
+250. Aggiorna i risultati ogni minuto a pagina visibile e dopo una modifica
+della nota nel diario incorporato. Se il filtro è temporaneamente indisponibile,
+l’elenco precedente resta visibile e si può riprovare.
+
 ## Livelli Long Position e prezzo live
 
 Il grafico H/D/W sovrappone il piano della posizione attiva con ticker esatto:

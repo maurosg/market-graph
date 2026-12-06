@@ -128,8 +128,9 @@ export function setupJournal(onChange) {
     panel.append(frame);
   }
 
-  function canLeave(next) {
+  function canLeave(next, interactive = true) {
     if (next === ticker) return true;
+    if (!interactive) return !busy && !editorOpen;
     if (busy) {
       status.hidden = false;
       status.textContent = 'Attendi il completamento del salvataggio.';
@@ -216,5 +217,5 @@ export function setupJournal(onChange) {
     if (!event.defaultPrevented && event.key === 'Escape' && panel.contains(document.activeElement)) toggle();
   });
 
-  return { select, canLeave: symbol => canLeave(normalizeTicker(symbol)) };
+  return { select, canLeave: (symbol, interactive) => canLeave(normalizeTicker(symbol), interactive) };
 }

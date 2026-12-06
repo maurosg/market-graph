@@ -3,13 +3,14 @@ import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
-import { WatchlistPrices } from './watchlist.js';
+import { matchTickerAlerts, WatchlistPrices } from './watchlist.js';
 import { setupJournal } from './journal.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
 const brokerFilter = byId('broker-filter');
+const alertFilter = byId('alert-filter');
 const pocAllButton = byId('toggle-poc-all');
 const pocHighButton = byId('toggle-poc-high');
 const autoScaleButton = byId('toggle-auto-scale');
@@ -28,6 +29,7 @@ const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
 const ALL_BROKERS = '__all__';
 const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
+const BROKER_STATUSES = new Set(['acquistato', 'da vendere']);
 
 const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
 
@@ -39,6 +41,11 @@ try {
 }
 let timeframe = ['H', 'D', 'W'].includes(saved.timeframe) ? saved.timeframe : 'D';
 let tickers = [];
+let visibleTickers = [];
+let alertStatuses = new Set();
+let appliedFilters = { status: ALL_STATUSES, broker: ALL_BROKERS, alert: 'all' };
+let filterRequest;
+let failedFilter;
 let selected;
 let active;
 let loadController;
@@ -81,14 +88,15 @@ const positionLevels = new PositionLevels(chart, {
 setupPreferences(chart);
 setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
-const journal = setupJournal(() => positionLevels.load());
-let appliedStatus;
-let appliedBroker;
+const journal = setupJournal(() => {
+  positionLevels.load();
+  refreshWatchlistAlerts();
+});
 
 function remember() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      timeframe, status: statusFilter.value, broker: brokerFilter.value, ticker: selected?.ticker,
+      timeframe, ...appliedFilters, ticker: selected?.ticker,
     }));
   } catch {
     // Storage is optional.
@@ -392,21 +400,75 @@ async function loadOlder(retry = false) {
   }
 }
 
-function applyStatus(preferredTicker) {
-  const status = statusFilter.value;
-  const broker = brokerFilter.value;
-  const visible = tickers.filter(item =>
-    (status === ALL_STATUSES || item.status === status) &&
-    (broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === broker.toLowerCase())),
+function normalizeWatchlistFilters({ status, broker, alert }) {
+  return {
+    status,
+    broker: BROKER_STATUSES.has(status.toLowerCase()) && BROKER_OPTIONS.includes(broker)
+      ? broker : ALL_BROKERS,
+    alert: alertStatuses.has(status) && ['configured', 'active'].includes(alert) ? alert : 'all',
+  };
+}
+
+function displayWatchlistFilters({ status, broker, alert }) {
+  statusFilter.value = status;
+  brokerFilter.value = broker;
+  brokerFilter.disabled = statusFilter.disabled || !BROKER_STATUSES.has(status.toLowerCase());
+  alertFilter.value = alert;
+  alertFilter.disabled = statusFilter.disabled || !alertStatuses.has(status);
+  byId('alert-filter-field').hidden = !alertStatuses.has(status);
+}
+
+function showWatchlistState() {
+  if (!tickers.length) showMessage('ticker', 'L’anagrafica Market è vuota.', true);
+  else showMessage('ticker', visibleTickers.length ? '' : 'Nessun ticker per i filtri selezionati.');
+}
+
+async function applyWatchlistFilters(preferredTicker, requested = {
+  status: statusFilter.value, broker: brokerFilter.value, alert: alertFilter.value,
+}, automatic = false) {
+  if (automatic && (filterRequest || failedFilter)) return;
+  filterRequest?.abort();
+  filterRequest = null;
+  failedFilter = null;
+  const filters = normalizeWatchlistFilters(requested);
+  displayWatchlistFilters(filters);
+
+  const initialSelection = selected;
+  let visible = tickers.filter(item =>
+    (filters.status === ALL_STATUSES || item.status === filters.status) &&
+    (filters.broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === filters.broker.toLowerCase())),
   );
-  const next = visible.find(item => item.ticker === preferredTicker) ?? visible[0];
-  if (!journal.canLeave(next?.ticker)) {
-    statusFilter.value = appliedStatus;
-    brokerFilter.value = appliedBroker;
+  if (filters.alert !== 'all' && visible.length) {
+    const controller = filterRequest = new AbortController();
+    if (!automatic) showMessage('ticker', 'Caricamento allarmi…');
+    try {
+      visible = await matchTickerAlerts(visible, filters, controller.signal);
+      if (controller.signal.aborted) return;
+    } catch {
+      if (controller.signal.aborted) return;
+      displayWatchlistFilters(appliedFilters);
+      failedFilter = filters;
+      showMessage('ticker', 'Allarmi non disponibili. Elenco ticker non aggiornato.', true);
+      if (!selected) showMessage('chart', 'Seleziona un ticker o riprova il filtro Allarmi.');
+      return;
+    } finally {
+      if (filterRequest === controller) filterRequest = null;
+    }
+  }
+
+  const preferred = selected === initialSelection ? preferredTicker : selected?.ticker;
+  const next = visible.find(item => item.ticker === preferred) ?? visible[0];
+  if (!journal.canLeave(next?.ticker, !automatic)) {
+    displayWatchlistFilters(appliedFilters);
+    showWatchlistState();
     return;
   }
-  appliedStatus = status;
-  appliedBroker = broker;
+  appliedFilters = filters;
+  if (automatic && visible.length === visibleTickers.length && visible.every((item, index) => item === visibleTickers[index])) {
+    return;
+  }
+  visibleTickers = visible;
+  const scrollTop = automatic ? tickerList.scrollTop : 0;
   const fragment = document.createDocumentFragment();
   for (const item of visible) {
     const row = document.createElement('li');
@@ -427,18 +489,20 @@ function applyStatus(preferredTicker) {
   }
   tickerList.replaceChildren(fragment);
   watchlistPrices.select(visible);
-  tickerList.scrollTop = 0;
+  tickerList.scrollTop = scrollTop;
   byId('ticker-count').textContent = String(visible.length);
-  if (!tickers.length) {
-    showMessage('ticker', 'L’anagrafica Market è vuota.', true);
-  } else {
-    showMessage('ticker', visible.length ? '' : 'Nessun ticker per i filtri selezionati.');
-  }
+  showWatchlistState();
   if (next !== selected || !active) {
     selected = next;
     selectSeries();
   } else {
     remember();
+  }
+}
+
+function refreshWatchlistAlerts() {
+  if (!document.hidden && appliedFilters.alert !== 'all') {
+    void applyWatchlistFilters(selected?.ticker, appliedFilters, true);
   }
 }
 
@@ -449,18 +513,18 @@ async function loadTickers() {
     const payload = await getJson('/api/tickers');
     tickers = payload.tickers.sort((a, b) => collator.compare(a.ticker, b.ticker));
     const statuses = [...payload.statuses];
+    alertStatuses = new Set(payload.alert_statuses ?? []);
     const populated = new Set(tickers.map(item => item.status));
     if (populated.has('')) statuses.push('');
     statusFilter.replaceChildren(
       new Option('Tutti', ALL_STATUSES),
       ...statuses.map(status => new Option(status || 'Senza stato', status)),
     );
-    statusFilter.value = [saved.status, 'Acquistato'].find(status => status === ALL_STATUSES || populated.has(status))
+    const status = [saved.status, 'Acquistato'].find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
-    brokerFilter.value = BROKER_OPTIONS.includes(saved.broker) ? saved.broker : ALL_BROKERS;
     statusFilter.disabled = !tickers.length;
-    brokerFilter.disabled = !tickers.length;
-    applyStatus(selected?.ticker ?? saved.ticker);
+    appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
+    await applyWatchlistFilters(selected?.ticker ?? saved.ticker, { ...appliedFilters, alert: saved.alert });
     tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
   } catch {
     showMessage('ticker', 'Impossibile caricare i ticker.', true);
@@ -478,8 +542,11 @@ tickerList.addEventListener('click', event => {
   selected = item;
   selectSeries();
 });
-statusFilter.addEventListener('change', () => applyStatus(selected?.ticker));
-brokerFilter.addEventListener('change', () => applyStatus(selected?.ticker));
+for (const filter of [statusFilter, brokerFilter, alertFilter]) {
+  filter.addEventListener('change', () => void applyWatchlistFilters(selected?.ticker));
+}
+setInterval(refreshWatchlistAlerts, 60_000);
+document.addEventListener('visibilitychange', refreshWatchlistAlerts);
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
 pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
 autoScaleButton.addEventListener('click', () => chart.setAutoScale(!chart.isAutoScale()));
@@ -490,7 +557,10 @@ timeframeButtons.forEach(button => button.addEventListener('click', () => {
   displayTimeframe();
   if (!statusFilter.disabled) selectSeries(anchor);
 }));
-byId('retry-ticker').addEventListener('click', loadTickers);
+byId('retry-ticker').addEventListener('click', () => {
+  if (failedFilter) void applyWatchlistFilters(selected?.ticker, failedFilter);
+  else void loadTickers();
+});
 byId('retry-chart').addEventListener('click', () => selectSeries(requestedAnchor));
 byId('retry-history').addEventListener('click', () => loadOlder(true));
 displayTimeframe();

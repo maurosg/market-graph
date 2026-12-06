@@ -191,7 +191,9 @@ class WatchlistTest(GraphTestCase):
                     ],
                 })
             if request.url.path == '/config/note':
-                return httpx.Response(200, json={'payload': {'note_statuses': {'Acquistato': {'order': 1}}}})
+                return httpx.Response(200, json={'payload': {'note_statuses': {
+                    'Acquistato': {'order': 1}, 'Attenzione': {'order': 2, 'alerts_enabled': True},
+                }}})
             if request.url.path == '/long-positions':
                 return httpx.Response(200, json={
                     'total': 1,
@@ -209,9 +211,39 @@ class WatchlistTest(GraphTestCase):
                 graph.app.state.client = original
                 client.portal.call(mock.aclose)
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['alert_statuses'], ['Attenzione'])
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
+
+    def test_ticker_alert_filter_only_returns_requested_journal_matches(self):
+        def handler(request):
+            import json
+            self.assertEqual(request.url.path, "/notes/alert-filter")
+            payload = json.loads(request.content)
+            if payload["mode"] == "configured":
+                return httpx.Response(503)
+            self.assertEqual(payload, {
+                "tickers": ["A", "B"], "mode": "active", "status": "Attenzione",
+            })
+            return httpx.Response(200, json={"tickers": ["A", "OTHER"]})
+
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                payload = {"tickers": [" a ", "B", "A"], "mode": "active", "status": "Attenzione"}
+                self.assertEqual(client.post("/api/ticker-alerts", json=payload).json(), {"tickers": ["A"]})
+                too_many = {**payload, "tickers": ["A"] * 251}
+                self.assertEqual(client.post("/api/ticker-alerts", json=too_many).status_code, 422)
+                too_long = {**payload, "tickers": ["A" * 121]}
+                self.assertEqual(client.post("/api/ticker-alerts", json=too_long).status_code, 422)
+                configured = {**payload, "mode": "configured"}
+                self.assertEqual(client.post("/api/ticker-alerts", json=configured).status_code, 502)
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
 
     def test_chart_config_defaults_and_persistence_preserve_drawings(self):
         with TestClient(graph.app) as client:

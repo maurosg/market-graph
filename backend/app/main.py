@@ -141,7 +141,11 @@ async def tickers(request: Request):
             "tick_size": row.get("tick_size"),
             "brokers": brokers.get(symbol.strip().upper(), []),
         })
-    return {"statuses": states + sorted(extra_states, key=str.casefold), "tickers": items}
+    return {
+        "statuses": states + sorted(extra_states, key=str.casefold),
+        "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
+        "tickers": items,
+    }
 
 
 def parse_iso_date(value: object) -> date | None:
@@ -536,6 +540,35 @@ async def levels(
         "fx": fx,
         "prices_status": "unavailable" if prices_failed else "ok",
     }
+
+
+class TickerAlertFilterRequest(BaseModel):
+    """Bound the Graph watchlist request and validate its alert mode."""
+
+    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=250)
+    status: str = Field(min_length=1, max_length=128)
+    mode: Literal["configured", "active"]
+
+
+@app.post("/api/ticker-alerts")
+async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> dict[str, list[str]]:
+    """Read the watchlist alert matches from Journal without deriving hits in Graph."""
+    symbols = list(dict.fromkeys(ticker.strip().upper() for ticker in payload.tickers if ticker.strip()))
+    if not symbols:
+        return {"tickers": []}
+    try:
+        response = await request.app.state.client.post(
+            f"{NOTES_URL}/notes/alert-filter", json={"tickers": symbols, "status": payload.status, "mode": payload.mode},
+        )
+        response.raise_for_status()
+        data = response.json()
+        matches = data.get("tickers") if isinstance(data, dict) else None
+        if not isinstance(matches, list) or not all(isinstance(ticker, str) for ticker in matches):
+            raise ValueError("Invalid Journal alert matches")
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(502, "Allarmi del diario non disponibili.") from exc
+    selected = set(matches)
+    return {"tickers": [ticker for ticker in symbols if ticker in selected]}
 
 
 class TickerPricesRequest(BaseModel):

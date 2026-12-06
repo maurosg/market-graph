@@ -155,7 +155,7 @@ h2 { font-size: 14px; }
 .watchlist h2 { margin-bottom: 6px; }
 #ticker-count { margin-left: 5px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .watchlist label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }
-.watchlist-filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+.watchlist-filters { display: grid; gap: 6px; }
 .watchlist select {
   width: 100%;
   min-height: 30px;

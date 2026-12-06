@@ -1,3 +1,5 @@
+const TICKER_BATCH_SIZE = 250;
+
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 
 /** Refresh visible ticker changes in bounded batches, clearing closed/stale results. */
@@ -39,11 +41,11 @@ export class WatchlistPrices {
     }
     this.status.textContent = this.items.length ? 'Caricamento variazioni…' : '';
     try {
-      for (let offset = 0; offset < this.items.length; offset += 250) {
+      for (let offset = 0; offset < this.items.length; offset += TICKER_BATCH_SIZE) {
         const response = await fetch('/api/ticker-prices', {
           method: 'POST', signal: controller.signal,
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tickers: this.items.slice(offset, offset + 250).map(item => item.ticker) }),
+          body: JSON.stringify({ tickers: this.items.slice(offset, offset + TICKER_BATCH_SIZE).map(item => item.ticker) }),
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
@@ -66,4 +68,23 @@ export class WatchlistPrices {
       if (!controller.signal.aborted) this.pending = false;
     }
   }
+}
+
+/** Return the matching subset of this watchlist from Journal in bounded batches. */
+export async function matchTickerAlerts(items, { status, alert }, signal) {
+  const matches = new Set();
+  for (let start = 0; start < items.length; start += TICKER_BATCH_SIZE) {
+    const tickers = items.slice(start, start + TICKER_BATCH_SIZE).map(item => item.ticker);
+    const response = await fetch('/api/ticker-alerts', {
+      method: 'POST',
+      signal,
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tickers, status, mode: alert }),
+    });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const payload = await response.json();
+    if (!Array.isArray(payload.tickers)) throw new Error('Invalid alert matches');
+    for (const ticker of payload.tickers) matches.add(ticker);
+  }
+  return items.filter(item => matches.has(item.ticker.trim().toUpperCase()));
 }

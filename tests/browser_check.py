@@ -25,6 +25,9 @@ with sync_playwright() as pw:
     fail = False
     no_position = False
     watchlist_mode = 'open'
+    alert_calls = []
+    active_alerts = ['C']
+    alert_unavailable = False
     last_candle = 31
     custom_poc = {
         'id': 'e3729bba-da7a-4bdb-b7a3-4fcee7f70946', 'type': 'custom_poc',
@@ -41,9 +44,19 @@ with sync_playwright() as pw:
     def api(route):
         path = route.request.url
         if '/api/tickers' in path:
-            payload = {'statuses': ['Acquistato'], 'tickers': [
-                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato'},
-                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato'}]}
+            payload = {'statuses': ['Acquistato', 'Da vendere', 'Attenzione'], 'alert_statuses': ['Attenzione'], 'tickers': [
+                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR']},
+                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa']},
+                {'ticker': 'C', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'D', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'E', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR']}]}
+        elif '/api/ticker-alerts' in path:
+            alert_calls.append(route.request.post_data_json)
+            if alert_unavailable:
+                route.fulfill(status=503, body='unavailable')
+                return
+            payload = {'tickers': active_alerts if alert_calls[-1]['mode'] == 'active' else ['C', 'D']}
         elif '/api/ticker-prices' in path:
             if watchlist_mode == 'error':
                 route.fulfill(status=503, body='unavailable'); return
@@ -95,6 +108,45 @@ with sync_playwright() as pw:
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
+    status_filter = page.locator('#status-filter')
+    broker_filter = page.locator('#broker-filter')
+    alert_filter = page.locator('#alert-filter')
+    expect(alert_filter).to_be_hidden()
+    assert broker_filter.bounding_box()['y'] > status_filter.bounding_box()['y']
+    broker_filter.select_option('IBKR')
+    expect(page.locator('#ticker-list button')).to_have_count(1)
+    status_filter.select_option('Da vendere')
+    expect(broker_filter).to_be_enabled()
+    expect(page.locator('#ticker-list [data-ticker=F]')).to_be_visible()
+    status_filter.select_option('Attenzione')
+    expect(broker_filter).to_be_disabled()
+    expect(broker_filter).to_have_value('__all__')
+    expect(page.locator('#ticker-list button')).to_have_count(3)
+    expect(alert_filter).to_be_visible()
+    alert_filter.select_option('configured')
+    expect(page.locator('#ticker-list button')).to_have_count(2)
+    alert_filter.select_option('active')
+    expect(page.locator('#ticker-list button')).to_have_count(1)
+    expect(page.locator('#ticker-list [data-ticker=C]')).to_be_visible()
+    assert alert_calls[-1] == {'status': 'Attenzione', 'tickers': ['C', 'D', 'E'], 'mode': 'active'}
+    active_alerts.append('D')
+    page.clock.fast_forward(60_000)
+    expect(page.locator('#ticker-list button')).to_have_count(2)
+    alert_unavailable = True
+    alert_filter.select_option('configured')
+    expect(page.locator('#ticker-status')).to_contain_text('Allarmi non disponibili')
+    expect(alert_filter).to_have_value('active')
+    expect(page.locator('#ticker-list button')).to_have_count(2)
+    alert_unavailable = False
+    page.locator('#retry-ticker').click()
+    expect(alert_filter).to_have_value('configured')
+    expect(page.locator('#ticker-status')).to_be_empty()
+    status_filter.select_option('__all__')
+    expect(alert_filter).to_be_hidden()
+    expect(broker_filter).to_be_disabled()
+    status_filter.select_option('Acquistato')
+    expect(broker_filter).to_be_enabled()
+    expect(page.locator('#ticker-list button')).to_have_count(2)
     journal_requests = []
     journal_blocked = True
     def journal(route):
