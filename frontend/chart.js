@@ -111,6 +111,7 @@ export class CandleChart {
     this.colors = { ...COLORS };
     this.bars = [];
     this.levels = [];
+    this.bidAskLevels = [];
     this.levelsVisible = true;
     this.volumeProfile = null;
     this.customPocs = [];
@@ -206,9 +207,10 @@ export class CandleChart {
   }
 
   // Overlay changes preserve time zoom, scrolling and the manual price scale.
-  setLevels(levels, visible = true) {
+  setLevels(levels, visible = true, bidAskLevels = []) {
     this.levels = levels.filter(level => Number.isFinite(level.price) && level.price > 0);
     this.levelsVisible = visible;
+    this.bidAskLevels = bidAskLevels;
     this.schedule(true);
   }
 
@@ -265,9 +267,13 @@ export class CandleChart {
     return start < end ? { start, end } : null;
   }
 
+  visibleLevels() {
+    return this.levelsVisible ? [...this.levels, ...this.bidAskLevels] : this.bidAskLevels;
+  }
+
   fitLevels() {
-    if (!this.range || !this.levelsVisible || !this.levels.length) return;
-    const prices = this.levels.filter(level => this.levelSpan(level)).map(level => level.price);
+    if (!this.range) return;
+    const prices = this.visibleLevels().filter(level => this.levelSpan(level)).map(level => level.price);
     if (!prices.length) return;
     const first = clamp(Math.floor(this.indexAt(0)), 0, this.bars.length - 1);
     const last = clamp(Math.ceil(this.indexAt(this.plotWidth)), first, this.bars.length - 1);
@@ -693,6 +699,12 @@ export class CandleChart {
       low = Math.min(low, bars[index].low);
       high = Math.max(high, bars[index].high);
     }
+    if (this.xAt(bars.length - 1) >= 0 && this.xAt(bars.length - 1) <= plotWidth) {
+      for (const { price } of this.bidAskLevels) {
+        low = Math.min(low, price);
+        high = Math.max(high, price);
+      }
+    }
     const padding = Math.max((high - low) * 0.09, Math.max(Math.abs(low), Math.abs(high)) * 0.00001, 1e-10);
     this.range = this.manualRange ?? { min: low - padding, max: high + padding };
     this.drawAxes(first, last);
@@ -742,12 +754,13 @@ export class CandleChart {
     this.drawCustomPocs(first, last);
     this.drawingTools?.draw(ctx);
     this.drawPochPeak();
-    if (this.levelsVisible) {
+    const levels = this.visibleLevels();
+    if (levels.length) {
       const styles = this.resolvedLineStyles();
-      const entry = this.levels.find(level => level.isEntry);
+      const entry = levels.find(level => level.isEntry);
       this.drawDateMarker(this.dateMarker(entry?.purchaseDate), styles[entry?.kind]);
       let previousLabelY = -Infinity;
-      const visible = this.levels.map(level => ({ level, span: this.levelSpan(level), y: this.yAt(level.price) }))
+      const visible = levels.map(level => ({ level, span: this.levelSpan(level), y: this.yAt(level.price) }))
         .filter(({ span, y }) => span && y >= 0 && y <= plotHeight)
         .sort((a, b) => a.y - b.y);
       for (const [index, { level, span, y }] of visible.entries()) {
@@ -762,9 +775,12 @@ export class CandleChart {
         ctx.stroke();
         const labelY = Math.max(10, previousLabelY + 19, Math.min(y, plotHeight - 10 - (visible.length - index - 1) * 19));
         previousLabelY = labelY;
-        const text = level.label + ' ' + formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
+        const price = formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
+        const text = [level.label, price, level.detail].filter(Boolean).join(' ');
         const labelWidth = ctx.measureText(text).width + 10;
-        const labelX = clamp(span.start + 5, 5, Math.max(5, plotWidth - labelWidth - 5));
+        const rightLabel = level.kind === 'bid' || level.kind === 'ask';
+        const labelX = rightLabel ? Math.max(5, plotWidth - labelWidth - 5)
+          : clamp(span.start + 5, 5, Math.max(5, plotWidth - labelWidth - 5));
         ctx.fillStyle = this.colors.overlay;
         ctx.fillRect(labelX, labelY - 9, labelWidth, 18);
         ctx.fillStyle = color;

@@ -1,4 +1,5 @@
 """Exercise Graph overlays against synthetic reads; never contact Market services."""
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -18,11 +19,13 @@ with sync_playwright() as pw:
         const fillText = CanvasRenderingContext2D.prototype.fillText;
         CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
             if (text.startsWith('Massimo di chiusura')) window.pochTooltip = text;
+            if (/^(Bid|Ask) /.test(text)) (window.bookLabels ||= {})[text.split(' ')[0]] = text;
             if (text === 'Nota di prova') window.notePosition = args.slice(0, 2);
             return fillText.call(this, text, ...args);
         };
     })()""")
     fail = False
+    book_enabled = True
     no_position = False
     watchlist_mode = 'open'
     alert_calls = []
@@ -48,14 +51,14 @@ with sync_playwright() as pw:
             payload = {'statuses': ['Acquistato', 'Da vendere', 'Attenzione', 'In osservazione'],
                        'portfolio_statuses': ['Acquistato', 'Da vendere', 'In osservazione'],
                        'alert_statuses': ['Attenzione'], 'tickers': [
-                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR']},
-                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa']},
+                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
+                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
                 {'ticker': 'C', 'currency': 'USD', 'status': 'Attenzione'},
                 {'ticker': 'D', 'currency': 'USD', 'status': 'Attenzione'},
                 {'ticker': 'E', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR']},
-                {'ticker': 'G', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa']},
-                {'ticker': 'H', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR']}]}
+                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
+                {'ticker': 'G', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
+                {'ticker': 'H', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]}]}
         elif '/api/ticker-alerts' in path:
             alert_calls.append(route.request.post_data_json)
             if alert_unavailable:
@@ -109,17 +112,36 @@ with sync_playwright() as pw:
                 'profit_3_price': '130', 'profit_3_quantity': 3},
                 'quote': {'current_price': 105, 'price_source': 'live', 'price_as_of': '2026-11-30T10:00:00Z'},
                 'fx': {'current_price': 1.25, 'price_source': 'last_known_quote', 'price_as_of': '2026-11-30T10:00:00Z'}}
+            if book_enabled and 'ticker=A' in path:
+                payload['quote']['ibkr'] = {'book': {
+                    'bid': 104.90, 'ask': 105.10, 'bid_size': 20, 'ask_size': 30,
+                    'expires_at': (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat(),
+                }}
         route.fulfill(json=payload)
     page.clock.install()
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
+    bid_ask = page.get_by_role('button', name='Bid/Ask', exact=True)
+    expect(bid_ask).to_be_enabled()
+    bid_ask.click()
+    expect(bid_ask).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#bid-ask-status')).to_contain_text('Spread IBKR 0,2 USD')
+    page.wait_for_function("() => window.bookLabels?.Bid?.includes('× 20') && window.bookLabels?.Ask?.includes('× 30')")
+    page.locator('#config-toggle').click()
+    expect(page.get_by_label('Colore Bid IBKR')).to_be_visible()
+    expect(page.get_by_label('Colore Ask IBKR')).to_be_visible()
+    page.locator('#config-close').click()
+    book_enabled = False
+    page.locator('#refresh-levels').click()
+    expect(bid_ask).to_be_disabled()
+    expect(page.locator('#bid-ask-status')).to_be_empty()
     status_filter = page.locator('#status-filter')
     broker_filter = page.locator('#broker-filter')
     alert_filter = page.locator('#alert-filter')
     expect(alert_filter).to_be_hidden()
     assert broker_filter.bounding_box()['y'] > status_filter.bounding_box()['y']
-    broker_filter.select_option('IBKR')
+    broker_filter.select_option(label='IBKR · USA')
     expect(page.locator('#ticker-list button')).to_have_count(1)
     status_filter.select_option('Da vendere')
     expect(broker_filter).to_be_enabled()
@@ -128,7 +150,7 @@ with sync_playwright() as pw:
     expect(page.locator('#ticker-list [data-ticker=F]')).to_be_visible()
     status_filter.select_option('In osservazione')
     expect(broker_filter).to_be_visible()
-    broker_filter.select_option('Directa')
+    broker_filter.select_option(label='Directa · EU')
     expect(page.locator('#ticker-list [data-ticker=G]')).to_be_visible()
     expect(page.locator('#ticker-list button')).to_have_count(1)
     status_filter.select_option('Attenzione')

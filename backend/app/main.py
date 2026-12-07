@@ -242,6 +242,17 @@ def build_provisional_daily(
     day_hours = sorted(hourly_by_day.get(target_day, []), key=lambda item: item[0])
     use_quote = quote_usable and quote_day == target_day
 
+    ibkr = quote.get("ibkr") if use_quote else None
+    if isinstance(ibkr, dict):
+        o = positive_float(ibkr.get("open")) or (day_hours[0][1][0] if day_hours else quote_price)
+        h = positive_float(ibkr.get("high"))
+        l = positive_float(ibkr.get("low"))
+        if h is None and day_hours:
+            h = max(ohlc[1] for _, ohlc in day_hours)
+        if l is None and day_hours:
+            l = min(ohlc[2] for _, ohlc in day_hours)
+        return [target_day.isoformat(), o, max(o, h or o, quote_price), min(o, l or o, quote_price), quote_price], "IBKR"
+
     if day_hours:
         o = day_hours[0][1][0]
         h = max(ohlc[1] for _, ohlc in day_hours)
@@ -477,7 +488,11 @@ async def levels(
             "current_price", "price_source", "price_as_of", "data_status",
             "price_session_date", "market_state", "live_open",
         )
-        return {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
+        result = {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
+        for row in rows:
+            if row["ticker"] == symbol and isinstance(row.get("ibkr"), dict):
+                result[symbol]["ibkr"] = row["ibkr"]
+        return result
 
     async def fallback_fx(use_live_summary: bool) -> dict | None:
         if use_live_summary:
@@ -749,7 +764,10 @@ class ChartConfigPatch(BaseModel):
         return self
 
 
-ALLOWED_LINE_KEYS = {"entry", "stop", "target", "reached", "live", "poc_all", "poc_high", "alert_pull_back", "alert_breakout"}
+ALLOWED_LINE_KEYS = {
+    "entry", "stop", "target", "reached", "live", "poc_all", "poc_high",
+    "alert_pull_back", "alert_breakout", "bid", "ask",
+}
 
 
 class GlobalConfigPayload(BaseModel):

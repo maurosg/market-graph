@@ -8,6 +8,8 @@ export const LINE_DEFINITIONS = [
   { key: 'alert_breakout', label: 'Breakout', light: '#bd3345', dark: '#ff596e', width: 1, dash: 'dotted' },
   { key: 'poc_all', label: 'POC (tutto orizzonte)', light: '#64748b', dark: '#94a3b8', width: 1.5, dash: 'solid' },
   { key: 'poc_high', label: 'POCH (dal massimo)', light: '#c2410c', dark: '#fb923c', width: 1.5, dash: 'solid' },
+  { key: 'bid', label: 'Bid IBKR', light: '#0369a1', dark: '#7dd3fc', width: 1, dash: 'dashed' },
+  { key: 'ask', label: 'Ask IBKR', light: '#a16207', dark: '#facc15', width: 1, dash: 'dashed' },
 ];
 
 export const DASH_PATTERNS = {

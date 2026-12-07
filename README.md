@@ -110,6 +110,25 @@ Non viene aggiunto alcun database o dipendenza frontend.
 Verifiche: `node --test tests/*.test.mjs` e, con FastAPI/httpx installati,
 `python -m unittest discover -s tests -p 'test_*.py'`.
 
+## Candele provvisorie e Bid/Ask IBKR
+
+In D Graph usa apertura, massimo, minimo di seduta e ultimo prezzo IBKR della
+stessa seduta, con i dati orari come ripiego per i campi mancanti. In W unisce
+le D pubblicate della settimana alla D provvisoria. La candela è contrassegnata
+come provvisoria finché Graph legge la barra definitiva di Market Data.
+
+**Bid/Ask**, dopo **POC Custom**, mostra le due linee in H, D e W. Le etichette
+riportano prezzo e quantità quando disponibile. Sopra il grafico compaiono
+spread in valuta, percentuale calcolata sul punto medio e ora della quotazione.
+In **Configurazione** puoi cambiare colore, spessore e tratteggio per ogni linea.
+Il pulsante si abilita con una coppia IBKR valida. La coppia scade alla chiusura
+della seduta o dopo dieci minuti dall'aggiornamento della quotazione. La serie H
+continua a usare le candele orarie pubblicate da Market Data.
+
+`GET /api/levels` inoltra l'oggetto facoltativo `quote.ibkr` della quotazione
+risolta. Graph legge questo oggetto anche per costruire le candele D e W senza
+richiedere altre quotazioni al provider.
+
 ## Aspetto, icone e variazioni della watchlist
 
 Il tasto con luna/sole in alto cambia tra giorno e notte, incluso il Canvas; il

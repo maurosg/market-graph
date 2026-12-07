@@ -7,6 +7,7 @@ const dateTime = new Intl.DateTimeFormat('it-IT', {
   dateStyle: 'short', timeStyle: 'medium', timeZone: 'Europe/Rome',
 });
 const sources = { live: 'Live', daily_close: 'Chiusura giornaliera', last_known_quote: 'Ultima quotazione' };
+const spreadPercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 4 });
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 export const formatSignedAmount = value => signedAmount.format(Math.abs(value) < 0.005 ? 0 : value);
 export const formatSignedPercent = value => signedPercent.format(Math.abs(value) < 0.05 ? 0 : value) + '%';
@@ -101,6 +102,28 @@ export function noteAlertLevels(alerts) {
   ].filter(level => positive(level.price));
 }
 
+/** Format the two sides and midpoint-based spread of an unexpired IBKR quote. */
+export function bidAskOverlay(quote, currency, now = Date.now()) {
+  const book = quote?.ibkr?.book;
+  const expiresAt = Date.parse(book?.expires_at);
+  if (!book || !Number.isFinite(expiresAt) || expiresAt <= now
+      || !positive(book.bid) || !positive(book.ask) || book.ask < book.bid) return null;
+  const spread = book.ask - book.bid;
+  const spreadPct = spread / (book.bid / 2 + book.ask / 2) * 100;
+  const levels = [['bid', 'Bid'], ['ask', 'Ask']].map(([kind, label]) => {
+    const size = book[kind + '_size'];
+    return {
+      kind, label, price: book[kind],
+      detail: Number.isFinite(size) && size >= 0 ? '× ' + number.format(size) : '',
+    };
+  });
+  return {
+    levels, expiresAt,
+    summary: 'Spread IBKR ' + number.format(spread) + ' ' + currency
+      + ' (' + spreadPercent.format(spreadPct) + '%) · ' + sourceTime(quote),
+  };
+}
+
 /** Own read-only overlay loading, cancellation, visible-page refresh and controls. */
 export class PositionLevels {
   constructor(chart, { onQuoteUpdate } = {}) {
@@ -109,6 +132,12 @@ export class PositionLevels {
     this.visible = true;
     this.rows = [];
     this.noteAlerts = [];
+    this.bidAskVisible = false;
+    this.bidAskButton = byId('toggle-bid-ask');
+    this.bidAskButton.addEventListener('click', () => {
+      this.bidAskVisible = !this.bidAskVisible;
+      this.updateChart();
+    });
     byId('toggle-levels').addEventListener('click', () => {
       this.visible = !this.visible;
       byId('toggle-levels').setAttribute('aria-pressed', String(this.visible));
@@ -130,6 +159,7 @@ export class PositionLevels {
     this.item = item;
     this.rows = [];
     this.noteAlerts = [];
+    this.bidAsk = null;
     this.updateChart();
     byId('levels-summary').replaceChildren();
     byId('fx-status').textContent = '';
@@ -139,8 +169,16 @@ export class PositionLevels {
 
   updateChart() {
     const chartRows = [...this.rows.filter(row => row.chartOverlay !== false), ...this.noteAlerts];
-    this.chart.setLevels(chartRows, this.visible);
-    byId('fit-levels').disabled = !this.visible || !chartRows.length;
+    clearTimeout(this.bidAskExpiry);
+    const book = this.bidAsk?.expiresAt > Date.now() ? this.bidAsk : null;
+    const showBook = Boolean(book && this.bidAskVisible);
+    this.bidAskButton.disabled = !book;
+    this.bidAskButton.setAttribute('aria-pressed', String(showBook));
+    this.bidAskButton.title = book ? 'Mostra o nascondi Bid/Ask IBKR' : 'Bid/Ask IBKR non disponibile';
+    byId('bid-ask-status').textContent = showBook ? book.summary : '';
+    this.chart.setLevels(chartRows, this.visible, showBook ? book.levels : []);
+    byId('fit-levels').disabled = (!this.visible || !chartRows.length) && !showBook;
+    if (book) this.bidAskExpiry = setTimeout(() => this.updateChart(), Math.max(0, book.expiresAt - Date.now()));
   }
 
   async load() {
@@ -163,12 +201,14 @@ export class PositionLevels {
       if (controller.signal.aborted) return;
       this.rows = levelRows(payload, item.currency);
       this.noteAlerts = noteAlertLevels(payload.note_alert_levels);
+      this.bidAsk = bidAskOverlay(payload.quote, item.currency);
       this.render(payload, item);
       this.onQuoteUpdate?.(payload.quote, item);
     } catch {
       if (controller.signal.aborted) return;
       this.rows = [];
       this.noteAlerts = [];
+      this.bidAsk = null;
       byId('levels-summary').replaceChildren();
       byId('fx-status').textContent = '';
       byId('levels-status').textContent = 'Livelli e prezzo live non disponibili. Usa Aggiorna livelli e live per riprovare.';

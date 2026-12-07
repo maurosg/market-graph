@@ -269,6 +269,8 @@ button:disabled { opacity: .5; cursor: default; }
 .auto-scale-toggle { height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 700; }
 .poc-toggle[data-poc="all"][aria-pressed="true"] { background: #e2e8f0; color: #334155; border-color: #94a3b8; }
 .poc-toggle[data-poc="high"][aria-pressed="true"] { background: #ffedd5; color: #9a3412; border-color: #fb923c; }
+#toggle-bid-ask[aria-pressed="true"] { background: #e0f2fe; color: #075985; border-color: #38bdf8; }
+[data-theme="dark"] #toggle-bid-ask[aria-pressed="true"] { background: #082f49; color: #bae6fd; border-color: #0ea5e9; }
 #add-custom-poc[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .custom-poc-feedback { display: flex; align-items: center; gap: 8px; padding: 2px 10px; font-size: 12px; color: var(--muted); }
 .custom-poc-feedback button, .custom-poc-row button { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 3px 8px; }

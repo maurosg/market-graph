@@ -79,7 +79,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onAutoScaleChange: syncAutoScale,
   pocSettingsLayer: byId('poc-settings'),
 });
-const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), readLatestPocCandle, (interval, time) => {
+const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), readLatestCandle, (interval, time) => {
   if (active && interval === timeframe && time >= chart.bars[0]?.time && time <= chart.bars.at(-1)?.time) {
     const x = chart.drawingX(time);
     if (x >= 0 && x < chart.plotWidth) return;
@@ -120,6 +120,18 @@ function formatProvisionalSource(source) {
 function handleQuoteUpdate(quote, item) {
   if (!active || !item || active.item.ticker !== item.ticker) return;
   if (active.interval !== 'D' && active.interval !== 'W') return;
+  const request = active;
+  const latest = request.series.bars.at(-1);
+  request.hasIbkr = request.hasIbkr || Boolean(quote?.ibkr || latest?.provisionalSource?.split('+').includes('IBKR'));
+  if (request.hasIbkr) {
+    if (!request.refreshingIbkr) {
+      request.refreshingIbkr = true;
+      void readLatestCandle(item, request.interval, request.signal, true).catch(() => {
+        // Keep the displayed candle until history can be read again.
+      }).finally(() => { request.refreshingIbkr = false; });
+    }
+    return;
+  }
   if (chart.applyLiveQuote(quote)) {
     const latest = active.series.bars.at(-1);
     if (latest && (hoverBar === latest || !hoverBar)) {
@@ -184,7 +196,7 @@ async function getCandles(ticker, interval, signal, before, limit) {
   return { bars, before: payload.before };
 }
 
-async function readLatestPocCandle(item, interval, signal) {
+async function readLatestCandle(item, interval, signal, refreshProvisional = false) {
   const request = active;
   const displayed = request?.item === item && request.interval === interval;
   const elapsedHours = displayed ? Math.ceil((Date.now() - request.series.loadedAt) / 3_600_000) : 0;
@@ -195,10 +207,15 @@ async function readLatestPocCandle(item, interval, signal) {
   const { series } = request;
   const previous = series.bars.at(-1);
   series.loadedAt = Date.now();
-  if (!previous || latest.time > previous.time || (latest.time === previous.time && previous.provisional && !latest.provisional)) {
+  const sameProvisional = latest.time === previous?.time && previous.provisional;
+  const changed = sameProvisional && ['open', 'high', 'low', 'close', 'provisionalSource']
+    .some(field => latest[field] !== previous[field]);
+  if (!previous || latest.time > previous.time
+      || (sameProvisional && (!latest.provisional || (refreshProvisional && changed)))) {
     const first = bars[0].time;
     series.bars = series.bars.filter(bar => bar.time < first).concat(bars);
     chart.updateLatest(series.bars);
+    if (!hoverBar || hoverBar === previous) showCandle(latest, true);
   }
   return latest.time;
 }

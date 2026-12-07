@@ -44,6 +44,21 @@ class LevelsTest(GraphTestCase):
         self.assertNotIn("notes", data["position"])
         self.assertEqual(data["quote"]["current_price"], 42)
 
+    def test_selected_quote_exposes_ibkr_details(self):
+        snapshot = {"open": 40, "high": 45, "low": 39, "book": {"bid": 42, "ask": 43}}
+
+        def handler(request):
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [
+                    {"ticker": "A", "current_price": 42, "ibkr": snapshot},
+                    {"ticker": "EURUSD=X", "current_price": 1.16},
+                ]})
+            return httpx.Response(503)
+
+        data = self.request(handler).json()
+        self.assertEqual(data["quote"]["ibkr"], snapshot)
+        self.assertNotIn("ibkr", data["fx"])
+
     def test_plan_outage_does_not_hide_quote(self):
         def handler(request):
             return httpx.Response(503) if request.method == "GET" else httpx.Response(200, json={

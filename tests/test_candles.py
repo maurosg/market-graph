@@ -58,6 +58,30 @@ class CandlesProvisionalTest(unittest.TestCase):
         self.assertEqual(len(data["candles"]), 2)
         self.assertEqual(data["candles"][-1], ["2026-11-30", 105.0, 111.5, 104.5, 111.5])
 
+    def test_ibkr_session_extremes_build_daily_and_weekly_candles(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                rows = {
+                    "D": [{"datetime": "2026-11-30", "open": 98, "high": 104, "low": 96, "close": 103}],
+                    "H": [{"datetime": "2026-12-01 15:30:00", "open": 104, "high": 109, "low": 103, "close": 106}],
+                    "W": [],
+                }
+                return httpx.Response(200, json={"rows": rows[request.url.params["timeframe"]]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL", "current_price": 107, "price_source": "live",
+                    "price_session_date": "2026-12-01", "exchangeTimezoneName": "America/New_York",
+                    "ibkr": {"open": 102, "high": 112, "low": 99},
+                }]})
+            return httpx.Response(404)
+
+        daily = self.get_candles(handler).json()
+        self.assertEqual(daily["candles"][-1], ["2026-12-01", 102, 112, 99, 107])
+        self.assertEqual(daily["provisional"]["source"], "IBKR")
+        weekly = self.get_candles(handler, timeframe="W").json()
+        self.assertEqual(weekly["candles"][-1], ["2026-12-04", 98, 112, 96, 107])
+        self.assertEqual(weekly["provisional"]["source"], "D+IBKR")
+
     def test_no_provisional_when_daily_already_covers_session(self):
         def handler(request):
             if request.url.path == "/market-data/prices/history":
