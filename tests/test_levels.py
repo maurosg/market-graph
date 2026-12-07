@@ -184,10 +184,11 @@ class WatchlistTest(GraphTestCase):
         def handler(request):
             if request.url.path == '/tickers':
                 return httpx.Response(200, json={
-                    'total': 2,
+                    'total': 3,
                     'rows': [
-                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD'},
-                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR'},
+                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'market': 'USA'},
+                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'market': 'EU'},
+                        {'ticker': 'SAP.DE', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'USD', 'market': 'EU'},
                     ],
                 })
             if request.url.path == '/config/note':
@@ -200,8 +201,14 @@ class WatchlistTest(GraphTestCase):
             if request.url.path == '/long-positions':
                 return httpx.Response(200, json={
                     'total': 1,
-                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Directa, IBKR'}],
+                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Ignored'}],
                 })
+            if request.url.path == '/portfolio/positions/broker-markets':
+                return httpx.Response(200, json={'rows': [
+                    {'ticker': 'AAPL', 'broker': 'Directa', 'market': 'USA'},
+                    {'ticker': 'AAPL', 'broker': 'IBKR', 'market': 'USA'},
+                    {'ticker': 'ENI.MI', 'broker': 'Directa', 'market': 'EU'},
+                ]})
             return httpx.Response(404)
 
         with TestClient(graph.app) as client:
@@ -218,7 +225,14 @@ class WatchlistTest(GraphTestCase):
         self.assertEqual(response.json()['portfolio_statuses'], ['Da vendere', 'In osservazione'])
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
         self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
+        self.assertEqual(by_ticker['AAPL']['market'], 'USA')
+        self.assertEqual(by_ticker['AAPL']['broker_markets'], [
+            {'broker': 'Directa', 'market': 'USA'}, {'broker': 'IBKR', 'market': 'USA'},
+        ])
+        self.assertEqual(by_ticker['ENI.MI']['broker_markets'], [])
         self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
+        self.assertEqual(by_ticker['ENI.MI']['market'], 'EU')
+        self.assertEqual(by_ticker['SAP.DE']['market'], 'EU')
 
     def test_ticker_alert_filter_only_returns_requested_journal_matches(self):
         def handler(request):

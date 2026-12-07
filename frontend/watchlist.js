@@ -1,6 +1,47 @@
 const TICKER_BATCH_SIZE = 250;
 
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const collator = new Intl.Collator('it');
+
+export const ALL_BROKERS = '__all__';
+const PURCHASED_STATUS = 'acquistato';
+const BROKER_MARKET_SEPARATOR = '::';
+const MARKET_ORDER = { EU: 0, USA: 1, Altro: 2 };
+
+export const isPurchasedStatus = status => String(status || '').trim().toLowerCase() === PURCHASED_STATUS;
+
+export function brokerMarketKey(broker, market) {
+  return broker + BROKER_MARKET_SEPARATOR + market;
+}
+
+export function buildBrokerMarketOptions(items) {
+  const seen = new Map();
+  for (const item of items) {
+    if (!isPurchasedStatus(item.status)) continue;
+    for (const { broker, market } of item.broker_markets || []) {
+      const id = broker.toLowerCase() + BROKER_MARKET_SEPARATOR + market;
+      if (!seen.has(id)) {
+        seen.set(id, { value: brokerMarketKey(broker, market), broker, market, label: `${broker} · ${market}` });
+      }
+    }
+  }
+  return [...seen.values()].sort((a, b) =>
+    collator.compare(a.broker, b.broker) ||
+    (MARKET_ORDER[a.market] ?? 99) - (MARKET_ORDER[b.market] ?? 99) ||
+    collator.compare(a.market, b.market),
+  );
+}
+
+export function matchesBrokerFilter(item, selection) {
+  if (selection === ALL_BROKERS) return true;
+  const sep = selection.indexOf(BROKER_MARKET_SEPARATOR);
+  if (sep < 0) return true;
+  const selectedBroker = selection.slice(0, sep).toLowerCase();
+  const selectedMarket = selection.slice(sep + BROKER_MARKET_SEPARATOR.length);
+  return (item.broker_markets || []).some(({ broker, market }) =>
+    broker.toLowerCase() === selectedBroker && market === selectedMarket,
+  );
+}
 
 /** Refresh visible ticker changes in bounded batches, clearing closed/stale results. */
 export class WatchlistPrices {

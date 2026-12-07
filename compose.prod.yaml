@@ -15,6 +15,7 @@ services:
       MARKET_DATA_SERVICE_URL: ${MARKET_DATA_SERVICE_URL:-http://market-data-router:8003}
       LONG_POSITION_SERVICE_URL: ${LONG_POSITION_SERVICE_URL:-http://market-long-position-engine:8015}
       NOTES_SERVICE_URL: ${NOTES_SERVICE_URL:-http://notes-router:8005}
+      PORTFOLIO_SERVICE_URL: ${PORTFOLIO_SERVICE_URL:-http://market-portfolio-engine:8004}
       LIVE_PRICING_SERVICE_URL: ${LIVE_PRICING_SERVICE_URL:-http://live-pricing-service:8008}
       GRAPH_DATABASE_URL: ${GRAPH_DATABASE_URL:-}
       RELEASE_ID: ${RELEASE_ID:-local}
@@ -25,10 +26,12 @@ services:
     mem_limit: 256m
     pids_limit: 64
     healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
-      interval: 10s
+      test: [CMD, /usr/local/bin/busybox, wget, -q, -T, "3", -O, /dev/null, "http://127.0.0.1:8000/health"]
+      interval: 15s
       timeout: 5s
-      retries: 6
+      retries: 4
+      start_period: 15s
+      start_interval: 5s
     logging:
       options: {max-size: "10m", max-file: "3"}
 

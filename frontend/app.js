@@ -3,7 +3,13 @@ import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
-import { matchTickerAlerts, WatchlistPrices } from './watchlist.js';
+import {
+  ALL_BROKERS,
+  WatchlistPrices,
+  buildBrokerMarketOptions,
+  matchTickerAlerts,
+  matchesBrokerFilter,
+} from './watchlist.js';
 import { setupJournal } from './journal.js';
 import { setupTickerPanel } from './ticker-panel.js';
 
@@ -28,8 +34,6 @@ const cache = new Map();
 const profileCache = new Map();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
-const ALL_BROKERS = '__all__';
-const BROKER_OPTIONS = [ALL_BROKERS, 'IBKR', 'Directa'];
 
 const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
 
@@ -44,6 +48,7 @@ let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
 let portfolioStatuses = new Set();
+let validBrokerValues = new Set([ALL_BROKERS]);
 let appliedFilters = { status: ALL_STATUSES, broker: ALL_BROKERS, alert: 'all' };
 let filterRequest;
 let failedFilter;
@@ -416,7 +421,7 @@ async function loadOlder(retry = false) {
 function normalizeWatchlistFilters({ status, broker, alert }) {
   return {
     status,
-    broker: portfolioStatuses.has(status) && BROKER_OPTIONS.includes(broker)
+    broker: portfolioStatuses.has(status) && validBrokerValues.has(broker)
       ? broker : ALL_BROKERS,
     alert: alertStatuses.has(status) && ['configured', 'active'].includes(alert) ? alert : 'all',
   };
@@ -451,7 +456,7 @@ async function applyWatchlistFilters(preferredTicker, requested = {
   const initialSelection = selected;
   let visible = tickers.filter(item =>
     (filters.status === ALL_STATUSES || item.status === filters.status) &&
-    (filters.broker === ALL_BROKERS || (item.brokers || []).some(name => name.toLowerCase() === filters.broker.toLowerCase())),
+    matchesBrokerFilter(item, filters.broker),
   );
   if (filters.alert !== 'all' && visible.length) {
     const controller = filterRequest = new AbortController();
@@ -538,6 +543,12 @@ async function loadTickers() {
     );
     const status = [saved.status, 'Acquistato'].find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
+    const brokerOptions = buildBrokerMarketOptions(tickers);
+    brokerFilter.replaceChildren(
+      new Option('Tutti', ALL_BROKERS),
+      ...brokerOptions.map(option => new Option(option.label, option.value)),
+    );
+    validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
     statusFilter.disabled = !tickers.length;
     appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
     await applyWatchlistFilters(selected?.ticker ?? saved.ticker, { ...appliedFilters, alert: saved.alert });

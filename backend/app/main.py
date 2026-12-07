@@ -29,6 +29,7 @@ SERVICE = "market-graph"
 TICKER_URL = os.getenv("TICKER_SERVICE_URL", "http://ticker-router:8002").rstrip("/")
 CONFIG_URL = os.getenv("CONFIG_SERVICE_URL", "http://config-router:8001").rstrip("/")
 LONG_POSITION_URL = os.getenv("LONG_POSITION_SERVICE_URL", "http://market-long-position-engine:8015").rstrip("/")
+PORTFOLIO_URL = os.getenv("PORTFOLIO_SERVICE_URL", "http://market-portfolio-engine:8004").rstrip("/")
 LIVE_PRICING_URL = os.getenv("LIVE_PRICING_SERVICE_URL", "http://live-pricing-service:8008").rstrip("/")
 MARKET_DATA_URL = os.getenv("MARKET_DATA_SERVICE_URL", "http://market-data-router:8003").rstrip("/")
 NOTES_URL = os.getenv("NOTES_SERVICE_URL", "http://notes-router:8005").rstrip("/")
@@ -77,44 +78,43 @@ def version():
     return {"service": SERVICE, "release": os.getenv("RELEASE_ID", "local")}
 
 
-async def active_brokers_by_ticker(request: Request) -> dict[str, list[str]]:
-    """Read active Long Position brokers per ticker; never fail /api/tickers on outage."""
-    brokers: dict[str, set[str]] = {}
-    offset = 0
+async def active_long_position_tickers(request: Request) -> set[str]:
+    """Keep the broker filter scoped to active Long Position plans."""
+    symbols = set()
     try:
-        while offset < 10000:
+        for offset in range(0, 10000, 1000):
             payload = await upstream(
-                request,
-                f"{LONG_POSITION_URL}/long-positions",
-                active="true",
-                limit=1000,
-                offset=offset,
+                request, f"{LONG_POSITION_URL}/long-positions",
+                active="true", limit=1000, offset=offset,
             )
             for row in payload.get("rows", []):
-                if not row.get("active"):
-                    continue
-                symbol = str(row.get("ticker") or "").strip().upper()
-                raw_broker = str(row.get("broker") or "")
-                if not symbol or not raw_broker:
-                    continue
-                for part in raw_broker.split(","):
-                    name = part.strip()
-                    if name:
-                        brokers.setdefault(symbol, set()).add(name)
-            offset += 1000
-            if offset >= int(payload.get("total") or 0):
+                if row.get("active") and row.get("ticker"):
+                    symbols.add(str(row["ticker"]).strip().upper())
+            if offset + 1000 >= int(payload.get("total") or 0):
                 break
     except (HTTPException, ValueError, TypeError, KeyError):
-        return {}
-    return {symbol: sorted(values, key=str.casefold) for symbol, values in brokers.items()}
+        return set()
+    return symbols
 
+
+async def portfolio_broker_markets(request: Request) -> dict[str, list[dict[str, str]]]:
+    """Read Portfolio memberships without making the ticker list depend on their availability."""
+    try:
+        payload = await upstream(request, f"{PORTFOLIO_URL}/portfolio/positions/broker-markets")
+        result = {}
+        for row in payload["rows"]:
+            result.setdefault(row["ticker"], []).append({"broker": row["broker"], "market": row["market"]})
+        return result
+    except (HTTPException, ValueError, TypeError, KeyError):
+        return {}
 
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, brokers = await asyncio.gather(
+    first, config, active_symbols, memberships = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
-        active_brokers_by_ticker(request),
+        active_long_position_tickers(request),
+        portfolio_broker_markets(request),
     )
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
@@ -134,13 +134,17 @@ async def tickers(request: Request):
             extra_states.add(status)
             canonical[key] = status
         symbol = row["ticker"]
+        normalized_symbol = symbol.strip().upper()
+        pairs = memberships.get(normalized_symbol, []) if normalized_symbol in active_symbols else []
         items.append({
             "ticker": symbol,
             "name": row.get("shortName") or "",
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
+            "market": row.get("market") or "Altro",
             "tick_size": row.get("tick_size"),
-            "brokers": brokers.get(symbol.strip().upper(), []),
+            "brokers": sorted({pair["broker"] for pair in pairs}, key=str.casefold),
+            "broker_markets": pairs,
         })
     return {
         "statuses": states + sorted(extra_states, key=str.casefold),

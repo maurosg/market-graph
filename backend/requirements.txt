@@ -1,4 +1,6 @@
 fastapi==0.151.0
+# FastAPI 0.151 uses the pre-1.46 OpenTelemetry logger signature.
+opentelemetry-api==1.45.3
 uvicorn==0.54.0
 httpx==0.28.1
 PyJWT[crypto]==2.15.1
