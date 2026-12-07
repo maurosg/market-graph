@@ -89,8 +89,8 @@ l’eliminazione di una nota dal diario incorporato aggiorna subito questi livel
 (`ok`/`unavailable`), `quote`, `fx` e `prices_status` (`ok`/`unavailable`). Il campo
 `position.latest_purchase_date` contiene la data ISO fornita da Long Position
 oppure `null`. Le quote contengono `current_price`, `price_source`, `price_as_of`,
-`data_status`, mantenendo
-la provenienza del servizio prezzi. `position_status=ok` con `position=null` significa
+`data_status` e, quando disponibile, `exchangeTimezoneName` per le bande orarie,
+mantenendo la provenienza del servizio prezzi. `position_status=ok` con `position=null` significa
 assenza di posizione attiva, non errore. La ricerca paginata rifiuta risultati
 incompleti oltre 10.000 candidati e controlla l'identità dopo il filtro substring.
 
@@ -117,17 +117,26 @@ stessa seduta, con i dati orari come ripiego per i campi mancanti. In W unisce
 le D pubblicate della settimana alla D provvisoria. La candela è contrassegnata
 come provvisoria finché Graph legge la barra definitiva di Market Data.
 
+In H, mentre visualizzi un ticker configurato su IBKR, Graph rilegge le ore
+provvisorie ogni minuto a pagina visibile. Market Data aggrega barre IBKR da
+cinque minuti della seduta regolare, con la prima ora ancorata all'apertura e
+l'ultima troncata alla chiusura. Graph mostra **Provvisoria (IBKR 5 min)** e
+sostituisce ogni barra quando lo storico contiene lo stesso orario. La prima
+barra può comparire all'aggiornamento successivo all'apertura del grafico.
+
 **Bid/Ask**, dopo **POC Custom**, mostra le due linee in H, D e W. Le etichette
 riportano prezzo e quantità quando disponibile. Sopra il grafico compaiono
 spread in valuta, percentuale calcolata sul punto medio e ora della quotazione.
 In **Configurazione** puoi cambiare colore, spessore e tratteggio per ogni linea.
 Il pulsante si abilita con una coppia IBKR valida. La coppia scade alla chiusura
-della seduta o dopo dieci minuti dall'aggiornamento della quotazione. La serie H
-continua a usare le candele orarie pubblicate da Market Data.
+della seduta o dopo dieci minuti dall'aggiornamento della quotazione.
 
 `GET /api/levels` inoltra l'oggetto facoltativo `quote.ibkr` della quotazione
 risolta. Graph legge questo oggetto anche per costruire le candele D e W senza
-richiedere altre quotazioni al provider.
+richiedere altre quotazioni al provider. La prima pagina H di `GET /api/candles`
+include `hourly_ibkr` e `provisional_hours`, una lista di data/ora UTC e fonte
+per le ore provvisorie presenti nella risposta. Le pagine precedenti e le letture
+con `include_provisional=false` usate da POC Custom leggono solo lo storico.
 
 ## Aspetto, icone e variazioni della watchlist
 
@@ -136,6 +145,15 @@ nome accessibile indica il tema da attivare. La preferenza è persistita nel bro
 (`market-graph.theme`); al primo accesso segue il tema del dispositivo. **Mostra
 nome ticker**, in alto nell’elenco, abilita/disabilita il nome esteso mantenendo
 simbolo e variazione; la scelta è locale e persistita (`market-graph.show-names`).
+
+In **Configurazione**, **Bande temporali** alterna due tonalità leggere dello
+sfondo in entrambi i temi. In **H** il colore cambia a ogni seduta visualizzata,
+secondo la data nel fuso dell'exchange indicato da Live Pricing. Se manca il fuso
+dell'exchange, usa Europe/Rome come l'asse orario. In **D** le settimane iniziano
+il lunedì. In **W** la banda segue il mese della data della candela settimanale.
+Zoom e scorrimento mantengono le divisioni sui dati. Le bande sono attive
+inizialmente e **Salva e chiudi** memorizza la scelta nel browser
+(`market-graph.show-time-bands`).
 
 La watchlist mostra `(prezzo live / chiusura precedente seduta - 1) × 100`, con un
 decimale e segno. Usa esclusivamente `price_source=live`, `market_state=open` e

@@ -11,9 +11,11 @@ const POC_HANDLE_SIZE = 8;
 const POC_HANDLE_STEP = POC_HANDLE_SIZE + 2;
 const POC_SETTINGS_SIZE = 30;
 const POC_SETTINGS_GAP = 3;
+const DAY_MS = 86400000;
+const DEFAULT_SESSION_ZONE = 'Europe/Rome';
 const FONT = '12px "Segoe UI", system-ui, sans-serif';
 const COLORS = {
-  surface: '#ffffff', overlay: '#ffffffdd', grid: '#edf1f5', border: '#dce4ed', text: '#506277',
+  surface: '#ffffff', band: '#f5f8fc', overlay: '#ffffffdd', grid: '#edf1f5', border: '#dce4ed', text: '#506277',
   up: '#008477', down: '#cb4d59', crosshair: '#71859a', label: '#243447',
 };
 const priceFormats = new Map();
@@ -43,6 +45,20 @@ const formatters = {
 };
 
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+
+const sessionDateFormatter = timeZone => new Intl.DateTimeFormat('it-IT', {
+  timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+});
+
+function calendarBand(time, timeframe) {
+  if (timeframe === 'W') {
+    const date = new Date(time);
+    return (date.getUTCFullYear() * 12 + date.getUTCMonth()) % 2 !== 0;
+  }
+  // The Unix epoch is Thursday. Shift the week boundary to Monday.
+  return Math.floor((time + 3 * DAY_MS) / (7 * DAY_MS)) % 2 !== 0;
+}
+
 
 function hexToRgba(hex, alpha) {
   if (typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return `rgba(100, 116, 139, ${alpha})`;
@@ -110,6 +126,11 @@ export class CandleChart {
     });
     this.colors = { ...COLORS };
     this.bars = [];
+    this.timeBandsVisible = true;
+    this.sessionTimeZone = DEFAULT_SESSION_ZONE;
+    this.sessionDate = sessionDateFormatter(DEFAULT_SESSION_ZONE);
+    this.hourlyDates = new Map();
+    this.hourlyShades = new Map();
     this.levels = [];
     this.bidAskLevels = [];
     this.levelsVisible = true;
@@ -167,6 +188,45 @@ export class CandleChart {
     this.schedule(true);
   }
 
+  setTimeBands(visible) {
+    this.timeBandsVisible = visible;
+    this.schedule(true);
+  }
+
+  setSessionTimeZone(timeZone = DEFAULT_SESSION_ZONE) {
+    if (timeZone === this.sessionTimeZone) return;
+    try {
+      this.sessionDate = sessionDateFormatter(timeZone);
+    } catch (error) {
+      if (error instanceof RangeError) return;
+      throw error;
+    }
+    this.sessionTimeZone = timeZone;
+    this.hourlyDates.clear();
+    this.hourlyShades.clear();
+    this.updateHourlyBands();
+    this.schedule(true);
+  }
+
+  updateHourlyBands() {
+    if (this.timeframe !== 'H') return;
+    const days = [];
+    for (const { time } of this.bars) {
+      let day = this.hourlyDates.get(time);
+      if (day === undefined) {
+        day = this.sessionDate.format(time);
+        this.hourlyDates.set(time, day);
+      }
+      if (day !== days.at(-1)) days.push(day);
+    }
+    // Preserve the phase of a loaded session when older candles arrive.
+    const anchor = Math.max(0, days.findIndex(day => this.hourlyShades.has(day)));
+    const anchoredShade = this.hourlyShades.get(days[anchor]) ?? false;
+    this.hourlyShades = new Map(days.map((day, index) => [
+      day, anchoredShade !== (Math.abs(index - anchor) % 2 === 1),
+    ]));
+  }
+
   resize() {
     const width = this.container.clientWidth;
     const height = this.container.clientHeight;
@@ -190,6 +250,9 @@ export class CandleChart {
     this.bars = bars;
     this.hasOlderBars = hasOlderBars;
     this.timeframe = timeframe;
+    this.hourlyDates.clear();
+    this.hourlyShades.clear();
+    this.updateHourlyBands();
     this.spacing = DEFAULT_SPACING;
     const latest = bars.length - 1;
     const at = anchor && bars.length && anchor.time >= bars[0].time && anchor.time <= bars[latest].time
@@ -291,6 +354,7 @@ export class CandleChart {
     this.bars = bars;
     this.hasOlderBars = hasOlderBars;
     this.right += added;
+    this.updateHourlyBands();
     this.schedule(true);
   }
 
@@ -298,6 +362,7 @@ export class CandleChart {
     const pinned = Math.abs(this.right - this.latestRight()) < 0.5;
     this.bars = bars;
     if (pinned) this.right = this.latestRight();
+    this.updateHourlyBands();
     this.schedule(true);
   }
 
@@ -685,6 +750,26 @@ export class CandleChart {
     }
   }
 
+  drawTimeBands(first, last) {
+    if (!this.timeBandsVisible) return;
+    const { ctx, bars, spacing, plotWidth, plotHeight, timeframe } = this;
+    const boundary = index => clamp(Math.round(this.xAt(index) - spacing / 2), 0, plotWidth);
+    const isShaded = index => timeframe === 'H'
+      ? this.hourlyShades.get(this.hourlyDates.get(bars[index].time))
+      : calendarBand(bars[index].time, timeframe);
+    ctx.fillStyle = this.colors.band;
+    let start = null;
+    for (let index = first; index <= last; index++) {
+      if (isShaded(index)) {
+        start ??= boundary(index);
+      } else if (start !== null) {
+        ctx.fillRect(start, 0, boundary(index) - start, plotHeight);
+        start = null;
+      }
+    }
+    if (start !== null) ctx.fillRect(start, 0, boundary(last + 1) - start, plotHeight);
+  }
+
   drawPlot() {
     const { ctx, width, height, plotWidth, plotHeight, bars } = this;
     ctx.fillStyle = this.colors.surface;
@@ -707,6 +792,7 @@ export class CandleChart {
     }
     const padding = Math.max((high - low) * 0.09, Math.max(Math.abs(low), Math.abs(high)) * 0.00001, 1e-10);
     this.range = this.manualRange ?? { min: low - padding, max: high + padding };
+    this.drawTimeBands(first, last);
     this.drawAxes(first, last);
 
     ctx.save();

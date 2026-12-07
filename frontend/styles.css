@@ -208,7 +208,7 @@ button:disabled { opacity: .5; cursor: default; }
 @media (max-width: 700px) { .chart-panel { height: max(650px, 85dvh); } .toolbar { flex-wrap: wrap; } }
 
 :root {
-  --chart-surface: #fff; --chart-overlay: #ffffffeb;
+  --chart-surface: #fff; --chart-band: #f5f8fc; --chart-overlay: #ffffffeb;
   --level-entry: #2166b1; --level-stop: #bd3345; --level-target: #008477;
   --level-reached: #737b86; --level-live: #8044af;
   --positive: #008477; --negative: #bd3345;
@@ -216,7 +216,7 @@ button:disabled { opacity: .5; cursor: default; }
 :root[data-theme="dark"] {
   color-scheme: dark; color: #e2eaf4; background: #101925;
   --muted: #a4b5c9; --border: #334458; --accent: #81d9c6; --surface: #192636;
-  --chart-surface: #192636; --chart-overlay: #192636eb; --chart-grid: #25364a;
+  --chart-surface: #192636; --chart-band: #202e3f; --chart-overlay: #192636eb; --chart-grid: #25364a;
   --chart-border: #334458; --chart-text: #a4b5c9; --chart-up: #4fc6ad;
   --chart-down: #f27a8a; --chart-crosshair: #98aac0;
   --level-entry: #81b8fa; --level-stop: #ff8897; --level-target: #67dac2;
@@ -275,6 +275,19 @@ button:disabled { opacity: .5; cursor: default; }
 .custom-poc-feedback { display: flex; align-items: center; gap: 8px; padding: 2px 10px; font-size: 12px; color: var(--muted); }
 .custom-poc-feedback button, .custom-poc-row button { border: 1px solid var(--border); border-radius: 6px; background: var(--surface); padding: 3px 8px; }
 .custom-poc-fields { display: grid; gap: 8px; }
+.chart-config-option { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.chart-config-option input {
+  appearance: none; display: flex; align-items: center;
+  width: 32px; height: 18px; margin: 0; padding: 2px;
+  border: 1px solid var(--muted); border-radius: 12px; background: var(--border);
+}
+.chart-config-option input::before {
+  content: ""; width: 12px; height: 12px; border-radius: 50%; background: var(--surface);
+}
+.chart-config-option input:checked { background: var(--accent); border-color: var(--accent); }
+.chart-config-option input:checked::before { transform: translateX(14px); }
+.chart-config-option input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
 .custom-poc-fields label, .custom-poc-row { display: flex; align-items: center; gap: 8px; }
 .volume-profile-opacity { display: flex; align-items: center; gap: 8px; }
 .volume-profile-opacity input { flex: 1; min-width: 0; max-width: 9rem; }

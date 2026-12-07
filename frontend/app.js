@@ -32,6 +32,7 @@ const CACHE_AGE = 120_000;
 const MAX_CACHED_SERIES = 12;
 const cache = new Map();
 const profileCache = new Map();
+const sessionTimeZones = new WeakMap();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
 
@@ -118,18 +119,18 @@ function formatProvisionalSource(source) {
 }
 
 function handleQuoteUpdate(quote, item) {
-  if (!active || !item || active.item.ticker !== item.ticker) return;
+  if (!item || selected?.ticker !== item.ticker) return;
+  if (quote?.exchangeTimezoneName) {
+    sessionTimeZones.set(selected, quote.exchangeTimezoneName);
+    chart.setSessionTimeZone(quote.exchangeTimezoneName);
+  }
+  if (!active || active.item.ticker !== item.ticker) return;
   if (active.interval !== 'D' && active.interval !== 'W') return;
   const request = active;
   const latest = request.series.bars.at(-1);
   request.hasIbkr = request.hasIbkr || Boolean(quote?.ibkr || latest?.provisionalSource?.split('+').includes('IBKR'));
   if (request.hasIbkr) {
-    if (!request.refreshingIbkr) {
-      request.refreshingIbkr = true;
-      void readLatestCandle(item, request.interval, request.signal, true).catch(() => {
-        // Keep the displayed candle until history can be read again.
-      }).finally(() => { request.refreshingIbkr = false; });
-    }
+    refreshIbkrCandles(request);
     return;
   }
   if (chart.applyLiveQuote(quote)) {
@@ -137,6 +138,20 @@ function handleQuoteUpdate(quote, item) {
     if (latest && (hoverBar === latest || !hoverBar)) {
       showCandle(latest, true);
     }
+  }
+}
+
+function refreshIbkrCandles(request) {
+  if (request.refreshingIbkr) return;
+  request.refreshingIbkr = true;
+  void readLatestCandle(request.item, request.interval, request.signal, true).catch(() => {
+    // Keep the displayed candles until history can be read again.
+  }).finally(() => { request.refreshingIbkr = false; });
+}
+
+function refreshHourlyCandles() {
+  if (!document.hidden && active?.interval === 'H' && active.series.hourlyIbkr !== false) {
+    refreshIbkrCandles(active);
   }
 }
 
@@ -178,22 +193,29 @@ async function getJson(path, signal) {
   return response.json();
 }
 
-async function getCandles(ticker, interval, signal, before, limit) {
+async function getCandles(ticker, interval, signal, before, limit, includeProvisional = true) {
   const params = new URLSearchParams({ ticker, timeframe: interval, limit: String(limit) });
   if (before) params.set('before', before);
+  if (!includeProvisional) params.set('include_provisional', 'false');
   const payload = await getJson('/api/candles?' + params, signal);
-  const provisional = payload.provisional;
+  const provisional = new Map((payload.provisional_hours || []).map(bar => [bar.datetime, bar.source]));
+  if (payload.provisional) provisional.set(payload.provisional.datetime, payload.provisional.source);
   const bars = payload.candles.map(([key, open, high, low, close]) => ({
     time: candleTime(key),
     open: Number(open),
     high: Number(high),
     low: Number(low),
     close: Number(close),
-    provisional: Boolean(provisional && key === provisional.datetime),
-    provisionalSource: provisional && key === provisional.datetime ? provisional.source : null,
+    provisional: provisional.has(key),
+    provisionalSource: provisional.get(key) ?? null,
     valid: [open, high, low, close].every(value => value != null && value !== ''),
   })).filter(bar => bar.valid && [bar.time, bar.open, bar.high, bar.low, bar.close].every(Number.isFinite));
-  return { bars, before: payload.before };
+  return { bars, before: payload.before, hourlyIbkr: payload.hourly_ibkr };
+}
+
+function sameCandle(left, right) {
+  return right && ['open', 'high', 'low', 'close', 'provisionalSource']
+    .every(field => left[field] === right[field]);
 }
 
 async function readLatestCandle(item, interval, signal, refreshProvisional = false) {
@@ -201,15 +223,38 @@ async function readLatestCandle(item, interval, signal, refreshProvisional = fal
   const displayed = request?.item === item && request.interval === interval;
   const elapsedHours = displayed ? Math.ceil((Date.now() - request.series.loadedAt) / 3_600_000) : 0;
   const limit = displayed ? Math.max(2, Math.min(480, elapsedHours + 2)) : 1;
-  const { bars } = await getCandles(item.ticker, interval, signal, null, limit);
+  const includeProvisional = interval !== 'H' || refreshProvisional;
+  const { bars, hourlyIbkr } = await getCandles(item.ticker, interval, signal, null, limit, includeProvisional);
   const latest = bars.at(-1);
-  if (!displayed || signal.aborted || request !== active || !latest) return latest?.time;
+  if (!displayed || signal.aborted || request !== active) return latest?.time;
   const { series } = request;
+  if (interval === 'H' && includeProvisional) series.hourlyIbkr = hourlyIbkr;
+  if (!latest) return undefined;
   const previous = series.bars.at(-1);
   series.loadedAt = Date.now();
+  if (interval === 'H') {
+    const firstRefreshed = series.bars.findIndex(bar => bar.time >= bars[0].time);
+    const start = firstRefreshed < 0 ? series.bars.length : firstRefreshed;
+    const tail = new Map(series.bars.slice(start).map(bar => [bar.time, bar]));
+    const changed = bars.filter(bar => {
+      const current = tail.get(bar.time);
+      return (!current || current.provisional || !bar.provisional) && !sameCandle(bar, current);
+    });
+    if (changed.length) {
+      for (const bar of changed) tail.set(bar.time, bar);
+      series.bars = series.bars.slice(0, start).concat([...tail.values()].sort((a, b) => a.time - b.time));
+      chart.updateLatest(series.bars);
+      if (!previous) {
+        showMessage('chart');
+        customPocs.setSeriesReady(true);
+      }
+      if (!hoverBar) showCandle(series.bars.at(-1), true);
+      else if (tail.has(hoverBar.time)) showCandle(tail.get(hoverBar.time), true);
+    }
+    return latest.time;
+  }
   const sameProvisional = latest.time === previous?.time && previous.provisional;
-  const changed = sameProvisional && ['open', 'high', 'low', 'close', 'provisionalSource']
-    .some(field => latest[field] !== previous[field]);
+  const changed = sameProvisional && !sameCandle(latest, previous);
   if (!previous || latest.time > previous.time
       || (sameProvisional && (!latest.provisional || (refreshProvisional && changed)))) {
     const first = bars[0].time;
@@ -366,6 +411,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   showMessage('history');
   showCandle(undefined);
   chart.setSeries([], interval);
+  chart.setSessionTimeZone(sessionTimeZones.get(item));
   byId('symbol').textContent = item?.ticker ?? '—';
   byId('instrument-name').textContent = item?.name ?? '';
   displayTimeframe();
@@ -591,6 +637,8 @@ for (const filter of [statusFilter, brokerFilter, alertFilter]) {
 }
 setInterval(refreshWatchlistAlerts, 60_000);
 document.addEventListener('visibilitychange', refreshWatchlistAlerts);
+setInterval(refreshHourlyCandles, 60_000);
+document.addEventListener('visibilitychange', refreshHourlyCandles);
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
 pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
 autoScaleButton.addEventListener('click', () => chart.setAutoScale(!chart.isAutoScale()));

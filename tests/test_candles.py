@@ -82,6 +82,44 @@ class CandlesProvisionalTest(unittest.TestCase):
         self.assertEqual(weekly["candles"][-1], ["2026-12-04", 98, 112, 96, 107])
         self.assertEqual(weekly["provisional"]["source"], "D+IBKR")
 
+    def test_hourly_keeps_missing_hours_provisional_and_prefers_definitive_labels(self):
+        requests = []
+
+        def handler(request):
+            requests.append(request.url.path)
+            if request.url.path == "/market-data/prices/history":
+                return httpx.Response(200, json={"rows": [
+                    {"datetime": "2026-07-10T14:30:00", "open": 102, "high": 105, "low": 100, "close": 104},
+                    {"datetime": "2026-07-10 13:30:00", "open": 100, "high": 103, "low": 99, "close": 102},
+                ]})
+            if request.url.path == "/market-data/providers/ibkr/provisional-hour":
+                self.assertEqual(request.method, "POST")
+                self.assertEqual(request.url.params["ticker"], "AAPL")
+                return httpx.Response(200, json={"eligible": True, "rows": [
+                    {"datetime": label, "open": 101, "high": 109, "low": 98, "close": 107}
+                    for label in ("2026-07-09 19:30:00", "2026-07-10 14:30:00", "2026-07-10 15:30:00")
+                ]})
+            return httpx.Response(404)
+
+        payload = self.get_candles(handler, timeframe="H").json()
+        self.assertTrue(payload["hourly_ibkr"])
+        self.assertEqual(payload["candles"][-2:], [
+            ["2026-07-10T14:30:00", 102, 105, 100, 104],
+            ["2026-07-10 15:30:00", 101, 109, 98, 107],
+        ])
+        self.assertEqual(payload["provisional_hours"], [
+            {"datetime": "2026-07-10 15:30:00", "source": "IBKR 5 min"},
+        ])
+        requests.clear()
+        paged = self.get_candles(handler, timeframe="H", before="2026-07-10 14:30:00").json()
+        self.assertEqual(requests, ["/market-data/prices/history"])
+        self.assertNotIn("provisional_hours", paged)
+
+        requests.clear()
+        history = self.get_candles(handler, timeframe="H", include_provisional=False).json()
+        self.assertEqual(requests, ["/market-data/prices/history"])
+        self.assertNotIn("provisional_hours", history)
+
     def test_no_provisional_when_daily_already_covers_session(self):
         def handler(request):
             if request.url.path == "/market-data/prices/history":

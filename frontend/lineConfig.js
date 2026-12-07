@@ -110,14 +110,20 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
   const resetBtn = byId('config-reset');
   const saveBtn = byId('config-save');
   const body = byId('config-lines-body');
+  const bands = byId('show-time-bands');
   const defaultControls = byId('custom-poc-defaults')?.elements;
   const status = byId('config-status');
-  if (!openBtn || !dialog || !body || !defaultControls) return;
+  if (!openBtn || !dialog || !body || !bands || !defaultControls) return;
   bindCustomPocOpacity(defaultControls);
 
   let savedStyles = {};
   let draftStyles = {};
   let savedDefaults = DEFAULT_CUSTOM_POC_OPTIONS;
+  const bandsKey = 'market-graph.show-time-bands';
+  let savedBands = true;
+  try { savedBands = localStorage.getItem(bandsKey) !== 'false'; } catch {}
+  chart.setTimeBands(savedBands);
+  bands.addEventListener('change', () => chart.setTimeBands(bands.checked));
 
   const currentTheme = () => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 
@@ -224,6 +230,7 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
     await initialLoad;
     if (dialog.open) return;
     draftStyles = structuredClone(savedStyles);
+    bands.checked = savedBands;
     status.textContent = '';
     renderRows();
     writeCustomPocOptions(defaultControls, savedDefaults);
@@ -233,6 +240,7 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
   const cancel = () => {
     draftStyles = structuredClone(savedStyles);
     applyStyles(savedStyles);
+    chart.setTimeBands(savedBands);
     dialog.close();
   };
 
@@ -244,6 +252,8 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
 
   resetBtn?.addEventListener('click', () => {
     draftStyles = {};
+    bands.checked = true;
+    chart.setTimeBands(true);
     applyStyles(draftStyles);
     renderRows();
     writeCustomPocOptions(defaultControls, DEFAULT_CUSTOM_POC_OPTIONS);
@@ -251,6 +261,14 @@ export function setupLineConfigDialog(chart, onCustomPocDefaults) {
   });
 
   saveBtn?.addEventListener('click', async () => {
-    if (await persistStyles(draftStyles)) dialog.close();
+    const showBands = bands.checked;
+    const defaultsChanged = Object.entries(readCustomPocOptions(defaultControls))
+      .some(([key, value]) => value !== savedDefaults[key]);
+    const stylesChanged = JSON.stringify(draftStyles) !== JSON.stringify(savedStyles);
+    if ((defaultsChanged || stylesChanged) && !(await persistStyles(draftStyles))) return;
+    savedBands = showBands;
+    chart.setTimeBands(savedBands);
+    try { localStorage.setItem(bandsKey, String(savedBands)); } catch {}
+    dialog.close();
   });
 }

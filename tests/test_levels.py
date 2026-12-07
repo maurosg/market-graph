@@ -50,13 +50,14 @@ class LevelsTest(GraphTestCase):
         def handler(request):
             if request.url.path == "/live-prices/resolved-summary":
                 return httpx.Response(200, json={"rows": [
-                    {"ticker": "A", "current_price": 42, "ibkr": snapshot},
+                    {"ticker": "A", "current_price": 42, "ibkr": snapshot, "exchangeTimezoneName": "America/New_York"},
                     {"ticker": "EURUSD=X", "current_price": 1.16},
                 ]})
             return httpx.Response(503)
 
         data = self.request(handler).json()
         self.assertEqual(data["quote"]["ibkr"], snapshot)
+        self.assertEqual(data["quote"]["exchangeTimezoneName"], "America/New_York")
         self.assertNotIn("ibkr", data["fx"])
 
     def test_plan_outage_does_not_hide_quote(self):

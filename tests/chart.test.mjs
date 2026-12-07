@@ -16,10 +16,62 @@ function atLatest() {
   Object.assign(chart, {
     bars, spacing: 7, plotWidth: 880, plotHeight: 500,
     range: { min: 5, max: 105 }, container: { style: {} }, wheels: [], schedule() {},
+    hourlyDates: new Map(), hourlyShades: new Map(),
   });
   chart.right = chart.latestRight();
   return chart;
 }
+
+function timeBands(timeframe, dates) {
+  const chart = atLatest();
+  const shaded = [];
+  Object.assign(chart, {
+    timeframe, bars: dates.map(time => ({ time: candleTime(time) })),
+    timeBandsVisible: true, colors: { band: '#f5f8fc' },
+    spacing: 10, plotWidth: 100, plotHeight: 40, xAt: index => 10 + index * 10,
+    hourlyDates: new Map(), hourlyShades: new Map(),
+    ctx: { fillRect(x, y, width, height) { shaded.push([x, y, width, height]); } },
+  });
+  return { chart, shaded };
+}
+
+test('hourly bands follow the exchange date and keep their phase after history is prepended', () => {
+  const { chart, shaded } = timeBands('H', [
+    '2026-03-06 20:30:00', '2026-03-10 00:30:00', '2026-03-10 03:30:00', '2026-03-10 04:30:00',
+  ]);
+  chart.setSessionTimeZone('America/New_York');
+  const shadeAt = index => chart.hourlyShades.get(chart.hourlyDates.get(chart.bars[index].time));
+  assert.deepEqual(chart.bars.map((bar, index) => shadeAt(index)), [false, true, true, false]);
+  chart.drawTimeBands(0, 3);
+  assert.deepEqual(shaded, [[15, 0, 20, 40]]);
+  chart.prepend([{ time: candleTime('2026-03-05 20:30:00') }, ...chart.bars]);
+  assert.deepEqual(chart.bars.map((bar, index) => shadeAt(index)), [true, false, true, true, false]);
+  chart.updateLatest([...chart.bars, { time: candleTime('2026-03-11 04:30:00') }]);
+  assert.equal(shadeAt(5), true);
+  chart.setTimeBands(false);
+  shaded.length = 0;
+  chart.drawTimeBands(0, 5);
+  assert.deepEqual(shaded, []);
+});
+
+test('daily bands use Monday boundaries across New Year and weekly bands use the candle month', () => {
+  for (const [timeframe, dates] of [
+    ['D', ['2026-12-24', '2026-12-28', '2027-01-01', '2027-01-04']],
+    ['W', ['2026-09-25', '2026-10-02', '2026-10-09', '2026-11-06']],
+  ]) {
+    const { chart, shaded } = timeBands(timeframe, dates);
+    chart.drawTimeBands(0, 3);
+    const shades = [10, 20, 30, 40].map(x => shaded.some(([left, , width]) => left <= x && x < left + width));
+    assert.equal(shades[0], shades[3]);
+    assert.equal(shades[1], shades[2]);
+    assert.notEqual(shades[0], shades[1]);
+    // The overlap retains the same shade after the first visible candle changes.
+    shaded.length = 0;
+    chart.drawTimeBands(1, 3);
+    assert.deepEqual([20, 30, 40].map(x => shaded.some(([left, , width]) => left <= x && x < left + width)),
+      shades.slice(1));
+  }
+});
 
 test('drawing prices use two decimal places without snapping to a tick', () => {
   assert.equal(formatDrawingPrice(12.03456), '12.03');

@@ -16,6 +16,14 @@ with sync_playwright() as pw:
     errors = []
     page.on('pageerror', lambda e: errors.append(str(e)))
     page.add_init_script("""(() => {
+        const fillRect = CanvasRenderingContext2D.prototype.fillRect;
+        CanvasRenderingContext2D.prototype.fillRect = function (x, y, width, height) {
+            if (this.canvas.id === 'plot' && x === 0 && y === 0 && width > 300 && height > 300
+                && ['#ffffff', '#192636'].includes(this.fillStyle)) window.timeBandColors = [];
+            if (this.canvas.id === 'plot' && ['#f5f8fc', '#202e3f'].includes(this.fillStyle))
+                (window.timeBandColors ||= []).push(this.fillStyle);
+            return fillRect.call(this, x, y, width, height);
+        };
         const fillText = CanvasRenderingContext2D.prototype.fillText;
         CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
             if (text.startsWith('Massimo di chiusura')) window.pochTooltip = text;
@@ -26,6 +34,7 @@ with sync_playwright() as pw:
     })()""")
     fail = False
     book_enabled = True
+    hourly_phase = None
     no_position = False
     watchlist_mode = 'open'
     alert_calls = []
@@ -69,6 +78,13 @@ with sync_playwright() as pw:
             if watchlist_mode == 'error':
                 route.fulfill(status=503, body='unavailable'); return
             payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
+        elif '/api/candles' in path and 'timeframe=H' in path and 'ticker=A&' in path and hourly_phase and 'include_provisional=false' not in path:
+            payload = {'before': None, 'hourly_ibkr': True, 'candles': [
+                ['2026-10-30 13:30:00', 100, 103, 99, 102],
+                ['2026-10-30 14:30:00', 102, 106, 101, 104 if hourly_phase == 'provisional' else 105],
+            ], 'provisional_hours': [
+                {'datetime': '2026-10-30 14:30:00', 'source': 'IBKR 5 min'},
+            ] if hourly_phase == 'provisional' else []}
         elif '/api/candles' in path:
             candle_requests.append(path)
             days = [f'2026-10-{d:02}' for d in range(1, 32) if d != 22]
@@ -131,7 +147,30 @@ with sync_playwright() as pw:
     page.locator('#config-toggle').click()
     expect(page.get_by_label('Colore Bid IBKR')).to_be_visible()
     expect(page.get_by_label('Colore Ask IBKR')).to_be_visible()
+    bands = page.get_by_role('switch', name='Bande temporali')
+    expect(bands).to_be_checked()
+    page.wait_for_function("() => window.timeBandColors?.includes('#f5f8fc')")
+    bands.uncheck()
+    page.wait_for_function("() => window.timeBandColors?.length === 0")
     page.locator('#config-close').click()
+    page.wait_for_function("() => window.timeBandColors?.includes('#f5f8fc')")
+    page.locator('#config-toggle').click()
+    expect(bands).to_be_checked()
+    bands.uncheck()
+    page.get_by_role('button', name='Salva e chiudi').click()
+    expect(bands).to_be_hidden()
+    page.reload()
+    expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
+    page.wait_for_function("() => window.timeBandColors?.length === 0")
+    page.locator('#config-toggle').click()
+    expect(bands).not_to_be_checked()
+    page.get_by_role('button', name='Ripristina predefiniti').click()
+    expect(bands).to_be_checked()
+    page.get_by_role('button', name='Salva e chiudi').click()
+    page.wait_for_function("() => window.timeBandColors?.includes('#f5f8fc')")
+    page.get_by_role('button', name='Attiva tema notte', exact=True).click()
+    page.wait_for_function("() => window.timeBandColors?.includes('#202e3f')")
+    page.get_by_role('button', name='Attiva tema giorno', exact=True).click()
     book_enabled = False
     page.locator('#refresh-levels').click()
     expect(bid_ask).to_be_disabled()
@@ -653,7 +692,17 @@ with sync_playwright() as pw:
     expect(page.locator('#levels-panel')).not_to_be_visible()
     page.get_by_role('button', name='Mostra prezzi e valori', exact=True).click()
     expect(page.locator('#levels-panel')).to_be_visible()
-    page.get_by_role('button', name='Orario', exact=True).click()
+    hourly_phase = 'provisional'
+    with page.expect_response(lambda response: '/api/candles?' in response.url and 'timeframe=H' in response.url):
+        page.get_by_role('button', name='Orario', exact=True).click()
+    expect(page.locator('#chart-status')).to_be_empty()
+    chart = page.locator('#chart').bounding_box()
+    page.mouse.move(chart['x'] + chart['width'] - 88 - 28, chart['y'] + 100)
+    expect(page.locator('#candle-details')).to_contain_text('Provvisoria (IBKR 5 min)')
+    hourly_phase = 'official'
+    page.clock.fast_forward(60_000)
+    expect(page.locator('#candle-details')).to_contain_text('C 105')
+    expect(page.locator('#candle-details')).not_to_contain_text('Provvisoria')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
     page.locator('[data-ticker="B"]').click()
     expect(page.locator('#levels-summary thead')).not_to_contain_text('USD')
@@ -683,4 +732,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, empty/error/recovery, Journal and ticker panel resize and persistence, mobile.')
+print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, provisional hourly replacement, empty/error/recovery, Journal and ticker panel resize and persistence, mobile.')

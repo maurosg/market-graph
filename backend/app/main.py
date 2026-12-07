@@ -376,6 +376,37 @@ async def fetch_optional_quote(request: Request, ticker: str) -> dict[str, Any] 
     return None
 
 
+async def fetch_provisional_hours(request: Request, ticker: str) -> dict:
+    """Read the Market Data snapshot and let its worker refresh the selected ticker."""
+    try:
+        response = await request.app.state.client.post(
+            f"{MARKET_DATA_URL}/market-data/providers/ibkr/provisional-hour",
+            params={"ticker": ticker},
+        )
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+
+
+def merge_provisional_hours(bars: list[list], snapshots: list[dict]) -> list[dict]:
+    """Merge temporary hours into the newest page, preferring imported bars at each UTC label."""
+    definitive = {parse_utc_datetime(bar[0]) for bar in bars}
+    earliest = parse_utc_datetime(bars[0][0]) if bars else None
+    provisional = []
+    for row in snapshots:
+        instant = parse_utc_datetime(row.get("datetime"))
+        ohlc = valid_ohlc(row)
+        if instant is None or ohlc is None or instant in definitive or (earliest and instant < earliest):
+            continue
+        label = instant.strftime("%Y-%m-%d %H:%M:%S")
+        bars.append([label, *ohlc])
+        provisional.append({"datetime": label, "source": "IBKR 5 min"})
+    if provisional:
+        bars.sort(key=lambda bar: parse_utc_datetime(bar[0]))
+    return provisional
+
+
 @app.get("/api/candles")
 async def candles(
     request: Request,
@@ -383,6 +414,7 @@ async def candles(
     timeframe: Literal["H", "D", "W"] = "D",
     limit: Annotated[int, Query(ge=1, le=3000)] = 480,
     before: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2})?$")] = None,
+    include_provisional: bool = True,
 ):
     # The upstream end is inclusive. Discard the boundary bar, if still present.
     boundary = (before or "").replace("T", " ")
@@ -391,7 +423,12 @@ async def candles(
         ticker=ticker, timeframe=timeframe, end=boundary,
         limit=limit + 1 + bool(boundary), sort_dir="desc",
     )
-    if not boundary and timeframe in ("D", "W"):
+    hourly = {}
+    provisional_hourly = not boundary and timeframe == "H" and include_provisional
+    if provisional_hourly:
+        history, hourly = await asyncio.gather(history_task, fetch_provisional_hours(request, ticker))
+        hourly_rows, quote, daily_rows = [], None, []
+    elif not boundary and timeframe in ("D", "W"):
         extra_tasks = [
             fetch_optional_hourly(request, ticker),
             fetch_optional_quote(request, ticker),
@@ -430,11 +467,15 @@ async def candles(
             bars.append(bar)
             provisional = {"datetime": bar[0], "source": source}
 
-    return {
+    result = {
         "candles": bars,
         "before": selected[-1]["datetime"] if has_more else None,
         "provisional": provisional,
     }
+    if provisional_hourly:
+        result["hourly_ibkr"] = hourly.get("eligible")
+        result["provisional_hours"] = merge_provisional_hours(bars, hourly.get("rows", []))
+    return result
 
 
 def positive_float(value: object) -> float | None:
@@ -486,7 +527,7 @@ async def levels(
         rows = response.json()["rows"]
         fields = (
             "current_price", "price_source", "price_as_of", "data_status",
-            "price_session_date", "market_state", "live_open",
+            "price_session_date", "market_state", "live_open", "exchangeTimezoneName",
         )
         result = {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
         for row in rows:
