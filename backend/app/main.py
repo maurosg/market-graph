@@ -452,7 +452,11 @@ async def fetch_provisional_hours(request: Request, ticker: str) -> dict:
         return {}
 
 
-def merge_provisional_hours(bars: list[list], snapshots: list[dict]) -> list[dict]:
+def merge_provisional_hours(
+    bars: list[list],
+    snapshots: list[dict],
+    quote: dict[str, Any] | None = None,
+) -> list[dict]:
     """Merge temporary hours into the newest page, preferring imported bars at each UTC label."""
     definitive = {parse_utc_datetime(bar[0]) for bar in bars}
     earliest = parse_utc_datetime(bars[0][0]) if bars else None
@@ -467,6 +471,20 @@ def merge_provisional_hours(bars: list[list], snapshots: list[dict]) -> list[dic
         provisional.append({"datetime": label, "source": "IBKR 5 min"})
     if provisional:
         bars.sort(key=lambda bar: parse_utc_datetime(bar[0]))
+        price = positive_float((quote or {}).get("current_price"))
+        source = (quote or {}).get("price_source")
+        as_of = parse_utc_datetime((quote or {}).get("price_as_of"))
+        if price is not None and source in ("live", "last_known_quote") and as_of is not None:
+            last_bar = bars[-1]
+            prov_entry = next((item for item in provisional if item["datetime"] == last_bar[0]), None)
+            bar_start = parse_utc_datetime(last_bar[0]) if prov_entry else None
+            if prov_entry and bar_start is not None and bar_start <= as_of < bar_start + timedelta(hours=1):
+                last_bar[2] = max(last_bar[2], price)
+                last_bar[3] = min(last_bar[3], price)
+                last_bar[4] = price
+                phase = str((quote or {}).get("live_session") or (quote or {}).get("price_phase") or "").strip().lower()
+                quote_label = PHASE_LABELS.get(phase, "live")
+                prov_entry["source"] = f'{prov_entry["source"]}+{quote_label}'
     return provisional
 
 
@@ -489,8 +507,12 @@ async def candles(
     hourly = {}
     provisional_hourly = not boundary and timeframe == "H" and include_provisional
     if provisional_hourly:
-        history, hourly = await asyncio.gather(history_task, fetch_provisional_hours(request, ticker))
-        hourly_rows, quote, daily_rows = [], None, []
+        history, hourly, quote = await asyncio.gather(
+            history_task,
+            fetch_provisional_hours(request, ticker),
+            fetch_optional_quote(request, ticker),
+        )
+        hourly_rows, daily_rows = [], []
     elif not boundary and include_provisional and timeframe in ("D", "W", "M"):
         extra_tasks = [
             fetch_optional_hourly(request, ticker),
@@ -540,7 +562,7 @@ async def candles(
     }
     if provisional_hourly:
         result["hourly_ibkr"] = hourly.get("eligible")
-        result["provisional_hours"] = merge_provisional_hours(bars, hourly.get("rows", []))
+        result["provisional_hours"] = merge_provisional_hours(bars, hourly.get("rows", []), quote)
     return result
 
 

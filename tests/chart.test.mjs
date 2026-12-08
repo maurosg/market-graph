@@ -677,6 +677,34 @@ test('applyLiveQuote appends a new provisional bar when session opens and ignore
   assert.equal(scrollButton.hidden, true);
 });
 
+test('applyLiveQuote updates an existing provisional H bar only within its 60-minute window', () => {
+  const chart = Object.create(CandleChart.prototype);
+  const series = [{
+    time: candleTime('2026-12-08 14:30:00'),
+    open: 177.73, high: 184.41, low: 177.73, close: 183.49,
+    provisional: true, provisionalSource: 'IBKR 5 min', valid: true,
+  }];
+  Object.assign(chart, {
+    bars: series, timeframe: 'H', spacing: 7, plotWidth: 880, plotHeight: 500,
+    wheels: [], schedule() {},
+  });
+
+  // Live price inside [14:30, 15:30) UTC aligns close and updates source label
+  assert.equal(chart.applyLiveQuote({
+    current_price: 182.78, price_source: 'live', price_as_of: '2026-12-08T15:29:27Z',
+  }), true);
+  assert.equal(chart.bars[0].close, 182.78);
+  assert.equal(chart.bars[0].high, 184.41);
+  assert.equal(chart.bars[0].low, 177.73);
+  assert.equal(chart.bars[0].provisionalSource, 'IBKR 5 min+live');
+
+  // Live price in the next hour (>= 15:30 UTC) must not overwrite the previous hour bar
+  assert.equal(chart.applyLiveQuote({
+    current_price: 181.0, price_source: 'live', price_as_of: '2026-12-08T15:31:00Z',
+  }), false);
+  assert.equal(chart.bars[0].close, 182.78);
+});
+
 test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates weekly provisional bar', () => {
   assert.equal(weeklyBusinessDate('2026-11-30'), '2026-12-04');
   assert.equal(weeklyBusinessDate('2026-12-02'), '2026-12-04');

@@ -143,6 +143,15 @@ function handleQuoteUpdate(quote, item) {
     chart.setSessionTimeZone(quote.exchangeTimezoneName);
   }
   if (!active || active.item.ticker !== item.ticker) return;
+  if (active.interval === 'H') {
+    if (chart.applyLiveQuote(quote)) {
+      const latest = active.series.bars.at(-1);
+      if (latest && (hoverBar === latest || !hoverBar)) {
+        showCandle(latest, true);
+      }
+    }
+    return;
+  }
   if (active.interval !== 'D' && active.interval !== 'W' && active.interval !== 'M') return;
   const request = active;
   const latest = request.series.bars.at(-1);

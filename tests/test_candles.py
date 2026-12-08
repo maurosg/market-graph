@@ -29,6 +29,24 @@ class CandlesProvisionalTest(unittest.TestCase):
         })
         self.assertEqual(row, (["2026-12-08", 10.3, 10.3, 10.3, 10.3], "Pre-market"))
 
+    def test_merge_provisional_hours_aligns_latest_bar_with_live_quote_in_same_hour(self):
+        bars = [["2026-12-08 13:30:00", 175.0, 178.0, 174.0, 177.5]]
+        snapshots = [{"datetime": "2026-12-08 14:30:00", "open": 177.73, "high": 184.41, "low": 177.73, "close": 183.49}]
+        provisional = graph.merge_provisional_hours(bars, snapshots, {
+            "current_price": 182.78, "price_source": "live", "price_as_of": "2026-12-08T15:29:27Z",
+        })
+        self.assertEqual(bars[-1], ["2026-12-08 14:30:00", 177.73, 184.41, 177.73, 182.78])
+        self.assertEqual(provisional, [{"datetime": "2026-12-08 14:30:00", "source": "IBKR 5 min+live"}])
+
+    def test_merge_provisional_hours_ignores_live_quote_from_next_hour(self):
+        bars = []
+        snapshots = [{"datetime": "2026-12-08 14:30:00", "open": 177.73, "high": 184.41, "low": 177.73, "close": 183.49}]
+        provisional = graph.merge_provisional_hours(bars, snapshots, {
+            "current_price": 181.0, "price_source": "live", "price_as_of": "2026-12-08T15:31:00Z",
+        })
+        self.assertEqual(bars[-1], ["2026-12-08 14:30:00", 177.73, 184.41, 177.73, 183.49])
+        self.assertEqual(provisional, [{"datetime": "2026-12-08 14:30:00", "source": "IBKR 5 min"}])
+
     def get_candles(self, handler, **params):
         query = {"ticker": "AAPL", "timeframe": "D", **params}
         with TestClient(graph.app) as client:

@@ -417,13 +417,35 @@ export class CandleChart {
   }
 
   applyLiveQuote(quote) {
-    if ((this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') || !this.bars.length) return false;
+    if (!this.bars.length) return false;
     if (!quote || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
     const price = Number(quote.current_price);
     if (!Number.isFinite(price) || price <= 0) return false;
 
     const last = this.bars.at(-1);
-    const { sessionDate, phase } = this.resolveQuoteSessionDate(quote, last.time);
+    const phaseLabels = { pre_market: 'Pre-market', after_hours: 'After-hours', overnight: 'Overnight', early: 'EARLY' };
+    const phase = String(quote.live_session || quote.price_phase || '').trim().toLowerCase();
+    const sourceTag = phaseLabels[phase] || 'live';
+
+    if (this.timeframe === 'H') {
+      if (!last.provisional) return false;
+      const rawAsOf = typeof quote.price_as_of === 'string' ? quote.price_as_of.trim() : '';
+      if (!/(Z|[+-]\d{2}:\d{2})$/.test(rawAsOf)) return false;
+      const asOf = Date.parse(rawAsOf);
+      if (!Number.isFinite(asOf) || asOf < last.time || asOf >= last.time + 3_600_000) return false;
+      last.close = price;
+      last.high = Math.max(last.high, price);
+      last.low = Math.min(last.low, price);
+      const parts = (last.provisionalSource || '').split('+').filter(Boolean);
+      const filtered = parts.filter(part => part !== 'live' && !Object.values(phaseLabels).includes(part));
+      filtered.push(sourceTag);
+      last.provisionalSource = filtered.join('+');
+      this.schedule(true);
+      return true;
+    }
+
+    if (this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') return false;
+    const { sessionDate } = this.resolveQuoteSessionDate(quote, last.time);
     if (!sessionDate) return false;
     const targetDate = this.timeframe === 'W'
       ? weeklyBusinessDate(sessionDate)
@@ -433,9 +455,6 @@ export class CandleChart {
     if (!targetDate) return false;
     const targetTime = candleTime(targetDate);
     if (!Number.isFinite(targetTime)) return false;
-
-    const phaseLabels = { pre_market: 'Pre-market', after_hours: 'After-hours', overnight: 'Overnight', early: 'EARLY' };
-    const sourceTag = phaseLabels[phase] || 'live';
 
     if (last.provisional && last.time === targetTime) {
       last.close = price;
