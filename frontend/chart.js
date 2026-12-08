@@ -344,15 +344,17 @@ export class CandleChart {
   }
 
   levelSpan(level) {
-    if (!level.startDate) return { start: 0, end: this.plotWidth };
+    if (!level.startDate) return { start: 0, end: this.plotWidth, originX: null };
     const time = candleTime(level.startDate);
     if (!Number.isFinite(time)) return null;
     const first = lowerBound(this.bars, time);
     const last = this.bars.length - 1;
     if (first > last) return null;
-    const start = Math.max(0, this.xAt(first) - this.spacing / 2);
+    const rawStart = this.xAt(first) - this.spacing / 2;
+    const start = Math.max(0, rawStart);
     const end = Math.min(this.plotWidth, this.xAt(last) + this.spacing / 2);
-    return start < end ? { start, end } : null;
+    const originX = rawStart >= 0 && rawStart <= this.plotWidth ? rawStart : null;
+    return start < end ? { start, end, originX } : null;
   }
 
   visibleLevels() {
@@ -933,41 +935,164 @@ export class CandleChart {
     this.drawPochPeak();
     const levels = this.visibleLevels();
     if (levels.length) {
-      const styles = this.resolvedLineStyles();
-      const entry = levels.find(level => level.isEntry);
-      this.drawDateMarker(this.dateMarker(entry?.purchaseDate), styles[entry?.kind]);
-      let previousLabelY = -Infinity;
-      const visible = levels.map(level => ({ level, span: this.levelSpan(level), y: this.yAt(level.price) }))
-        .filter(({ span, y }) => span && y >= 0 && y <= plotHeight)
-        .sort((a, b) => a.y - b.y);
-      for (const [index, { level, span, y }] of visible.entries()) {
-        const style = styles[level.kind];
-        const color = style?.color || this.colors[level.kind] || level.color;
-        ctx.strokeStyle = color;
-        ctx.lineWidth = style?.width ?? 1;
-        ctx.setLineDash(style ? (DASH_PATTERNS[style.dash] ?? []) : (level.live ? [2, 4] : [7, 4]));
-        ctx.beginPath();
-        ctx.moveTo(span.start, y);
-        ctx.lineTo(span.end, y);
-        ctx.stroke();
-        const labelY = Math.max(10, previousLabelY + 19, Math.min(y, plotHeight - 10 - (visible.length - index - 1) * 19));
-        previousLabelY = labelY;
-        const price = formatPrice(level.price, Math.min(12, Math.max(this.digits, 2, 3 - Math.floor(Math.log10(level.price)))));
-        const text = [level.label, price, level.detail].filter(Boolean).join(' ');
-        const labelWidth = ctx.measureText(text).width + 10;
-        const rightLabel = level.kind === 'bid' || level.kind === 'ask';
-        const labelX = rightLabel ? Math.max(5, plotWidth - labelWidth - 5)
-          : clamp(span.start + 5, 5, Math.max(5, plotWidth - labelWidth - 5));
-        ctx.fillStyle = this.colors.overlay;
-        ctx.fillRect(labelX, labelY - 9, labelWidth, 18);
-        ctx.fillStyle = color;
-        ctx.fillText(text, labelX + 5, labelY);
-      }
-      ctx.setLineDash([]);
-      ctx.lineWidth = 1;
+      this.drawLevels(levels);
     }
     ctx.restore();
     if (first < 65) this.onNearStart();
+  }
+
+  computeLevelLabels(visible, measureWidth) {
+    const LABEL_HEIGHT = 16;
+    const HALF = LABEL_HEIGHT / 2;
+    const LINE_OFFSET = 2;
+    const DIAMOND_RADIUS = 4;
+    const { plotWidth, plotHeight } = this;
+
+    const prepared = visible.map(item => {
+      const { level } = item;
+      const price = formatPrice(level.price, Math.min(12, Math.max(this.digits || 2, 2, 3 - Math.floor(Math.log10(level.price)))));
+      const text = [level.label, price, level.detail].filter(Boolean).join(' ');
+      const width = measureWidth(text) + 10;
+      return { ...item, text, width };
+    });
+
+    const isRight = kind => kind === 'bid' || kind === 'ask';
+    const isAlert = kind => kind === 'alert_breakout' || kind === 'alert_pull_back';
+    const leftItems = prepared.filter(({ level }) => !isRight(level.kind) && !isAlert(level.kind));
+    const rightItems = prepared.filter(({ level }) => isRight(level.kind));
+    const alertItems = prepared.filter(({ level }) => isAlert(level.kind));
+
+    const placed = [];
+    const placedLeft = [];
+    let previousLeftY = -Infinity;
+    for (const [index, item] of leftItems.entries()) {
+      const maxBottom = plotHeight - HALF - (leftItems.length - index - 1) * LABEL_HEIGHT;
+      const labelY = Math.max(HALF, previousLeftY + LABEL_HEIGHT, Math.min(item.y, maxBottom));
+      previousLeftY = labelY;
+      const labelX = clamp(item.span.start + 5, 5, Math.max(5, plotWidth - item.width - 5));
+      const box = {
+        ...item,
+        labelX,
+        labelY,
+        top: labelY - HALF,
+        bottom: labelY + HALF,
+        left: labelX,
+        right: labelX + item.width,
+        height: LABEL_HEIGHT,
+      };
+      placedLeft.push(box);
+      placed.push(box);
+    }
+
+    for (const item of rightItems) {
+      const preferredY = item.level.kind === 'ask'
+        ? item.y - LINE_OFFSET - HALF
+        : item.y + LINE_OFFSET + HALF;
+      const labelY = clamp(preferredY, HALF, plotHeight - HALF);
+      const labelX = Math.max(5, plotWidth - item.width - 5);
+      placed.push({
+        ...item,
+        labelX,
+        labelY,
+        top: labelY - HALF,
+        bottom: labelY + HALF,
+        left: labelX,
+        right: labelX + item.width,
+        height: LABEL_HEIGHT,
+      });
+    }
+
+    const placedAlerts = [];
+    for (const item of alertItems) {
+      const preferredY = item.level.kind === 'alert_breakout'
+        ? item.y - LINE_OFFSET - HALF
+        : item.y + LINE_OFFSET + HALF;
+      const labelY = clamp(preferredY, HALF, plotHeight - HALF);
+      const top = labelY - HALF;
+      const bottom = labelY + HALF;
+      let labelX = item.span.originX !== null
+        ? item.span.originX + DIAMOND_RADIUS + 4
+        : item.span.start + 5;
+      const blockers = [...placedLeft, ...placedAlerts];
+      let shifted = true;
+      while (shifted) {
+        shifted = false;
+        for (const other of blockers) {
+          if (top < other.bottom && bottom > other.top
+              && labelX < other.right && labelX + item.width > other.left) {
+            labelX = other.right + 4;
+            shifted = true;
+          }
+        }
+      }
+      labelX = clamp(labelX, 5, Math.max(5, plotWidth - item.width - 5));
+      const box = {
+        ...item,
+        labelX,
+        labelY,
+        top,
+        bottom,
+        left: labelX,
+        right: labelX + item.width,
+        height: LABEL_HEIGHT,
+      };
+      placedAlerts.push(box);
+      placed.push(box);
+    }
+
+    return placed;
+  }
+
+  drawLevels(levels) {
+    const { ctx, plotHeight } = this;
+    const styles = this.resolvedLineStyles();
+    const entry = levels.find(level => level.isEntry);
+    this.drawDateMarker(this.dateMarker(entry?.purchaseDate), styles[entry?.kind]);
+    const visible = levels.map(level => ({ level, span: this.levelSpan(level), y: this.yAt(level.price) }))
+      .filter(({ span, y }) => span && y >= 0 && y <= plotHeight)
+      .sort((a, b) => a.y - b.y);
+
+    // Pass 1: draw lines and start-date diamond markers for Breakout / Pullback.
+    for (const { level, span, y } of visible) {
+      const style = styles[level.kind];
+      const color = style?.color || this.colors[level.kind] || level.color;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = style?.width ?? 1;
+      ctx.setLineDash(style ? (DASH_PATTERNS[style.dash] ?? []) : (level.live ? [2, 4] : [7, 4]));
+      ctx.beginPath();
+      ctx.moveTo(span.start, y);
+      ctx.lineTo(span.end, y);
+      ctx.stroke();
+
+      if ((level.kind === 'alert_breakout' || level.kind === 'alert_pull_back') && span.originX !== null) {
+        const r = 4;
+        const x = span.originX;
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.moveTo(x, y - r);
+        ctx.lineTo(x + r, y);
+        ctx.lineTo(x, y + r);
+        ctx.lineTo(x - r, y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.setLineDash([]);
+    ctx.lineWidth = 1;
+
+    // Pass 2: draw all labels cleanly above lines.
+    const labels = this.computeLevelLabels(visible, text => ctx.measureText(text).width);
+    for (const item of labels) {
+      const style = styles[item.level.kind];
+      const color = style?.color || this.colors[item.level.kind] || item.level.color;
+      ctx.fillStyle = this.colors.overlay;
+      ctx.fillRect(item.labelX, item.top, item.width, item.height);
+      ctx.fillStyle = color;
+      ctx.fillText(item.text, item.labelX + 5, item.labelY);
+    }
   }
 
   drawCustomPocs(first, last) {

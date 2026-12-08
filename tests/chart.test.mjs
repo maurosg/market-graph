@@ -705,6 +705,55 @@ test('applyLiveQuote updates an existing provisional H bar only within its 60-mi
   assert.equal(chart.bars[0].close, 182.78);
 });
 
+test('computeLevelLabels packs left labels with zero vertical gap, anchors Ask/Bid and Breakout/Pullback, and resolves 2D overlaps', () => {
+  const chart = Object.create(CandleChart.prototype);
+  Object.assign(chart, {
+    plotWidth: 800, plotHeight: 400, digits: 2,
+  });
+
+  const fullSpan = { start: 0, end: 800, originX: null };
+  const visible = [
+    { level: { kind: 'target', label: 'TP3', price: 112.37 }, span: fullSpan, y: 100 },
+    { level: { kind: 'target', label: 'TP2', price: 104.38 }, span: fullSpan, y: 104 },
+    { level: { kind: 'ask', label: 'Ask', price: 77.39, detail: '× 100' }, span: fullSpan, y: 108 },
+    { level: { kind: 'live', label: 'Live', price: 77.28 }, span: fullSpan, y: 109 },
+    { level: { kind: 'bid', label: 'Bid', price: 77.26, detail: '× 400' }, span: fullSpan, y: 110 },
+    { level: { kind: 'entry', label: 'Acquisto', price: 74.09 }, span: fullSpan, y: 112 },
+    { level: { kind: 'alert_breakout', label: 'Breakout', price: 110.0 }, span: { start: 0, end: 800, originX: null }, y: 109 },
+    { level: { kind: 'alert_pull_back', label: 'Pullback', price: 70.0 }, span: { start: 300, end: 800, originX: 300 }, y: 200 },
+  ];
+
+  const placed = chart.computeLevelLabels(visible, text => text.length * 7);
+  const byLabel = new Map(placed.map(item => [item.level.label, item]));
+
+  // Left labels stack with zero vertical gap and are never pushed apart by right-side Bid/Ask
+  const tp3 = byLabel.get('TP3');
+  const tp2 = byLabel.get('TP2');
+  const live = byLabel.get('Live');
+  const entry = byLabel.get('Acquisto');
+  assert.equal(tp2.top, tp3.bottom);
+  assert.equal(live.top, tp2.bottom);
+  assert.equal(entry.top, live.bottom);
+
+  // Ask sits 2px above its line and Bid sits 2px below its line, regardless of left-side labels
+  const ask = byLabel.get('Ask');
+  const bid = byLabel.get('Bid');
+  assert.equal(ask.bottom, 108 - 2);
+  assert.equal(bid.top, 110 + 2);
+  assert.ok(ask.labelX > 600);
+  assert.ok(bid.labelX > 600);
+
+  // Breakout sits 2px above its line and shifts right when overlapping a left label
+  const breakout = byLabel.get('Breakout');
+  assert.equal(breakout.bottom, 109 - 2);
+  assert.ok(breakout.left >= tp3.right + 4);
+
+  // Pullback sits 2px below its line and starts right after the diamond marker
+  const pullback = byLabel.get('Pullback');
+  assert.equal(pullback.top, 200 + 2);
+  assert.equal(pullback.left, 300 + 8);
+});
+
 test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates weekly provisional bar', () => {
   assert.equal(weeklyBusinessDate('2026-11-30'), '2026-12-04');
   assert.equal(weeklyBusinessDate('2026-12-02'), '2026-12-04');
@@ -740,9 +789,11 @@ test('note alerts start on the next candle, follow the last candle and keep inde
   const levels = noteAlertLevels({ date: '2026-11-28', alert_breakout: 55, alert_pull_back: 45 });
   assert.equal(levels.length, 2);
   for (const level of levels) {
+    const startX = chart.xAt(1) - chart.spacing / 2;
     assert.deepEqual(chart.levelSpan(level), {
-      start: chart.xAt(1) - chart.spacing / 2,
+      start: startX,
       end: chart.xAt(2) + chart.spacing / 2,
+      originX: startX,
     });
   }
   assert.equal(chart.levelSpan({ ...levels[0], startDate: '2026-12-10' }), null);
