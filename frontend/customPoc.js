@@ -1,10 +1,10 @@
-import { candleTime, weeklyBusinessDate } from './chart.js';
+import { candleTime, monthlyBusinessDate, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
 import { DRAWING_LABELS, DrawingTools, formatDrawingPrice, formatMeasureLabel } from './drawingTools.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
-const PROFILE_PAGE_DAYS = { H: 14, D: 365, W: 7 * 365 };
+const PROFILE_PAGE_DAYS = { H: 14, D: 365, W: 7 * 365, M: 30 * 365 };
 const DRAWING_STYLE = {
   color: '#2563eb', width: 1.5, dash: 'solid', visible: true,
   fill: true, fill_opacity: 20, extend_right: false, show_price_delta: false, font_size: 14,
@@ -23,6 +23,7 @@ function candleKey(time, timeframe) {
 
 function inputKey(value, timeframe) {
   if (timeframe === 'W') return weeklyBusinessDate(value);
+  if (timeframe === 'M') return monthlyBusinessDate(value);
   if (timeframe === 'H') return value.replace('T', ' ') + (value.length === 16 ? ':00' : '');
   return value;
 }
@@ -36,11 +37,16 @@ function rangeLabel(drawing) {
 }
 
 function* pointWindows(drawing, displayTimeframe) {
-  let firstDay = candleTime(drawing.start.slice(0, 10)) - (drawing.timeframe === 'W' ? 4 * DAY : 0);
+  let firstDay = drawing.timeframe === 'M'
+    ? candleTime(drawing.start.slice(0, 8) + '01')
+    : candleTime(drawing.start.slice(0, 10)) - (drawing.timeframe === 'W' ? 4 * DAY : 0);
   let lastDay = candleTime(drawing.end.slice(0, 10)) + (drawing.timeframe === 'W' ? 2 * DAY : 0);
   if (displayTimeframe === 'W') {
     firstDay = candleTime(weeklyBusinessDate(candleKey(firstDay, 'D')));
     lastDay = candleTime(weeklyBusinessDate(candleKey(lastDay, 'D')));
+  } else if (displayTimeframe === 'M') {
+    firstDay = candleTime(monthlyBusinessDate(candleKey(firstDay, 'D')));
+    lastDay = candleTime(monthlyBusinessDate(candleKey(lastDay, 'D')));
   }
   const pastLastDay = lastDay + DAY;
   const pageSize = PROFILE_PAGE_DAYS[displayTimeframe] * DAY;

@@ -148,3 +148,32 @@ class CustomPocTest(unittest.TestCase):
             finally:
                 graph.app.state.client = original
                 client.portal.call(mock.aclose)
+
+    def test_monthly_poc_range_converts_month_bounds_and_validates_month_end(self):
+        def handler(request):
+            if request.url.path == "/config/market":
+                return httpx.Response(200, json={"payload": {"volume_profile_distribution": "min-max"}})
+            self.assertEqual(request.url.path, "/market-data/custom-poc")
+            params = dict(request.url.params)
+            self.assertEqual(params, {
+                "ticker": "ABC", "start": "2026-10-01T00:00:00", "stop": "2026-12-01T00:00:00",
+                "timeframe": "M", "progressive": "true", "volume_distribution": "min-max",
+            })
+            return httpx.Response(200, json={"points": [["2026-10-31", 10.0], ["2026-11-30", 12.0]], "fixed_price": 12.0})
+
+        payload = {"timeframe": "M", "start": "2026-10-31", "end": "2026-11-30",
+                   "display_timeframe": "M", "progressive": True}
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                response = client.post("/api/custom-poc?ticker=abc", json=payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["start"], "2026-10-31")
+                self.assertEqual(response.json()["end"], "2026-11-30")
+                # Non-month-end date is rejected with 422
+                self.assertEqual(client.post("/api/custom-poc?ticker=abc", json={**payload, "start": "2026-10-15"}).status_code, 422)
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)

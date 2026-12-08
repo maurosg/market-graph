@@ -258,6 +258,42 @@ class CandlesProvisionalTest(unittest.TestCase):
         self.assertEqual(len(data["candles"]), 2)
         self.assertEqual(data["candles"][-1], ["2026-12-04", 105.0, 115.0, 103.0, 115.0])
 
+    def test_monthly_provisional_aggregates_current_month_daily_and_intraday(self):
+        def handler(request):
+            if request.url.path == "/market-data/prices/history":
+                tf = request.url.params.get("timeframe")
+                if tf == "M":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-11-30", "open": 90, "high": 106, "low": 88, "close": 104},
+                    ]})
+                if tf == "D":
+                    self.assertEqual(request.url.params.get("limit"), "35")
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-12-02", "open": 108, "high": 112, "low": 107, "close": 111},
+                        {"datetime": "2026-12-01", "open": 105, "high": 109, "low": 104, "close": 108},
+                        {"datetime": "2026-11-30", "open": 100, "high": 105, "low": 99, "close": 104},
+                    ]})
+                if tf == "H":
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-12-03 15:00:00", "open": 111, "high": 116, "low": 110, "close": 115},
+                    ]})
+            if request.url.path == "/live-prices/resolved-summary":
+                return httpx.Response(200, json={"rows": [{
+                    "ticker": "AAPL",
+                    "current_price": 118.0,
+                    "price_source": "live",
+                    "price_session_date": "2026-12-03",
+                    "market_state": "open",
+                    "exchangeTimezoneName": "America/New_York",
+                    "live_open": 111.0,
+                }]})
+            return httpx.Response(404)
+
+        data = self.get_candles(handler, timeframe="M").json()
+        self.assertEqual(data["provisional"], {"datetime": "2026-12-31", "source": "D+H+live"})
+        self.assertEqual(len(data["candles"]), 2)
+        self.assertEqual(data["candles"][-1], ["2026-12-31", 105.0, 118.0, 104.0, 118.0])
+
     def test_upstream_failures_do_not_break_historical_candles(self):
         def handler(request):
             if request.url.path == "/market-data/prices/history" and request.url.params.get("timeframe") == "D":

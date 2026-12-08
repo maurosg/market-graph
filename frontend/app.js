@@ -44,7 +44,7 @@ try {
 } catch {
   // The chart remains usable when storage is unavailable.
 }
-let timeframe = ['H', 'D', 'W'].includes(saved.timeframe) ? saved.timeframe : 'D';
+let timeframe = ['H', 'D', 'W', 'M'].includes(saved.timeframe) ? saved.timeframe : 'D';
 let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
@@ -125,7 +125,7 @@ function handleQuoteUpdate(quote, item) {
     chart.setSessionTimeZone(quote.exchangeTimezoneName);
   }
   if (!active || active.item.ticker !== item.ticker) return;
-  if (active.interval !== 'D' && active.interval !== 'W') return;
+  if (active.interval !== 'D' && active.interval !== 'W' && active.interval !== 'M') return;
   const request = active;
   const latest = request.series.bars.at(-1);
   request.hasIbkr = request.hasIbkr || Boolean(quote?.ibkr || latest?.provisionalSource?.split('+').includes('IBKR'));
@@ -388,7 +388,7 @@ async function togglePoc(key) {
 }
 
 function refreshImportedHistory(ticker) {
-  for (const interval of ['H', 'D', 'W']) cache.delete(JSON.stringify([ticker, interval]));
+  for (const interval of ['H', 'D', 'W', 'M']) cache.delete(JSON.stringify([ticker, interval]));
   profileCache.delete(ticker);
   if (selected?.ticker !== ticker) return;
   chart.setVolumeProfile(undefined, chartConfig.options);

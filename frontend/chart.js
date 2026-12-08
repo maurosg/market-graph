@@ -51,6 +51,10 @@ const sessionDateFormatter = timeZone => new Intl.DateTimeFormat('it-IT', {
 });
 
 function calendarBand(time, timeframe) {
+  if (timeframe === 'M') {
+    const date = new Date(time);
+    return date.getUTCFullYear() % 2 !== 0;
+  }
   if (timeframe === 'W') {
     const date = new Date(time);
     return (date.getUTCFullYear() * 12 + date.getUTCMonth()) % 2 !== 0;
@@ -78,8 +82,17 @@ export function weeklyBusinessDate(isoDate) {
   const parsed = new Date(isoDate + 'T00:00:00Z');
   if (!Number.isFinite(parsed.getTime())) return null;
   const weekday = (parsed.getUTCDay() + 6) % 7; // Monday = 0 .. Sunday = 6
-  const friday = new Date(parsed.getTime() + (4 - weekday) * 86400000);
+  const delta = (4 - weekday + 7) % 7;
+  const friday = new Date(parsed.getTime() + delta * 86400000);
   return friday.toISOString().slice(0, 10);
+}
+
+export function monthlyBusinessDate(isoDate) {
+  if (typeof isoDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null;
+  const parsed = new Date(isoDate + 'T00:00:00Z');
+  if (!Number.isFinite(parsed.getTime())) return null;
+  const monthEnd = new Date(Date.UTC(parsed.getUTCFullYear(), parsed.getUTCMonth() + 1, 0));
+  return monthEnd.toISOString().slice(0, 10);
 }
 
 function lowerBound(bars, time) {
@@ -96,6 +109,7 @@ function lowerBound(bars, time) {
 function nearestIndex(bars, time, timeframe) {
   const lo = lowerBound(bars, time);
   if (timeframe === 'W' && lo < bars.length && bars[lo].time - time < 7 * 86400000) return lo;
+  if (timeframe === 'M' && lo < bars.length && bars[lo].time - time < 32 * 86400000) return lo;
   if (lo === bars.length || (lo > 0 && time - bars[lo - 1].time <= bars[lo].time - time)) return lo - 1;
   return lo;
 }
@@ -367,14 +381,18 @@ export class CandleChart {
   }
 
   applyLiveQuote(quote) {
-    if ((this.timeframe !== 'D' && this.timeframe !== 'W') || !this.bars.length) return false;
+    if ((this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') || !this.bars.length) return false;
     if (!quote || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
     const price = Number(quote.current_price);
     const sessionDate = quote.price_session_date;
     if (!Number.isFinite(price) || price <= 0 || typeof sessionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
       return false;
     }
-    const targetDate = this.timeframe === 'W' ? weeklyBusinessDate(sessionDate) : sessionDate;
+    const targetDate = this.timeframe === 'W'
+      ? weeklyBusinessDate(sessionDate)
+      : this.timeframe === 'M'
+        ? monthlyBusinessDate(sessionDate)
+        : sessionDate;
     if (!targetDate) return false;
     const targetTime = candleTime(targetDate);
     if (!Number.isFinite(targetTime)) return false;
@@ -443,10 +461,14 @@ export class CandleChart {
       const date = new Date(time);
       const friday = Number.isFinite(date.getTime()) && weeklyBusinessDate(date.toISOString().slice(0, 10));
       if (friday) time = candleTime(friday);
+    } else if (this.timeframe === 'M') {
+      const date = new Date(time);
+      const monthEnd = Number.isFinite(date.getTime()) && monthlyBusinessDate(date.toISOString().slice(0, 10));
+      if (monthEnd) time = candleTime(monthEnd);
     }
     const first = this.bars[0].time;
     const last = this.bars.at(-1).time;
-    const period = (this.timeframe === 'H' ? 1 : this.timeframe === 'W' ? 168 : 24) * 3600000;
+    const period = (this.timeframe === 'H' ? 1 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
     if (time < first) return this.xAt((time - first) / period);
     if (time > last) return this.xAt(this.bars.length - 1 + (time - last) / period);
     return this.xAt(nearestIndex(this.bars, time, this.timeframe));
@@ -1053,7 +1075,11 @@ export class CandleChart {
 
   dateMarker(date) {
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
-    const key = this.timeframe === 'W' ? weeklyBusinessDate(date) : date;
+    const key = this.timeframe === 'W'
+      ? weeklyBusinessDate(date)
+      : this.timeframe === 'M'
+        ? monthlyBusinessDate(date)
+        : date;
     const time = key && candleTime(key);
     if (!Number.isFinite(time)) return;
     const index = lowerBound(this.bars, time);

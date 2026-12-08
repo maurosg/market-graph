@@ -1,4 +1,5 @@
 import asyncio
+import calendar
 import importlib.util
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -198,7 +199,13 @@ def valid_ohlc(row: dict[str, Any]) -> tuple[float, float, float, float] | None:
 
 def weekly_business_date(day: date) -> date:
     """Return the Friday of the ISO week containing `day` (matches market-data weekly labels)."""
-    return day + timedelta(days=4 - day.weekday())
+    return day + timedelta(days=(4 - day.weekday()) % 7)
+
+
+def monthly_business_date(day: date) -> date:
+    """Return the calendar month-end date containing `day` (matches market-data monthly labels)."""
+    last_day = calendar.monthrange(day.year, day.month)[1]
+    return date(day.year, day.month, last_day)
 
 
 def build_provisional_daily(
@@ -279,13 +286,14 @@ def build_provisional_daily(
     return None
 
 
-def build_provisional_weekly(
-    last_weekly_date: date | None,
+def _build_provisional_period(
+    last_period_date: date | None,
     daily_rows: list[dict[str, Any]],
     hourly_rows: list[dict[str, Any]],
     quote: dict[str, Any] | None,
+    bucket_fn,
 ) -> tuple[list[Any], str] | None:
-    """Synthesize the current week's provisional bar from D candles + provisional D."""
+    """Synthesize the current W or M provisional bar from D candles + provisional D."""
     daily_entries: list[tuple[date, tuple[float, float, float, float], bool]] = []
     latest_daily_date: date | None = None
     for row in daily_rows:
@@ -305,18 +313,18 @@ def build_provisional_weekly(
         if prov_day is not None:
             daily_entries.append((prov_day, (bar[1], bar[2], bar[3], bar[4]), True))
 
-    weeks: dict[date, list[tuple[date, tuple[float, float, float, float], bool]]] = {}
+    periods: dict[date, list[tuple[date, tuple[float, float, float, float], bool]]] = {}
     for entry in daily_entries:
-        week_friday = weekly_business_date(entry[0])
-        if last_weekly_date is not None and week_friday <= last_weekly_date:
+        period_end = bucket_fn(entry[0])
+        if last_period_date is not None and period_end <= last_period_date:
             continue
-        weeks.setdefault(week_friday, []).append(entry)
+        periods.setdefault(period_end, []).append(entry)
 
-    if not weeks:
+    if not periods:
         return None
 
-    target_friday = max(weeks)
-    entries = sorted(weeks[target_friday], key=lambda item: item[0])
+    target_end = max(periods)
+    entries = sorted(periods[target_end], key=lambda item: item[0])
     o = entries[0][1][0]
     h = max(item[1][1] for item in entries)
     l = min(item[1][2] for item in entries)
@@ -331,7 +339,27 @@ def build_provisional_weekly(
     else:
         source = "D"
 
-    return [target_friday.isoformat(), o, h, l, c], source
+    return [target_end.isoformat(), o, h, l, c], source
+
+
+def build_provisional_weekly(
+    last_weekly_date: date | None,
+    daily_rows: list[dict[str, Any]],
+    hourly_rows: list[dict[str, Any]],
+    quote: dict[str, Any] | None,
+) -> tuple[list[Any], str] | None:
+    """Synthesize the current week's provisional bar from D candles + provisional D."""
+    return _build_provisional_period(last_weekly_date, daily_rows, hourly_rows, quote, weekly_business_date)
+
+
+def build_provisional_monthly(
+    last_monthly_date: date | None,
+    daily_rows: list[dict[str, Any]],
+    hourly_rows: list[dict[str, Any]],
+    quote: dict[str, Any] | None,
+) -> tuple[list[Any], str] | None:
+    """Synthesize the current month's provisional bar from D candles + provisional D."""
+    return _build_provisional_period(last_monthly_date, daily_rows, hourly_rows, quote, monthly_business_date)
 
 
 async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48) -> list[dict[str, Any]]:
@@ -411,7 +439,7 @@ def merge_provisional_hours(bars: list[list], snapshots: list[dict]) -> list[dic
 async def candles(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    timeframe: Literal["H", "D", "W"] = "D",
+    timeframe: Literal["H", "D", "W", "M"] = "D",
     limit: Annotated[int, Query(ge=1, le=3000)] = 480,
     before: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2})?$")] = None,
     include_provisional: bool = True,
@@ -428,18 +456,20 @@ async def candles(
     if provisional_hourly:
         history, hourly = await asyncio.gather(history_task, fetch_provisional_hours(request, ticker))
         hourly_rows, quote, daily_rows = [], None, []
-    elif not boundary and timeframe in ("D", "W"):
+    elif not boundary and include_provisional and timeframe in ("D", "W", "M"):
         extra_tasks = [
             fetch_optional_hourly(request, ticker),
             fetch_optional_quote(request, ticker),
         ]
         if timeframe == "W":
-            extra_tasks.append(fetch_optional_daily(request, ticker))
+            extra_tasks.append(fetch_optional_daily(request, ticker, limit=7))
+        elif timeframe == "M":
+            extra_tasks.append(fetch_optional_daily(request, ticker, limit=35))
         results = await asyncio.gather(history_task, *extra_tasks)
         history = results[0]
         hourly_rows = results[1]
         quote = results[2]
-        daily_rows = results[3] if timeframe == "W" else []
+        daily_rows = results[3] if timeframe in ("W", "M") else []
     else:
         history = await history_task
         hourly_rows, quote, daily_rows = [], None, []
@@ -455,13 +485,14 @@ async def candles(
     ]
 
     provisional: dict[str, str] | None = None
-    if not boundary and timeframe in ("D", "W"):
+    if not boundary and include_provisional and timeframe in ("D", "W", "M"):
         last_date = parse_iso_date(bars[-1][0]) if bars else None
-        built = (
-            build_provisional_daily(last_date, hourly_rows, quote)
-            if timeframe == "D"
-            else build_provisional_weekly(last_date, daily_rows, hourly_rows, quote)
-        )
+        if timeframe == "D":
+            built = build_provisional_daily(last_date, hourly_rows, quote)
+        elif timeframe == "W":
+            built = build_provisional_weekly(last_date, daily_rows, hourly_rows, quote)
+        else:
+            built = build_provisional_monthly(last_date, daily_rows, hourly_rows, quote)
         if built is not None:
             bar, source = built
             bars.append(bar)
@@ -694,7 +725,7 @@ class ChartConfigPayload(BaseModel):
 
 
 class PocRange(BaseModel):
-    timeframe: Literal["H", "D", "W"]
+    timeframe: Literal["H", "D", "W", "M"]
     start: Annotated[str, Field(min_length=10, max_length=19)]
     end: Annotated[str, Field(min_length=10, max_length=19)]
 
@@ -712,6 +743,10 @@ class PocRange(BaseModel):
                 raise ValueError("Data settimanale non valida.")
             first -= timedelta(days=4)
             last += timedelta(days=2)
+        elif self.timeframe == "M":
+            if first != monthly_business_date(first) or last != monthly_business_date(last):
+                raise ValueError("Data mensile non valida.")
+            first = first.replace(day=1)
         return datetime.combine(first, datetime.min.time()), datetime.combine(last + timedelta(days=1), datetime.min.time())
 
     @model_validator(mode="after")
@@ -746,7 +781,7 @@ class CustomPoc(PocRange, CustomPocOptions):
 
 
 class CustomPocQuery(PocRange):
-    display_timeframe: Literal["H", "D", "W"]
+    display_timeframe: Literal["H", "D", "W", "M"]
     tick_size: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
     progressive: bool = True
     points_from: date | None = None
@@ -875,6 +910,8 @@ async def custom_poc_profile(
         bounds = [start.isoformat(" "), last.isoformat(" ")]
     elif payload.display_timeframe == "W":
         bounds = [weekly_business_date(value.date()).isoformat() for value in (start, last)]
+    elif payload.display_timeframe == "M":
+        bounds = [monthly_business_date(value.date()).isoformat() for value in (start, last)]
     else:
         bounds = [value.date().isoformat() for value in (start, last)]
     return {**result, "start": bounds[0], "end": bounds[1]}
