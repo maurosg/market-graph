@@ -168,12 +168,48 @@ function handleQuoteUpdate(quote, item) {
   }
 }
 
-function refreshIbkrCandles(request) {
+const HOURLY_PROVISIONAL_RETRY_MS = [2_000, 5_000, 10_000];
+let hourlyRetryTimer = null;
+
+function clearHourlyRetry() {
+  if (hourlyRetryTimer !== null) {
+    clearTimeout(hourlyRetryTimer);
+    hourlyRetryTimer = null;
+  }
+}
+
+function scheduleHourlyProvisionalRetry(request, attempt = 0) {
+  clearHourlyRetry();
+  if (
+    request !== active
+    || request.signal.aborted
+    || request.interval !== 'H'
+    || request.series.hourlyIbkr === false
+    || request.series.bars.at(-1)?.provisional
+    || attempt >= HOURLY_PROVISIONAL_RETRY_MS.length
+  ) {
+    return;
+  }
+  hourlyRetryTimer = setTimeout(() => {
+    hourlyRetryTimer = null;
+    if (document.hidden || request !== active || request.signal.aborted || request.series.hourlyIbkr === false) return;
+    refreshIbkrCandles(request, () => {
+      if (request === active && !request.signal.aborted && !request.series.bars.at(-1)?.provisional) {
+        scheduleHourlyProvisionalRetry(request, attempt + 1);
+      }
+    });
+  }, HOURLY_PROVISIONAL_RETRY_MS[attempt]);
+}
+
+function refreshIbkrCandles(request, onDone = null) {
   if (request.refreshingIbkr) return;
   request.refreshingIbkr = true;
   void readLatestCandle(request.item, request.interval, request.signal, true).catch(() => {
     // Keep the displayed candles until history can be read again.
-  }).finally(() => { request.refreshingIbkr = false; });
+  }).finally(() => {
+    request.refreshingIbkr = false;
+    onDone?.();
+  });
 }
 
 function refreshHourlyCandles() {
@@ -436,6 +472,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   loadChartConfig(item);
   const interval = timeframe;
   active = null;
+  clearHourlyRetry();
   showMessage('history');
   showCandle(undefined);
   showUpdatedAt(null);
@@ -456,8 +493,9 @@ async function selectSeries(anchor = null, refreshHistory = false) {
 
   const key = JSON.stringify([item.ticker, interval]);
   let series = cache.get(key);
+  const fromCache = Boolean(series && Date.now() - series.loadedAt <= CACHE_AGE);
   try {
-    if (!series || Date.now() - series.loadedAt > CACHE_AGE) {
+    if (!fromCache) {
       showMessage('chart', 'Caricamento storico…');
       const page = await getCandles(item.ticker, interval, signal, null, 480);
       if (signal.aborted) return;
@@ -478,6 +516,13 @@ async function selectSeries(anchor = null, refreshHistory = false) {
     chart.setSeries(series.bars, interval, anchor, Boolean(series.before));
     customPocs.setSeriesReady(Boolean(series.bars.length));
     showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');
+    if (interval === 'H' && series.hourlyIbkr !== false) {
+      if (fromCache) {
+        refreshIbkrCandles(active, () => scheduleHourlyProvisionalRetry(active, 0));
+      } else if (!series.bars.at(-1)?.provisional) {
+        scheduleHourlyProvisionalRetry(active, 0);
+      }
+    }
   } catch {
     if (!signal.aborted) showMessage('chart', 'Impossibile caricare lo storico.', true);
   }
