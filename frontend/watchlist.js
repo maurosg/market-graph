@@ -43,7 +43,37 @@ export function matchesBrokerFilter(item, selection) {
   );
 }
 
-/** Refresh visible ticker changes in bounded batches, clearing closed/stale results. */
+const EXT_SESSION_LABELS = {
+  pre_market: 'Pre-market',
+  after_hours: 'After-hours',
+  overnight: 'Overnight',
+  early: 'EARLY',
+};
+
+function formatChangeEntry(value, title) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const rounded = Math.abs(value) < 0.05 ? 0 : value;
+  return {
+    text: percent.format(rounded === 0 ? 0 : rounded) + '%',
+    direction: rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat',
+    title,
+  };
+}
+
+function applyCellEntry(cell, entry) {
+  if (!cell) return;
+  if (!entry) {
+    cell.textContent = '';
+    delete cell.dataset.direction;
+    cell.removeAttribute('title');
+    return;
+  }
+  cell.textContent = entry.text;
+  cell.dataset.direction = entry.direction;
+  cell.title = entry.title;
+}
+
+/** Refresh visible ticker changes in bounded batches, preserving values while loading. */
 export class WatchlistPrices {
   constructor(list) {
     this.list = list;
@@ -60,21 +90,36 @@ export class WatchlistPrices {
     });
   }
 
+  syncExtColumn() {
+    if (!this.list?.dataset) return;
+    let hasExt = false;
+    for (const pair of this.cells?.values() || []) {
+      if (pair.ext?.textContent) {
+        hasExt = true;
+        break;
+      }
+    }
+    if (hasExt) this.list.dataset.hasExt = 'true';
+    else delete this.list.dataset.hasExt;
+  }
+
   select(items) {
     this.items = items;
     this.cells = new Map();
     for (const button of this.list.querySelectorAll('button[data-ticker]')) {
-      const cell = document.createElement('em');
-      cell.className = 'ticker-change';
+      const main = document.createElement('em');
+      main.className = 'ticker-change';
+      const ext = document.createElement('em');
+      ext.className = 'ticker-ext-change';
       const cached = this.cachedValues.get(button.dataset.ticker);
       if (cached) {
-        cell.textContent = cached.text;
-        cell.dataset.direction = cached.direction;
-        cell.title = cached.title;
+        applyCellEntry(main, cached.main);
+        applyCellEntry(ext, cached.ext);
       }
-      button.append(cell);
-      this.cells.set(button.dataset.ticker, cell);
+      button.append(main, ext);
+      this.cells.set(button.dataset.ticker, { main, ext });
     }
+    this.syncExtColumn();
     this.load();
   }
 
@@ -95,31 +140,23 @@ export class WatchlistPrices {
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
         if (controller.signal.aborted) return;
-        const updated = new Set();
-        for (const row of payload.rows) {
-          const cell = this.cells.get(row.ticker);
-          if (!cell || typeof row.change_pct !== 'number' || !Number.isFinite(row.change_pct)) continue;
-          const rounded = Math.abs(row.change_pct) < 0.05 ? 0 : row.change_pct;
-          const entry = {
-            text: percent.format(rounded === 0 ? 0 : rounded) + '%',
-            direction: rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat',
-            title: 'Prezzo live rispetto alla chiusura della precedente seduta di borsa',
-          };
-          cell.textContent = entry.text;
-          cell.dataset.direction = entry.direction;
-          cell.title = entry.title;
-          this.cachedValues.set(row.ticker, entry);
-          updated.add(row.ticker);
-        }
+        const rowsByTicker = new Map(payload.rows.map(row => [row.ticker, row]));
         for (const ticker of batchTickers) {
-          if (updated.has(ticker)) continue;
-          this.cachedValues.delete(ticker);
-          const cell = this.cells.get(ticker);
-          if (!cell) continue;
-          cell.textContent = '';
-          delete cell.dataset.direction;
-          cell.removeAttribute('title');
+          const pair = this.cells.get(ticker);
+          const row = rowsByTicker.get(ticker);
+          const mainTitle = row?.change_mode === 'close'
+            ? 'Variazione di chiusura dell’ultima seduta regolare'
+            : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
+          const extLabel = EXT_SESSION_LABELS[row?.ext_session] || 'Fuori mercato';
+          const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
+          const main = formatChangeEntry(row?.change_pct, mainTitle);
+          const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
+          if (main || ext) this.cachedValues.set(ticker, { main, ext });
+          else this.cachedValues.delete(ticker);
+          applyCellEntry(pair?.main, main);
+          applyCellEntry(pair?.ext, ext);
         }
+        this.syncExtColumn();
       }
       this.status.textContent = '';
     } catch {

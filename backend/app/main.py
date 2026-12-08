@@ -815,12 +815,45 @@ def open_session_change(row: dict) -> float | None:
         return None
 
 
+def finite_number(value: object) -> float | None:
+    try:
+        if value is None or isinstance(value, bool):
+            return None
+        parsed = float(value)
+        return parsed if isfinite(parsed) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def watchlist_price_row(symbol: str, row: dict) -> dict:
+    """Return regular (live or last-close) and optional extended-hours percentage changes."""
+    regular = finite_number(row.get("regular_change_pct"))
+    extended = finite_number(row.get("extended_change_pct"))
+    live_session = row.get("live_session")
+    if regular is None and extended is None:
+        # Backward-compatible fallback if live-pricing-service has not been upgraded yet.
+        regular = open_session_change(row)
+    is_regular_live = (
+        row.get("market_state") == "open"
+        and not live_session
+        and row.get("price_source") == "live"
+    )
+    change_mode = "live" if (regular is not None and is_regular_live) else ("close" if regular is not None else None)
+    return {
+        "ticker": symbol,
+        "change_pct": regular,
+        "change_mode": change_mode,
+        "ext_change_pct": extended,
+        "ext_session": live_session if extended is not None else None,
+    }
+
+
 @app.post("/api/ticker-prices")
 async def ticker_prices(request: Request, payload: TickerPricesRequest):
-    """Return only intraday percentage changes for at most 250 ticker identities.
+    """Return regular (live or last-close) and extended-hours percentage changes for up to 250 tickers.
 
     The endpoint reads cached/resolved service snapshots and never fetches provider
-    quotes or writes data. Upstream failure is explicit; closed markets return null.
+    quotes or writes data. Upstream failure is explicit.
     """
     symbols = list(dict.fromkeys(t.strip().upper() for t in payload.tickers if t.strip()))
     if not symbols:
@@ -833,8 +866,7 @@ async def ticker_prices(request: Request, payload: TickerPricesRequest):
         rows = {row["ticker"]: row for row in response.json()["rows"]}
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "Variazioni live temporaneamente non disponibili.") from exc
-    return {"rows": [{"ticker": symbol, "change_pct": open_session_change(rows.get(symbol, {}))}
-                     for symbol in symbols]}
+    return {"rows": [watchlist_price_row(symbol, rows.get(symbol, {})) for symbol in symbols]}
 
 
 class ChartOptionsPayload(BaseModel):

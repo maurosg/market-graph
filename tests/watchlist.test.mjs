@@ -60,11 +60,11 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
   const makeButton = ticker => ({
     dataset: { ticker },
     children: [],
-    append(child) { this.children.push(child); },
+    append(...children) { this.children.push(...children); },
   });
 
   let buttons = [makeButton('BTC1.L'), makeButton('AAPL')];
-  const list = { querySelectorAll: () => buttons };
+  const list = { dataset: {}, querySelectorAll: () => buttons };
 
   const prevDocument = globalThis.document;
   const prevFetch = globalThis.fetch;
@@ -88,24 +88,30 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     assert.equal(status.textContent, '');
 
     resolvers.shift()([
-      { ticker: 'BTC1.L', change_pct: 1.5 },
-      { ticker: 'AAPL', change_pct: -0.4 },
+      { ticker: 'BTC1.L', change_pct: 1.5, change_mode: 'close' },
+      { ticker: 'AAPL', change_pct: -0.4, change_mode: 'close', ext_change_pct: 0.6, ext_session: 'after_hours' },
     ]);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(buttons[0].children[0].textContent, '+1,5%');
+    assert.equal(buttons[0].children[1].textContent, '');
     assert.equal(buttons[1].children[0].textContent, '-0,4%');
+    assert.equal(buttons[1].children[1].textContent, '+0,6%');
+    assert.equal(list.dataset.hasExt, 'true');
 
     // Refreshing must keep existing percentages visible and never show loading text.
     const refreshPromise = prices.load();
     assert.equal(status.textContent, '');
     assert.equal(buttons[0].children[0].textContent, '+1,5%');
     assert.equal(buttons[1].children[0].textContent, '-0,4%');
+    assert.equal(buttons[1].children[1].textContent, '+0,6%');
 
-    // New batch replaces BTC1.L in place and clears AAPL only after response arrives.
-    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.3 }]);
+    // New batch replaces BTC1.L in place, clears AAPL, and hides Ext column when no ticker has ext data.
+    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.3, change_mode: 'live' }]);
     await refreshPromise;
     assert.equal(buttons[0].children[0].textContent, '+2,3%');
     assert.equal(buttons[1].children[0].textContent, '');
+    assert.equal(buttons[1].children[1].textContent, '');
+    assert.equal(list.dataset.hasExt, undefined);
 
     // Rebuilding DOM on filter change restores cached values immediately while fetching.
     buttons = [makeButton('BTC1.L')];
