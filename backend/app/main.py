@@ -231,6 +231,7 @@ def build_provisional_daily(
     quote_day = parse_iso_date((quote or {}).get("price_session_date"))
     quote_usable = (
         quote_price is not None
+        and not ((quote or {}).get("price_phase") or (quote or {}).get("live_session"))
         and quote_source in ("live", "last_known_quote")
         and quote_day is not None
         and (last_daily_date is None or quote_day > last_daily_date)
@@ -559,6 +560,8 @@ async def levels(
         fields = (
             "current_price", "price_source", "price_as_of", "data_status",
             "price_session_date", "market_state", "live_open", "exchangeTimezoneName",
+            "live_session", "live_venue", "price_phase",
+            "bid", "ask", "bid_size", "ask_size", "last_size", "bid_received_at", "ask_received_at",
         )
         result = {row["ticker"]: {field: row.get(field) for field in fields} for row in rows}
         for row in rows:

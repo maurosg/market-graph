@@ -12,6 +12,13 @@ spec.loader.exec_module(graph)
 
 
 class CandlesProvisionalTest(unittest.TestCase):
+    def test_premarket_price_cannot_create_a_regular_candle(self):
+        row = graph.build_provisional_daily(None, [], {
+            "current_price": 113, "live_open": 110, "price_source": "live",
+            "price_session_date": "2026-11-30", "price_phase": "pre_market",
+        })
+        self.assertIsNone(row)
+
     def get_candles(self, handler, **params):
         query = {"ticker": "AAPL", "timeframe": "D", **params}
         with TestClient(graph.app) as client:

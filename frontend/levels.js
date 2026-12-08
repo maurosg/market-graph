@@ -8,6 +8,7 @@ const dateTime = new Intl.DateTimeFormat('it-IT', {
 });
 const sources = { live: 'Live', daily_close: 'Chiusura giornaliera', last_known_quote: 'Ultima quotazione' };
 const spreadPercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 4 });
+const sessions = { early: 'EARLY', overnight: 'Overnight', pre_market: 'Pre-market', after_hours: 'After-hours' };
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 export const formatSignedAmount = value => signedAmount.format(Math.abs(value) < 0.005 ? 0 : value);
 export const formatSignedPercent = value => signedPercent.format(Math.abs(value) < 0.05 ? 0 : value) + '%';
@@ -234,6 +235,14 @@ export class PositionLevels {
       messages.push((sources[quote.price_source] || 'Prezzo corrente') + ': ' + sourceTime(quote) + '.');
       if (quote.data_status === 'partial') messages.push('Dati prezzo parziali.');
     }
+    if (sessions[quote?.live_session]) messages.push(sessions[quote.live_session] + '.');
+    for (const [side, label] of [['bid', 'Bid'], ['ask', 'Ask']]) {
+      if (!positive(quote?.[side])) continue;
+      const size = quote[side + '_size'];
+      messages.push(label + ' ' + number.format(quote[side]) + ' ' + item.currency
+        + (positive(size) ? ' · Qtà ' + number.format(size) : '') + '.');
+    }
+    if (positive(quote?.last_size)) messages.push('Qtà ultimo scambio ' + number.format(quote.last_size) + '.');
     byId('levels-status').textContent = messages.join(' ');
     const fx = payload.fx;
     byId('fx-status').textContent = item.currency === 'USD'

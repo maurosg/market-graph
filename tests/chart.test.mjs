@@ -639,6 +639,11 @@ test('applyLiveQuote appends a new provisional bar when session opens and ignore
   }), false);
   assert.equal(chart.bars.length, 1);
 
+  assert.equal(chart.applyLiveQuote({
+    current_price: 112, price_source: 'live', price_phase: 'pre_market', price_session_date: '2026-11-30',
+  }), false);
+  assert.equal(chart.bars.length, 1);
+
   // New live session appends provisional bar and keeps pinned to latest
   assert.equal(chart.applyLiveQuote({
     current_price: 106.5, live_open: 105, price_source: 'live', price_session_date: '2026-11-30',

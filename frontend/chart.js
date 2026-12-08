@@ -382,7 +382,7 @@ export class CandleChart {
 
   applyLiveQuote(quote) {
     if ((this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') || !this.bars.length) return false;
-    if (!quote || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
+    if (!quote || quote.price_phase || quote.live_session || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
     const price = Number(quote.current_price);
     const sessionDate = quote.price_session_date;
     if (!Number.isFinite(price) || price <= 0 || typeof sessionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
