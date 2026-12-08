@@ -12,12 +12,22 @@ spec.loader.exec_module(graph)
 
 
 class CandlesProvisionalTest(unittest.TestCase):
-    def test_premarket_price_cannot_create_a_regular_candle(self):
+    def test_premarket_price_creates_provisional_candle_with_phase_label(self):
         row = graph.build_provisional_daily(None, [], {
             "current_price": 113, "live_open": 110, "price_source": "live",
             "price_session_date": "2026-11-30", "price_phase": "pre_market",
         })
-        self.assertIsNone(row)
+        self.assertEqual(row, (["2026-11-30", 110.0, 113.0, 110.0, 113.0], "Pre-market"))
+
+    def test_premarket_price_falls_back_to_exchange_date_from_price_as_of(self):
+        from datetime import date
+
+        row = graph.build_provisional_daily(date(2026, 12, 7), [], {
+            "current_price": 10.30, "price_source": "live",
+            "price_session_date": "2026-12-07", "live_session": "pre_market",
+            "price_as_of": "2026-12-08T13:36:00Z", "exchangeTimezoneName": "America/New_York",
+        })
+        self.assertEqual(row, (["2026-12-08", 10.3, 10.3, 10.3, 10.3], "Pre-market"))
 
     def get_candles(self, handler, **params):
         query = {"ticker": "AAPL", "timeframe": "D", **params}

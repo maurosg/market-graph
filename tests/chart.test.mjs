@@ -639,22 +639,42 @@ test('applyLiveQuote appends a new provisional bar when session opens and ignore
   }), false);
   assert.equal(chart.bars.length, 1);
 
+  // Pre-market quote creates a provisional bar labeled Pre-market (falling back to price_as_of date if needed)
   assert.equal(chart.applyLiveQuote({
-    current_price: 112, price_source: 'live', price_phase: 'pre_market', price_session_date: '2026-11-30',
-  }), false);
-  assert.equal(chart.bars.length, 1);
+    current_price: 112, price_source: 'live', price_phase: 'pre_market',
+    price_session_date: '2026-11-27', price_as_of: '2026-11-30T13:30:00Z',
+    exchangeTimezoneName: 'America/New_York',
+  }), true);
+  assert.equal(chart.bars.length, 2);
+  assert.equal(chart.bars[1].provisional, true);
+  assert.equal(chart.bars[1].provisionalSource, 'Pre-market');
+  assert.equal(chart.bars[1].open, 112);
+  assert.equal(chart.bars[1].close, 112);
 
-  // New live session appends provisional bar and keeps pinned to latest
+  // Regular live session updates the same provisional bar and switches source to live
   assert.equal(chart.applyLiveQuote({
     current_price: 106.5, live_open: 105, price_source: 'live', price_session_date: '2026-11-30',
   }), true);
   assert.equal(chart.bars.length, 2);
   assert.equal(chart.bars[1].provisional, true);
-  assert.equal(chart.bars[1].open, 105);
-  assert.equal(chart.bars[1].high, 106.5);
-  assert.equal(chart.bars[1].low, 105);
+  assert.equal(chart.bars[1].provisionalSource, 'live');
+  assert.equal(chart.bars[1].high, 112);
+  assert.equal(chart.bars[1].low, 106.5);
   assert.equal(chart.bars[1].close, 106.5);
   assert.equal(chart.right, chart.latestRight());
+
+  // Scroll-to-latest button appears when panned away and returns right edge to latestRight
+  const scrollButton = { hidden: true };
+  chart.scrollLatestButton = scrollButton;
+  chart.syncScrollLatest();
+  assert.equal(scrollButton.hidden, true);
+  chart.right = chart.latestRight() - 5;
+  chart.syncScrollLatest();
+  assert.equal(scrollButton.hidden, false);
+  chart.scrollToLatest();
+  chart.syncScrollLatest();
+  assert.equal(chart.right, chart.latestRight());
+  assert.equal(scrollButton.hidden, true);
 });
 
 test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates weekly provisional bar', () => {

@@ -121,7 +121,7 @@ function niceStep(span, count) {
 }
 
 export class CandleChart {
-  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange, pocSettingsLayer }) {
+  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange, pocSettingsLayer, scrollLatestButton }) {
     this.container = container;
     this.plot = plot;
     this.overlay = overlay;
@@ -131,6 +131,17 @@ export class CandleChart {
     this.onNearStart = onNearStart;
     this.onAutoScaleChange = onAutoScaleChange;
     this.pocSettingsLayer = pocSettingsLayer;
+    this.scrollLatestButton = scrollLatestButton ?? null;
+    if (this.scrollLatestButton) {
+      this.scrollLatestButton.addEventListener('pointerdown', event => event.stopPropagation());
+      this.scrollLatestButton.addEventListener('pointermove', event => {
+        event.stopPropagation();
+        if (!this.hover) return;
+        this.hover = null;
+        this.schedule();
+      });
+      this.scrollLatestButton.addEventListener('click', () => this.scrollToLatest());
+    }
     pocSettingsLayer.addEventListener('pointerdown', event => event.stopPropagation());
     pocSettingsLayer.addEventListener('pointermove', event => {
       event.stopPropagation();
@@ -380,14 +391,40 @@ export class CandleChart {
     this.schedule(true);
   }
 
+  resolveQuoteSessionDate(quote, lastTime) {
+    const phase = String(quote.live_session || quote.price_phase || '').trim().toLowerCase();
+    let sessionDate = typeof quote.price_session_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(quote.price_session_date)
+      ? quote.price_session_date
+      : null;
+    const isPreMarket = phase === 'pre_market' || phase === 'early' || phase === 'overnight';
+    if ((!sessionDate || (isPreMarket && candleTime(sessionDate) <= lastTime)) && typeof quote.price_as_of === 'string') {
+      const parsed = new Date(quote.price_as_of);
+      if (Number.isFinite(parsed.getTime())) {
+        const timeZone = quote.exchangeTimezoneName || this.sessionTimeZone || 'UTC';
+        try {
+          const asOfDate = new Intl.DateTimeFormat('en-CA', {
+            timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+          }).format(parsed);
+          if (/^\d{4}-\d{2}-\d{2}$/.test(asOfDate) && (!sessionDate || asOfDate > sessionDate)) {
+            sessionDate = asOfDate;
+          }
+        } catch {
+          // Ignore invalid timezone names and keep sessionDate as-is.
+        }
+      }
+    }
+    return { sessionDate, phase };
+  }
+
   applyLiveQuote(quote) {
     if ((this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') || !this.bars.length) return false;
-    if (!quote || quote.price_phase || quote.live_session || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
+    if (!quote || (quote.price_source !== 'live' && quote.price_source !== 'last_known_quote')) return false;
     const price = Number(quote.current_price);
-    const sessionDate = quote.price_session_date;
-    if (!Number.isFinite(price) || price <= 0 || typeof sessionDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(sessionDate)) {
-      return false;
-    }
+    if (!Number.isFinite(price) || price <= 0) return false;
+
+    const last = this.bars.at(-1);
+    const { sessionDate, phase } = this.resolveQuoteSessionDate(quote, last.time);
+    if (!sessionDate) return false;
     const targetDate = this.timeframe === 'W'
       ? weeklyBusinessDate(sessionDate)
       : this.timeframe === 'M'
@@ -397,16 +434,17 @@ export class CandleChart {
     const targetTime = candleTime(targetDate);
     if (!Number.isFinite(targetTime)) return false;
 
-    const last = this.bars.at(-1);
+    const phaseLabels = { pre_market: 'Pre-market', after_hours: 'After-hours', overnight: 'Overnight', early: 'EARLY' };
+    const sourceTag = phaseLabels[phase] || 'live';
+
     if (last.provisional && last.time === targetTime) {
       last.close = price;
       last.high = Math.max(last.high, price);
       last.low = Math.min(last.low, price);
-      if (last.provisionalSource && !last.provisionalSource.split('+').includes('live')) {
-        last.provisionalSource += '+live';
-      } else if (!last.provisionalSource) {
-        last.provisionalSource = 'live';
-      }
+      const parts = (last.provisionalSource || '').split('+').filter(Boolean);
+      const filtered = parts.filter(part => part !== 'live' && !Object.values(phaseLabels).includes(part));
+      filtered.push(sourceTag);
+      last.provisionalSource = filtered.join('+');
       this.schedule(true);
       return true;
     }
@@ -422,7 +460,7 @@ export class CandleChart {
         low: Math.min(open, price),
         close: price,
         provisional: true,
-        provisionalSource: 'live',
+        provisionalSource: sourceTag,
         valid: true,
       });
       if (wasLatest) this.right = this.latestRight();
@@ -474,6 +512,17 @@ export class CandleChart {
     return this.xAt(nearestIndex(this.bars, time, this.timeframe));
   }
   latestRight() { return this.bars.length - 1 + RIGHT_MARGIN / this.spacing; }
+  scrollToLatest() {
+    if (!this.bars.length) return;
+    this.wheels.length = 0;
+    this.right = this.latestRight();
+    this.schedule(true);
+  }
+  syncScrollLatest() {
+    if (!this.scrollLatestButton) return;
+    const show = this.bars.length > 0 && Math.abs(this.right - this.latestRight()) > 0.75;
+    this.scrollLatestButton.hidden = !show;
+  }
   clampRight() {
     const earliest = Math.min(this.latestRight(), this.plotWidth / this.spacing - 0.5);
     // Allow room on the right so zooming out can keep a bar under the pointer.
@@ -688,6 +737,7 @@ export class CandleChart {
       this.clampRight();
       this.drawPlot();
       this.drawPocSettings();
+      this.syncScrollLatest();
     }
     this.drawCursor();
   }

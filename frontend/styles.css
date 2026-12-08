@@ -135,6 +135,24 @@ h2 { font-size: 14px; }
   font: 16px/1 system-ui, sans-serif;
 }
 .poc-settings-button:is(:hover, :focus-visible) > span { border-color: currentColor; }
+.scroll-latest {
+  position: absolute;
+  right: 92px;
+  bottom: 3px;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 14px/1 system-ui, sans-serif;
+}
+.scroll-latest[hidden] { display: none; }
+.scroll-latest:is(:hover, :focus-visible) { border-color: currentColor; }
 .chart-message {
   position: absolute;
   inset: 0;

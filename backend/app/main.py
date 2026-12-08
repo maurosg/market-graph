@@ -208,6 +208,38 @@ def monthly_business_date(day: date) -> date:
     return date(day.year, day.month, last_day)
 
 
+PRE_MARKET_PHASES = {"pre_market", "early", "overnight"}
+PHASE_LABELS = {
+    "pre_market": "Pre-market",
+    "after_hours": "After-hours",
+    "overnight": "Overnight",
+    "early": "EARLY",
+}
+
+
+def resolve_quote_session_date(
+    quote: dict[str, Any] | None,
+    zone: timezone | ZoneInfo,
+    last_daily_date: date | None,
+) -> date | None:
+    """Resolve the session date for a live quote, falling back to price_as_of in pre-market."""
+    if not quote:
+        return None
+    quote_day = parse_iso_date(quote.get("price_session_date"))
+    phase = str(quote.get("live_session") or quote.get("price_phase") or "").strip().lower()
+    if quote_day is None or (
+        phase in PRE_MARKET_PHASES
+        and last_daily_date is not None
+        and quote_day <= last_daily_date
+    ):
+        as_of = parse_utc_datetime(quote.get("price_as_of"))
+        if as_of is not None:
+            as_of_day = as_of.astimezone(zone).date()
+            if quote_day is None or as_of_day > quote_day:
+                return as_of_day
+    return quote_day
+
+
 def build_provisional_daily(
     last_daily_date: date | None,
     hourly_rows: list[dict[str, Any]],
@@ -228,10 +260,10 @@ def build_provisional_daily(
 
     quote_price = positive_float((quote or {}).get("current_price"))
     quote_source = (quote or {}).get("price_source")
-    quote_day = parse_iso_date((quote or {}).get("price_session_date"))
+    quote_phase = str((quote or {}).get("live_session") or (quote or {}).get("price_phase") or "").strip().lower()
+    quote_day = resolve_quote_session_date(quote, zone, last_daily_date)
     quote_usable = (
         quote_price is not None
-        and not ((quote or {}).get("price_phase") or (quote or {}).get("live_session"))
         and quote_source in ("live", "last_known_quote")
         and quote_day is not None
         and (last_daily_date is None or quote_day > last_daily_date)
@@ -249,6 +281,7 @@ def build_provisional_daily(
 
     day_hours = sorted(hourly_by_day.get(target_day, []), key=lambda item: item[0])
     use_quote = quote_usable and quote_day == target_day
+    quote_label = PHASE_LABELS.get(quote_phase, "live")
 
     ibkr = quote.get("ibkr") if use_quote else None
     if isinstance(ibkr, dict):
@@ -259,7 +292,8 @@ def build_provisional_daily(
             h = max(ohlc[1] for _, ohlc in day_hours)
         if l is None and day_hours:
             l = min(ohlc[2] for _, ohlc in day_hours)
-        return [target_day.isoformat(), o, max(o, h or o, quote_price), min(o, l or o, quote_price), quote_price], "IBKR"
+        source = f"IBKR+{quote_label}" if quote_phase in PHASE_LABELS else "IBKR"
+        return [target_day.isoformat(), o, max(o, h or o, quote_price), min(o, l or o, quote_price), quote_price], source
 
     if day_hours:
         o = day_hours[0][1][0]
@@ -271,7 +305,7 @@ def build_provisional_daily(
             h = max(h, quote_price)
             l = min(l, quote_price)
             c = quote_price
-            source = "H+live"
+            source = f"H+{quote_label}"
         return [target_day.isoformat(), o, h, l, c], source
 
     if use_quote:
@@ -282,7 +316,7 @@ def build_provisional_daily(
             max(open_price, quote_price),
             min(open_price, quote_price),
             quote_price,
-        ], "live"
+        ], quote_label
 
     return None
 
