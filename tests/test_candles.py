@@ -47,6 +47,17 @@ class CandlesProvisionalTest(unittest.TestCase):
         self.assertEqual(bars[-1], ["2026-12-08 14:30:00", 177.73, 184.41, 177.73, 183.49])
         self.assertEqual(provisional, [{"datetime": "2026-12-08 14:30:00", "source": "IBKR 5 min"}])
 
+    def test_aggregate_hourly_to_4h_groups_by_utc_4h_buckets(self):
+        rows = [
+            {"datetime": "2026-12-08 08:00:00", "open": 10.0, "high": 11.0, "low": 9.5, "close": 10.5},
+            {"datetime": "2026-12-08 11:00:00", "open": 10.5, "high": 12.0, "low": 10.2, "close": 11.8},
+            {"datetime": "2026-12-08 12:00:00", "open": 11.8, "high": 12.5, "low": 11.5, "close": 12.1},
+        ]
+        self.assertEqual(graph.aggregate_hourly_to_4h(rows), [
+            ["2026-12-08 08:00:00", 10.0, 12.0, 9.5, 11.8],
+            ["2026-12-08 12:00:00", 11.8, 12.5, 11.5, 12.1],
+        ])
+
     def get_candles(self, handler, **params):
         query = {"ticker": "AAPL", "timeframe": "D", **params}
         with TestClient(graph.app) as client:

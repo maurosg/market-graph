@@ -452,12 +452,49 @@ async def fetch_provisional_hours(request: Request, ticker: str) -> dict:
         return {}
 
 
+async def fetch_provisional_4h(request: Request, ticker: str) -> dict:
+    """Read the Market Data 4H snapshot and let its worker refresh the selected ticker."""
+    try:
+        response = await request.app.state.client.post(
+            f"{MARKET_DATA_URL}/market-data/providers/ibkr/provisional-4h",
+            params={"ticker": ticker},
+        )
+        response.raise_for_status()
+        return response.json()
+    except (httpx.HTTPError, ValueError):
+        return {}
+
+
+def aggregate_hourly_to_4h(rows: list[dict[str, Any]]) -> list[list[Any]]:
+    """Aggregate hourly bars into fixed 4-hour UTC buckets (00/04/08/12/16/20) for non-IBKR tickers."""
+    buckets: dict[str, list[Any]] = {}
+    for row in rows:
+        dt = parse_utc_datetime(row.get("datetime"))
+        ohlc = valid_ohlc(row)
+        if dt is None or ohlc is None:
+            continue
+        bucket = dt.replace(hour=(dt.hour // 4) * 4, minute=0, second=0, microsecond=0)
+        label = bucket.strftime("%Y-%m-%d %H:%M:%S")
+        o, h, l, c = ohlc
+        existing = buckets.get(label)
+        if existing is None:
+            buckets[label] = [label, o, h, l, c]
+        else:
+            existing[2] = max(existing[2], h)
+            existing[3] = min(existing[3], l)
+            existing[4] = c
+    return [buckets[key] for key in sorted(buckets)]
+
+
 def merge_provisional_hours(
     bars: list[list],
     snapshots: list[dict],
     quote: dict[str, Any] | None = None,
+    *,
+    window_hours: int = 1,
+    default_source: str = "IBKR 5 min",
 ) -> list[dict]:
-    """Merge temporary hours into the newest page, preferring imported bars at each UTC label."""
+    """Merge temporary intraday bars into the newest page, preferring imported bars at each UTC label."""
     definitive = {parse_utc_datetime(bar[0]) for bar in bars}
     earliest = parse_utc_datetime(bars[0][0]) if bars else None
     provisional = []
@@ -468,7 +505,7 @@ def merge_provisional_hours(
             continue
         label = instant.strftime("%Y-%m-%d %H:%M:%S")
         bars.append([label, *ohlc])
-        provisional.append({"datetime": label, "source": "IBKR 5 min"})
+        provisional.append({"datetime": label, "source": default_source})
     if provisional:
         bars.sort(key=lambda bar: parse_utc_datetime(bar[0]))
         price = positive_float((quote or {}).get("current_price"))
@@ -478,7 +515,7 @@ def merge_provisional_hours(
             last_bar = bars[-1]
             prov_entry = next((item for item in provisional if item["datetime"] == last_bar[0]), None)
             bar_start = parse_utc_datetime(last_bar[0]) if prov_entry else None
-            if prov_entry and bar_start is not None and bar_start <= as_of < bar_start + timedelta(hours=1):
+            if prov_entry and bar_start is not None and bar_start <= as_of < bar_start + timedelta(hours=window_hours):
                 last_bar[2] = max(last_bar[2], price)
                 last_bar[3] = min(last_bar[3], price)
                 last_bar[4] = price
@@ -492,7 +529,7 @@ def merge_provisional_hours(
 async def candles(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    timeframe: Literal["H", "D", "W", "M"] = "D",
+    timeframe: Literal["H", "4H", "D", "W", "M"] = "D",
     limit: Annotated[int, Query(ge=1, le=3000)] = 480,
     before: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2})?$")] = None,
     include_provisional: bool = True,
@@ -505,11 +542,12 @@ async def candles(
         limit=limit + 1 + bool(boundary), sort_dir="desc",
     )
     hourly = {}
-    provisional_hourly = not boundary and timeframe == "H" and include_provisional
+    provisional_hourly = not boundary and timeframe in ("H", "4H") and include_provisional
     if provisional_hourly:
+        prov_task = fetch_provisional_4h(request, ticker) if timeframe == "4H" else fetch_provisional_hours(request, ticker)
         history, hourly, quote = await asyncio.gather(
             history_task,
-            fetch_provisional_hours(request, ticker),
+            prov_task,
             fetch_optional_quote(request, ticker),
         )
         hourly_rows, daily_rows = [], []
@@ -541,6 +579,28 @@ async def candles(
         for row in reversed(selected)
     ]
 
+    # Fallback for non-IBKR tickers (Yahoo / EU) without persisted 4H rows: aggregate from H on the fly.
+    fallback_4h = False
+    if timeframe == "4H" and not bars:
+        h_limit = min(limit * 4 + 4, 3000)
+        h_history = await upstream(
+            request, f"{MARKET_DATA_URL}/market-data/prices/history",
+            ticker=ticker, timeframe="H", end=boundary,
+            limit=h_limit + 1 + bool(boundary), sort_dir="desc",
+        )
+        h_rows = h_history["rows"]
+        if boundary:
+            h_rows = [row for row in h_rows if row["datetime"].replace("T", " ") < boundary]
+        h_has_more = len(h_rows) > h_limit
+        aggregated = aggregate_hourly_to_4h(list(reversed(h_rows[:h_limit])))
+        if len(aggregated) > limit:
+            has_more = True
+            bars = aggregated[-limit:]
+        else:
+            has_more = h_has_more
+            bars = aggregated
+        fallback_4h = True
+
     provisional: dict[str, str] | None = None
     if not boundary and include_provisional and timeframe in ("D", "W", "M"):
         last_date = parse_iso_date(bars[-1][0]) if bars else None
@@ -555,14 +615,21 @@ async def candles(
             bars.append(bar)
             provisional = {"datetime": bar[0], "source": source}
 
+    before_label = (bars[0][0] if bars else None) if fallback_4h else (selected[-1]["datetime"] if has_more else None)
     result = {
         "candles": bars,
-        "before": selected[-1]["datetime"] if has_more else None,
+        "before": before_label if has_more else None,
         "provisional": provisional,
     }
     if provisional_hourly:
         result["hourly_ibkr"] = hourly.get("eligible")
-        result["provisional_hours"] = merge_provisional_hours(bars, hourly.get("rows", []), quote)
+        result["provisional_hours"] = merge_provisional_hours(
+            bars,
+            hourly.get("rows", []),
+            quote,
+            window_hours=4 if timeframe == "4H" else 1,
+            default_source="IBKR 4H" if timeframe == "4H" else "IBKR 5 min",
+        )
     return result
 
 
@@ -784,12 +851,12 @@ class ChartConfigPayload(BaseModel):
 
 
 class PocRange(BaseModel):
-    timeframe: Literal["H", "D", "W", "M"]
+    timeframe: Literal["H", "4H", "D", "W", "M"]
     start: Annotated[str, Field(min_length=10, max_length=19)]
     end: Annotated[str, Field(min_length=10, max_length=19)]
 
     def bounds(self) -> tuple[datetime, datetime]:
-        if self.timeframe == "H":
+        if self.timeframe in ("H", "4H"):
             first, last = (datetime.strptime(value, "%Y-%m-%d %H:%M:%S") for value in (self.start, self.end))
             if (first.isoformat(" "), last.isoformat(" ")) != (self.start, self.end):
                 raise ValueError("Orario non valido.")
@@ -840,7 +907,7 @@ class CustomPoc(PocRange, CustomPocOptions):
 
 
 class CustomPocQuery(PocRange):
-    display_timeframe: Literal["H", "D", "W", "M"]
+    display_timeframe: Literal["H", "4H", "D", "W", "M"]
     tick_size: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
     progressive: bool = True
     points_from: date | None = None
@@ -965,7 +1032,7 @@ async def custom_poc_profile(
     except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(502, "POC Custom temporaneamente non disponibile.") from exc
     last = stop - timedelta(seconds=1)
-    if payload.display_timeframe == "H":
+    if payload.display_timeframe in ("H", "4H"):
         bounds = [start.isoformat(" "), last.isoformat(" ")]
     elif payload.display_timeframe == "W":
         bounds = [weekly_business_date(value.date()).isoformat() for value in (start, last)]

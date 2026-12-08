@@ -49,7 +49,8 @@ try {
 } catch {
   // The chart remains usable when storage is unavailable.
 }
-let timeframe = ['H', 'D', 'W', 'M'].includes(saved.timeframe) ? saved.timeframe : 'D';
+const isIntraday = tf => tf === 'H' || tf === '4H';
+let timeframe = ['H', '4H', 'D', 'W', 'M'].includes(saved.timeframe) ? saved.timeframe : 'D';
 let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
@@ -143,7 +144,7 @@ function handleQuoteUpdate(quote, item) {
     chart.setSessionTimeZone(quote.exchangeTimezoneName);
   }
   if (!active || active.item.ticker !== item.ticker) return;
-  if (active.interval === 'H') {
+  if (isIntraday(active.interval)) {
     if (chart.applyLiveQuote(quote)) {
       const latest = active.series.bars.at(-1);
       if (latest && (hoverBar === latest || !hoverBar)) {
@@ -183,7 +184,7 @@ function scheduleHourlyProvisionalRetry(request, attempt = 0) {
   if (
     request !== active
     || request.signal.aborted
-    || request.interval !== 'H'
+    || !isIntraday(request.interval)
     || request.series.hourlyIbkr === false
     || request.series.bars.at(-1)?.provisional
     || attempt >= HOURLY_PROVISIONAL_RETRY_MS.length
@@ -213,7 +214,7 @@ function refreshIbkrCandles(request, onDone = null) {
 }
 
 function refreshHourlyCandles() {
-  if (!document.hidden && active?.interval === 'H' && active.series.hourlyIbkr !== false) {
+  if (!document.hidden && isIntraday(active?.interval) && active.series.hourlyIbkr !== false) {
     refreshIbkrCandles(active);
   }
 }
@@ -226,7 +227,7 @@ function showCandle(bar, force = false) {
     details.textContent = '';
     return;
   }
-  const date = (timeframe === 'H' ? dateFormats.hour : dateFormats.date).format(bar.time);
+  const date = (isIntraday(timeframe) ? dateFormats.hour : dateFormats.date).format(bar.time);
   const values = [['A', bar.open], ['M', bar.high], ['m', bar.low], ['C', bar.close]];
   const suffix = bar.provisional ? '  ·  ' + formatProvisionalSource(bar.provisionalSource) : '';
   details.textContent = date + '  ·  ' + values.map(([label, value]) => label + ' ' + numberFormat.format(value)).join('   ') + suffix;
@@ -246,7 +247,7 @@ function displayTimeframe() {
   timeframeButtons.forEach(button => {
     button.setAttribute('aria-pressed', String(button.dataset.timeframe === timeframe));
   });
-  byId('chart-unit').textContent = [selected?.currency, timeframe === 'H' ? 'Europe/Rome' : '']
+  byId('chart-unit').textContent = [selected?.currency, isIntraday(timeframe) ? 'Europe/Rome' : '']
     .filter(Boolean).join(' · ');
 }
 
@@ -286,17 +287,17 @@ async function readLatestCandle(item, interval, signal, refreshProvisional = fal
   const displayed = request?.item === item && request.interval === interval;
   const elapsedHours = displayed ? Math.ceil((Date.now() - request.series.loadedAt) / 3_600_000) : 0;
   const limit = displayed ? Math.max(2, Math.min(480, elapsedHours + 2)) : 1;
-  const includeProvisional = interval !== 'H' || refreshProvisional;
+  const includeProvisional = !isIntraday(interval) || refreshProvisional;
   const { bars, hourlyIbkr } = await getCandles(item.ticker, interval, signal, null, limit, includeProvisional);
   const latest = bars.at(-1);
   if (!displayed || signal.aborted || request !== active) return latest?.time;
   const { series } = request;
-  if (interval === 'H' && includeProvisional) series.hourlyIbkr = hourlyIbkr;
+  if (isIntraday(interval) && includeProvisional) series.hourlyIbkr = hourlyIbkr;
   if (!latest) return undefined;
   const previous = series.bars.at(-1);
   series.loadedAt = Date.now();
   showUpdatedAt(series.loadedAt);
-  if (interval === 'H') {
+  if (isIntraday(interval)) {
     const firstRefreshed = series.bars.findIndex(bar => bar.time >= bars[0].time);
     const start = firstRefreshed < 0 ? series.bars.length : firstRefreshed;
     const tail = new Map(series.bars.slice(start).map(bar => [bar.time, bar]));
@@ -452,7 +453,7 @@ async function togglePoc(key) {
 }
 
 function refreshImportedHistory(ticker) {
-  for (const interval of ['H', 'D', 'W', 'M']) cache.delete(JSON.stringify([ticker, interval]));
+  for (const interval of ['H', '4H', 'D', 'W', 'M']) cache.delete(JSON.stringify([ticker, interval]));
   profileCache.delete(ticker);
   if (selected?.ticker !== ticker) return;
   chart.setVolumeProfile(undefined, chartConfig.options);
@@ -516,7 +517,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
     chart.setSeries(series.bars, interval, anchor, Boolean(series.before));
     customPocs.setSeriesReady(Boolean(series.bars.length));
     showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');
-    if (interval === 'H' && series.hourlyIbkr !== false) {
+    if (isIntraday(interval) && series.hourlyIbkr !== false) {
       if (fromCache) {
         refreshIbkrCandles(active, () => scheduleHourlyProvisionalRetry(active, 0));
       } else if (!series.bars.at(-1)?.provisional) {

@@ -705,6 +705,32 @@ test('applyLiveQuote updates an existing provisional H bar only within its 60-mi
   assert.equal(chart.bars[0].close, 182.78);
 });
 
+test('applyLiveQuote updates an existing provisional 4H bar only within its 4-hour window', () => {
+  const chart = Object.create(CandleChart.prototype);
+  const series = [{
+    time: candleTime('2026-12-08 16:00:00'),
+    open: 183.76, high: 185.12, low: 180.99, close: 182.76,
+    provisional: true, provisionalSource: 'IBKR 4H', valid: true,
+  }];
+  Object.assign(chart, {
+    bars: series, timeframe: '4H', spacing: 7, plotWidth: 880, plotHeight: 500,
+    wheels: [], schedule() {},
+  });
+
+  // Live price inside [16:00, 20:00) UTC aligns close and updates source label
+  assert.equal(chart.applyLiveQuote({
+    current_price: 183.1, price_source: 'live', price_as_of: '2026-12-08T19:45:00Z',
+  }), true);
+  assert.equal(chart.bars[0].close, 183.1);
+  assert.equal(chart.bars[0].provisionalSource, 'IBKR 4H+live');
+
+  // Live price in the next 4H block (>= 20:00 UTC) must not overwrite the previous 4H bar
+  assert.equal(chart.applyLiveQuote({
+    current_price: 181.5, price_source: 'live', price_as_of: '2026-12-08T20:01:00Z',
+  }), false);
+  assert.equal(chart.bars[0].close, 183.1);
+});
+
 test('computeLevelLabels packs left labels with zero vertical gap, anchors Ask/Bid and Breakout/Pullback, and resolves 2D overlaps', () => {
   const chart = Object.create(CandleChart.prototype);
   Object.assign(chart, {

@@ -18,18 +18,18 @@ const formatters = {
 
 function candleKey(time, timeframe) {
   const iso = new Date(time).toISOString();
-  return timeframe === 'H' ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
+  return (timeframe === 'H' || timeframe === '4H') ? iso.slice(0, 19).replace('T', ' ') : iso.slice(0, 10);
 }
 
 function inputKey(value, timeframe) {
   if (timeframe === 'W') return weeklyBusinessDate(value);
   if (timeframe === 'M') return monthlyBusinessDate(value);
-  if (timeframe === 'H') return value.replace('T', ' ') + (value.length === 16 ? ':00' : '');
+  if (timeframe === 'H' || timeframe === '4H') return value.replace('T', ' ') + (value.length === 16 ? ':00' : '');
   return value;
 }
 
 function rangeLabel(drawing) {
-  const format = drawing.timeframe === 'H' ? formatters.hour : formatters.date;
+  const format = (drawing.timeframe === 'H' || drawing.timeframe === '4H') ? formatters.hour : formatters.date;
   const start = format.format(candleTime(drawing.start));
   const end = format.format(candleTime(drawing.end));
   const interval = start === end ? start : start + ' – ' + end;
@@ -428,7 +428,7 @@ export class CustomPocs {
     const isPoc = drawing.type === 'custom_poc';
     byId('custom-poc-title').textContent = 'Configura ' + (isPoc ? 'POC Custom' : DRAWING_LABELS[drawing.type]);
     if (isPoc) {
-      const hourly = drawing.timeframe === 'H';
+      const hourly = drawing.timeframe === 'H' || drawing.timeframe === '4H';
       byId('custom-poc-range').textContent = hourly ? 'Orario · date e ore in UTC'
         : drawing.timeframe === 'W' ? 'Settimanale · le date indicano il venerdì della settimana' : 'Giornaliero';
       byId('custom-poc-save-status').textContent = '';

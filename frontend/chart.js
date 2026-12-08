@@ -429,12 +429,13 @@ export class CandleChart {
     const phase = String(quote.live_session || quote.price_phase || '').trim().toLowerCase();
     const sourceTag = phaseLabels[phase] || 'live';
 
-    if (this.timeframe === 'H') {
+    if (this.timeframe === 'H' || this.timeframe === '4H') {
       if (!last.provisional) return false;
       const rawAsOf = typeof quote.price_as_of === 'string' ? quote.price_as_of.trim() : '';
       if (!/(Z|[+-]\d{2}:\d{2})$/.test(rawAsOf)) return false;
       const asOf = Date.parse(rawAsOf);
-      if (!Number.isFinite(asOf) || asOf < last.time || asOf >= last.time + 3_600_000) return false;
+      const windowMs = this.timeframe === '4H' ? 14_400_000 : 3_600_000;
+      if (!Number.isFinite(asOf) || asOf < last.time || asOf >= last.time + windowMs) return false;
       last.close = price;
       last.high = Math.max(last.high, price);
       last.low = Math.min(last.low, price);
@@ -527,7 +528,7 @@ export class CandleChart {
     }
     const first = this.bars[0].time;
     const last = this.bars.at(-1).time;
-    const period = (this.timeframe === 'H' ? 1 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
+    const period = (this.timeframe === 'H' ? 1 : this.timeframe === '4H' ? 4 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
     if (time < first) return this.xAt((time - first) / period);
     if (time > last) return this.xAt(this.bars.length - 1 + (time - last) / period);
     return this.xAt(nearestIndex(this.bars, time, this.timeframe));
@@ -1279,8 +1280,8 @@ export class CandleChart {
     const index = lowerBound(this.bars, time);
     const bar = this.bars[index];
     if (!bar) return;
-    if (this.timeframe === 'H') {
-      // Market Data groups hourly rows by their stored UTC date.
+    if (this.timeframe === 'H' || this.timeframe === '4H') {
+      // Market Data groups intraday rows by their stored UTC date.
       if (bar.time >= time + 86_400_000 || (!index && this.hasOlderBars && bar.time > time)) return;
     } else if (bar.time !== time) return;
     const x = Math.round(this.xAt(index)) + 0.5;
@@ -1331,7 +1332,7 @@ export class CandleChart {
     }
 
     const hop = Math.ceil(110 / this.spacing);
-    const formatter = this.timeframe === 'H'
+    const formatter = (this.timeframe === 'H' || this.timeframe === '4H')
       ? (hop < 15 ? formatters.hourTick : formatters.hourDayTick)
       : (hop < 21 && this.timeframe === 'D' ? formatters.dayTick : formatters.monthTick);
     let previousLabel = '';
@@ -1438,7 +1439,7 @@ export class CandleChart {
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const time = (this.timeframe === 'H' ? formatters.hour : formatters.date).format(bars[index].time);
+    const time = ((this.timeframe === 'H' || this.timeframe === '4H') ? formatters.hour : formatters.date).format(bars[index].time);
     const labelWidth = ctx.measureText(time).width + 16;
     const left = clamp(x - labelWidth / 2, 0, Math.max(0, plotWidth - labelWidth));
     ctx.fillStyle = this.colors.label;
