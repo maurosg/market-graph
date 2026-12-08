@@ -70,7 +70,7 @@
         </div>
       </header>
       <div class="chart-meta">
-        <span id="candle-details"></span><span id="bid-ask-status"></span><span id="chart-unit"></span>
+        <span id="candle-details"></span><span id="bid-ask-status"></span><span class="chart-meta-right"><span id="chart-unit"></span><span id="chart-updated-at"></span></span>
       </div>
       <div id="custom-poc-feedback" class="custom-poc-feedback" hidden>
         <span id="custom-poc-status" role="status"></span>
@@ -98,19 +98,6 @@
         </div>
         <p class="levels-meta"><span id="levels-status" role="status"></span><span id="fx-status" class="fx-status"></span></p>
         <div id="levels-summary"></div>
-        <details><summary>Come leggere i livelli</summary>
-          <p>I livelli provengono dalla posizione attiva di Long Position. Quelli raggiunti sono grigi.
-          La verticale nello stile Acquisto indica la data dell’ultimo acquisto registrato in portafoglio.
-          Il controvalore è prezzo × quantità del singolo livello, al lordo di costi e imposte.
-          Var % è la variazione percentuale rispetto al prezzo di acquisto; la variazione è (prezzo − acquisto) × quantità.
-          La riga live usa la quantità di ingresso; quando almeno un take profit è raggiunto compare anche la riga live residua con la quantità di ingresso al netto dei take profit raggiunti.
-          I valori USD sono convertiti dividendo per EUR/USD al cambio disponibile, anche per l’acquisto:
-          non rappresentano il costo storico in euro. Senza cambio il valore EUR resta vuoto.
-          Pullback e Breakout provengono dall’ultima nota del ticker quando il suo stato ha Allarmi attivo.
-          I segmenti vanno dalla candela della data della nota all’ultima disponibile. Puoi cambiarne lo stile in Configurazione.
-          Prezzi, piano, allarmi e cambio vengono riletti ogni minuto mentre la pagina è visibile; le candele restano storiche.
-          “Inquadra livelli” include i livelli nella scala; doppio clic sull’asse prezzi ripristina la scala automatica.</p>
-        </details>
       </section>
       <footer class="chart-footer">
         <span id="history-status" role="status"></span>

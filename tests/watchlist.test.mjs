@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   ALL_BROKERS,
+  WatchlistPrices,
   brokerMarketKey,
   buildBrokerMarketOptions,
   isPurchasedStatus,
@@ -44,4 +45,79 @@ test('matchesBrokerFilter filters strictly by both broker and market region', ()
   assert.equal(matchesBrokerFilter(eni, brokerMarketKey('IBKR', 'EU')), false);
   assert.equal(matchesBrokerFilter(sap, brokerMarketKey('IBKR', 'EU')), false);
   assert.equal(matchesBrokerFilter(sap, brokerMarketKey('IBKR', 'Altro')), true);
+});
+
+test('WatchlistPrices keeps previous changes visible while refreshing, omits loading text and restores cached values across filter changes', async () => {
+  const status = { textContent: '' };
+  const retry = { hidden: true, addEventListener() {} };
+  const makeCell = () => ({
+    className: '',
+    textContent: '',
+    dataset: {},
+    title: '',
+    removeAttribute(name) { if (name === 'title') this.title = ''; },
+  });
+  const makeButton = ticker => ({
+    dataset: { ticker },
+    children: [],
+    append(child) { this.children.push(child); },
+  });
+
+  let buttons = [makeButton('BTC1.L'), makeButton('AAPL')];
+  const list = { querySelectorAll: () => buttons };
+
+  const prevDocument = globalThis.document;
+  const prevFetch = globalThis.fetch;
+  const prevSetInterval = globalThis.setInterval;
+  const resolvers = [];
+
+  globalThis.setInterval = () => 0;
+  globalThis.document = {
+    hidden: false,
+    getElementById: id => (id === 'watchlist-price-status' ? status : retry),
+    createElement: () => makeCell(),
+    addEventListener() {},
+  };
+  globalThis.fetch = () => new Promise(resolve => {
+    resolvers.push(rows => resolve({ ok: true, json: async () => ({ rows }) }));
+  });
+
+  try {
+    const prices = new WatchlistPrices(list);
+    prices.select([{ ticker: 'BTC1.L' }, { ticker: 'AAPL' }]);
+    assert.equal(status.textContent, '');
+
+    resolvers.shift()([
+      { ticker: 'BTC1.L', change_pct: 1.5 },
+      { ticker: 'AAPL', change_pct: -0.4 },
+    ]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(buttons[0].children[0].textContent, '+1,5%');
+    assert.equal(buttons[1].children[0].textContent, '-0,4%');
+
+    // Refreshing must keep existing percentages visible and never show loading text.
+    const refreshPromise = prices.load();
+    assert.equal(status.textContent, '');
+    assert.equal(buttons[0].children[0].textContent, '+1,5%');
+    assert.equal(buttons[1].children[0].textContent, '-0,4%');
+
+    // New batch replaces BTC1.L in place and clears AAPL only after response arrives.
+    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.3 }]);
+    await refreshPromise;
+    assert.equal(buttons[0].children[0].textContent, '+2,3%');
+    assert.equal(buttons[1].children[0].textContent, '');
+
+    // Rebuilding DOM on filter change restores cached values immediately while fetching.
+    buttons = [makeButton('BTC1.L')];
+    prices.select([{ ticker: 'BTC1.L' }]);
+    assert.equal(status.textContent, '');
+    assert.equal(buttons[0].children[0].textContent, '+2,3%');
+    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.8 }]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(buttons[0].children[0].textContent, '+2,8%');
+  } finally {
+    globalThis.document = prevDocument;
+    globalThis.fetch = prevFetch;
+    globalThis.setInterval = prevSetInterval;
+  }
 });

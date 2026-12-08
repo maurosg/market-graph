@@ -25,6 +25,11 @@ const timeframeButtons = document.querySelectorAll('[data-timeframe]');
 const dateFormats = {
   date: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeZone: 'UTC' }),
   hour: new Intl.DateTimeFormat('it-IT', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome' }),
+  updatedAt: new Intl.DateTimeFormat('it-IT', {
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    hour12: false, timeZone: 'Europe/Rome',
+  }),
 };
 const numberFormat = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 10 });
 const collator = new Intl.Collator('it');
@@ -118,8 +123,20 @@ function formatProvisionalSource(source) {
   return 'Provvisoria (' + label + ')';
 }
 
+function showUpdatedAt(timestamp) {
+  const element = byId('chart-updated-at');
+  if (!Number.isFinite(timestamp)) {
+    element.textContent = '';
+    element.removeAttribute('title');
+    return;
+  }
+  element.textContent = dateFormats.updatedAt.format(timestamp).replace(', ', ' ');
+  element.title = 'Ultimo aggiornamento dati (Europe/Rome)';
+}
+
 function handleQuoteUpdate(quote, item) {
   if (!item || selected?.ticker !== item.ticker) return;
+  showUpdatedAt(Date.now());
   if (quote?.exchangeTimezoneName) {
     sessionTimeZones.set(selected, quote.exchangeTimezoneName);
     chart.setSessionTimeZone(quote.exchangeTimezoneName);
@@ -232,6 +249,7 @@ async function readLatestCandle(item, interval, signal, refreshProvisional = fal
   if (!latest) return undefined;
   const previous = series.bars.at(-1);
   series.loadedAt = Date.now();
+  showUpdatedAt(series.loadedAt);
   if (interval === 'H') {
     const firstRefreshed = series.bars.findIndex(bar => bar.time >= bars[0].time);
     const start = firstRefreshed < 0 ? series.bars.length : firstRefreshed;
@@ -410,6 +428,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   active = null;
   showMessage('history');
   showCandle(undefined);
+  showUpdatedAt(null);
   chart.setSeries([], interval);
   chart.setSessionTimeZone(sessionTimeZones.get(item));
   byId('symbol').textContent = item?.ticker ?? '—';
@@ -445,6 +464,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
     }
     putCache(key, series);
     active = { item, interval, signal, series, pending: false, failed: false };
+    showUpdatedAt(series.loadedAt);
     chart.setSeries(series.bars, interval, anchor, Boolean(series.before));
     customPocs.setSeriesReady(Boolean(series.bars.length));
     showMessage('chart', series.bars.length ? '' : 'Storico ' + interval + ' non disponibile per ' + item.ticker + '.');

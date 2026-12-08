@@ -100,7 +100,10 @@ h2 { font-size: 14px; }
 .chart-meta { justify-content: space-between; min-height: 24px; }
 .chart-meta span:empty { display: none; }
 #candle-details { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#chart-unit { flex: none; }
+.chart-meta-right { flex: none; display: inline-flex; align-items: center; margin-left: auto; white-space: nowrap; }
+.chart-meta-right:not(:has(span:not(:empty))) { display: none; }
+#chart-unit, #chart-updated-at { flex: none; }
+#chart-unit:not(:empty) + #chart-updated-at:not(:empty)::before { content: ' · '; white-space: pre; }
 .chart-footer { min-height: 24px; border-top: 1px solid var(--border); }
 .chart {
   position: relative;
@@ -203,8 +206,6 @@ button:disabled { opacity: .5; cursor: default; }
 .levels-panel th, .levels-panel td { text-align: right; padding: 3px 8px; border-bottom: 1px solid var(--border); }
 .levels-panel th:first-child, .levels-panel td:first-child { text-align: left; }
 #levels-summary { overflow-x: auto; }
-.levels-panel details { margin-top: 5px; }
-.levels-panel summary { cursor: pointer; color: var(--muted); }
 @media (max-width: 700px) { .chart-panel { height: max(650px, 85dvh); } .toolbar { flex-wrap: wrap; } }
 
 :root {

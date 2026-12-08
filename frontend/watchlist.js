@@ -48,6 +48,7 @@ export class WatchlistPrices {
   constructor(list) {
     this.list = list;
     this.items = [];
+    this.cachedValues = new Map();
     this.status = document.getElementById('watchlist-price-status');
     this.retry = document.getElementById('retry-ticker-prices');
     this.retry.addEventListener('click', () => this.load());
@@ -65,6 +66,12 @@ export class WatchlistPrices {
     for (const button of this.list.querySelectorAll('button[data-ticker]')) {
       const cell = document.createElement('em');
       cell.className = 'ticker-change';
+      const cached = this.cachedValues.get(button.dataset.ticker);
+      if (cached) {
+        cell.textContent = cached.text;
+        cell.dataset.direction = cached.direction;
+        cell.title = cached.title;
+      }
       button.append(cell);
       this.cells.set(button.dataset.ticker, cell);
     }
@@ -76,28 +83,42 @@ export class WatchlistPrices {
     const controller = this.controller = new AbortController();
     this.pending = true;
     this.retry.hidden = true;
-    for (const cell of this.cells?.values() || []) {
-      cell.textContent = '';
-      cell.removeAttribute('title');
-    }
-    this.status.textContent = this.items.length ? 'Caricamento variazioni…' : '';
+    this.status.textContent = '';
     try {
       for (let offset = 0; offset < this.items.length; offset += TICKER_BATCH_SIZE) {
+        const batchTickers = this.items.slice(offset, offset + TICKER_BATCH_SIZE).map(item => item.ticker);
         const response = await fetch('/api/ticker-prices', {
           method: 'POST', signal: controller.signal,
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tickers: this.items.slice(offset, offset + TICKER_BATCH_SIZE).map(item => item.ticker) }),
+          body: JSON.stringify({ tickers: batchTickers }),
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
         if (controller.signal.aborted) return;
+        const updated = new Set();
         for (const row of payload.rows) {
           const cell = this.cells.get(row.ticker);
           if (!cell || typeof row.change_pct !== 'number' || !Number.isFinite(row.change_pct)) continue;
           const rounded = Math.abs(row.change_pct) < 0.05 ? 0 : row.change_pct;
-          cell.textContent = percent.format(rounded === 0 ? 0 : rounded) + '%';
-          cell.dataset.direction = rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat';
-          cell.title = 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
+          const entry = {
+            text: percent.format(rounded === 0 ? 0 : rounded) + '%',
+            direction: rounded > 0 ? 'up' : rounded < 0 ? 'down' : 'flat',
+            title: 'Prezzo live rispetto alla chiusura della precedente seduta di borsa',
+          };
+          cell.textContent = entry.text;
+          cell.dataset.direction = entry.direction;
+          cell.title = entry.title;
+          this.cachedValues.set(row.ticker, entry);
+          updated.add(row.ticker);
+        }
+        for (const ticker of batchTickers) {
+          if (updated.has(ticker)) continue;
+          this.cachedValues.delete(ticker);
+          const cell = this.cells.get(ticker);
+          if (!cell) continue;
+          cell.textContent = '';
+          delete cell.dataset.direction;
+          cell.removeAttribute('title');
         }
       }
       this.status.textContent = '';
