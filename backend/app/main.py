@@ -961,21 +961,40 @@ class DrawingPoint(BaseModel):
 class DrawingObject(LineStylePayload):
     type: Literal[*DRAWING_TYPES]
     id: PocId
-    points: Annotated[list[DrawingPoint], Field(min_length=1, max_length=2)]
+    points: Annotated[list[DrawingPoint], Field(min_length=1, max_length=3)]
     visible: bool = True
     fill: bool = True
     fill_opacity: Annotated[int, Field(ge=0, le=100)] = 20
     extend_right: bool = False
     show_price_delta: bool = False
+    show_base: bool = True
+    show_up: bool = True
+    show_down: bool = True
+    base_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#ef4444"
+    up_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#2563eb"
+    down_color: Annotated[str, Field(pattern=r"^#[0-9a-fA-F]{6}$")] = "#2563eb"
+    up_dev: Annotated[float, Field(ge=0.1, le=10.0)] = 2.0
+    down_dev: Annotated[float, Field(ge=0.1, le=10.0)] = 2.0
+    show_pearson_r: bool = True
     text: Annotated[str, Field(max_length=200)] = ""
     font_size: Annotated[int, Field(ge=10, le=40)] = 14
 
     @model_validator(mode="after")
     def validate_geometry(self):
-        if len(self.points) != (2 if self.type in ("measure", "segment", "rectangle") else 1):
+        expected_points = (
+            3 if self.type == "arc"
+            else 2 if self.type in ("measure", "segment", "rectangle", "regression")
+            else 1
+        )
+        if len(self.points) != expected_points:
             raise ValueError("Numero di punti non valido.")
-        if self.type == "rectangle":
+        if self.type in ("rectangle", "regression"):
             self.points.sort(key=lambda point: point.time)
+        if self.type == "arc":
+            endpoints = sorted(self.points[:2], key=lambda point: point.time)
+            base_price = endpoints[0].price
+            endpoints[1] = DrawingPoint(time=endpoints[1].time, price=base_price)
+            self.points = [endpoints[0], endpoints[1], self.points[2]]
         if self.type == "text":
             self.text = self.text.strip()
             if not self.text:

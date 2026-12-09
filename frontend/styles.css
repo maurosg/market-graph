@@ -278,7 +278,7 @@ button:disabled { opacity: .5; cursor: default; }
 .chart-controls { display: flex; align-items: center; gap: 6px; flex: none; }
 .drawing-buttons { display: flex; gap: 4px; }
 .drawing-buttons button { display: grid; place-items: center; width: 30px; height: 30px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); background: var(--surface); }
-.drawing-buttons svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.drawing-buttons svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .drawing-buttons button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
 .chart-text-entry { position: absolute; z-index: 2; display: flex; align-items: center; gap: 4px; padding: 4px; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .chart-text-entry input { width: min(185px, 42vw); min-width: 0; }
@@ -288,7 +288,11 @@ button:disabled { opacity: .5; cursor: default; }
 .drawing-coordinates label { flex-wrap: wrap; }
 .drawing-coordinates input { max-width: 100%; }
 .poc-toggle,
-.auto-scale-toggle { height: 30px; padding: 0 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; font-weight: 700; }
+.auto-scale-toggle { display: grid; place-items: center; width: 30px; height: 30px; padding: 4px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); }
+.poc-toggle svg,
+.auto-scale-toggle svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.regression-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.regression-row input[type="number"] { width: 4.5rem; }
 .poc-toggle[data-poc="all"][aria-pressed="true"] { background: #e2e8f0; color: #334155; border-color: #94a3b8; }
 .poc-toggle[data-poc="high"][aria-pressed="true"] { background: #ffedd5; color: #9a3412; border-color: #fb923c; }
 #toggle-bid-ask[aria-pressed="true"] { background: #e0f2fe; color: #075985; border-color: #38bdf8; }

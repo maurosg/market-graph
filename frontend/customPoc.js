@@ -1,6 +1,6 @@
 import { candleTime, monthlyBusinessDate, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
-import { DRAWING_LABELS, DrawingTools, formatDrawingPrice, formatMeasureLabel } from './drawingTools.js';
+import { DRAWING_LABELS, DrawingTools, drawingPointCount, formatDrawingPrice, formatMeasureLabel } from './drawingTools.js';
 
 const byId = id => document.getElementById(id);
 const DAY = 86_400_000;
@@ -8,7 +8,11 @@ const PROFILE_PAGE_DAYS = { H: 14, D: 365, W: 7 * 365, M: 30 * 365 };
 const DRAWING_STYLE = {
   color: '#2563eb', width: 1.5, dash: 'solid', visible: true,
   fill: true, fill_opacity: 20, extend_right: false, show_price_delta: false, font_size: 14,
+  show_base: true, show_up: true, show_down: true,
+  base_color: '#ef4444', up_color: '#2563eb', down_color: '#2563eb',
+  up_dev: 2, down_dev: 2, show_pearson_r: true,
 };
+const REGRESSION_DEFAULT_STYLE = { ...DRAWING_STYLE, dash: 'dashed', fill_opacity: 15 };
 const STYLE_STORAGE = 'market-graph.drawing-styles';
 const POC_STYLE = { ...DEFAULT_CUSTOM_POC_OPTIONS, extend_to_latest: false };
 const formatters = {
@@ -154,6 +158,10 @@ export class CustomPocs {
         width: fields.width.valueAsNumber, dash: fields.dash.value,
         fill: fields.fill.checked, fill_opacity: fields.fill_opacity.valueAsNumber,
         extend_right: fields.extend_right.checked, show_price_delta: fields.show_price_delta.checked,
+        show_base: fields.show_base.checked, show_up: fields.show_up.checked, show_down: fields.show_down.checked,
+        base_color: fields.base_color.value, up_color: fields.up_color.value, down_color: fields.down_color.value,
+        up_dev: fields.up_dev.valueAsNumber, down_dev: fields.down_dev.valueAsNumber,
+        show_pearson_r: fields.show_pearson_r.checked,
         text, font_size: fields.font_size.valueAsNumber,
       }, true);
     });
@@ -218,8 +226,11 @@ export class CustomPocs {
     this.drawings = (drawings ?? [])
       .filter(drawing => drawing?.type === 'custom_poc'
         || (Object.hasOwn(DRAWING_LABELS, drawing?.type) && Array.isArray(drawing.points)
-          && drawing.points.length === (['measure', 'segment', 'rectangle'].includes(drawing.type) ? 2 : 1)))
-      .map(drawing => ({ ...(drawing.type === 'custom_poc' ? POC_STYLE : DRAWING_STYLE), ...drawing }));
+          && drawing.points.length === drawingPointCount(drawing.type)))
+      .map(drawing => ({
+        ...(drawing.type === 'custom_poc' ? POC_STYLE : drawing.type === 'regression' ? REGRESSION_DEFAULT_STYLE : DRAWING_STYLE),
+        ...drawing,
+      }));
     this.tools.setItems(this.drawings);
     this.refresh();
     this.refreshLatest();
@@ -319,10 +330,14 @@ export class CustomPocs {
     const wasActive = button.getAttribute('aria-pressed') === 'true';
     this.stopSelection();
     if (wasActive) return;
-    const style = { ...DRAWING_STYLE, ...this.styles[type] };
+    const baseStyle = type === 'regression' ? REGRESSION_DEFAULT_STYLE : DRAWING_STYLE;
+    const style = { ...baseStyle, ...this.styles[type] };
     button.setAttribute('aria-pressed', 'true');
     this.selecting = type === 'horizontal' ? 'Seleziona un prezzo.'
-      : type === 'text' ? 'Seleziona la posizione del testo.' : 'Seleziona due punti. Premi Esc per annullare.';
+      : type === 'text' ? 'Seleziona la posizione del testo.'
+      : type === 'arc' ? 'Seleziona il primo estremo dell’arco. Premi Esc per annullare.'
+      : type === 'regression' ? 'Seleziona la prima candela della regressione. Premi Esc per annullare.'
+      : 'Seleziona due punti. Premi Esc per annullare.';
     this.tools.insert(type, style, points => {
       const drawing = { ...style, type, points, id: crypto.randomUUID() };
       this.stopSelection();
@@ -337,6 +352,16 @@ export class CustomPocs {
       this.textEntry.style.left = Math.max(0, Math.min(x, this.chart.width - this.textEntry.offsetWidth)) + 'px';
       this.textEntry.style.top = Math.max(0, Math.min(y, this.chart.plotHeight - this.textEntry.offsetHeight)) + 'px';
       this.textEntry.elements.text.focus();
+    }, step => {
+      if (type === 'arc') {
+        this.selecting = step === 1
+          ? 'Seleziona il secondo estremo orizzontale. Premi Esc per annullare.'
+          : 'Seleziona l’altezza dell’arco. Premi Esc per annullare.';
+        this.feedback();
+      } else if (type === 'regression') {
+        this.selecting = 'Seleziona la candela finale della regressione. Premi Esc per annullare.';
+        this.feedback();
+      }
     });
     this.chart.pocSettingsLayer.hidden = true;
     this.feedback();
@@ -379,7 +404,7 @@ export class CustomPocs {
       row.className = 'custom-poc-row';
       const swatch = document.createElement('span');
       swatch.className = 'custom-poc-swatch';
-      swatch.style.backgroundColor = drawing.color;
+      swatch.style.backgroundColor = drawing.type === 'regression' ? (drawing.up_color ?? drawing.color) : drawing.color;
       const label = document.createElement('span');
       const modes = [
         drawing.progressive && 'Progressivo',
@@ -444,13 +469,22 @@ export class CustomPocs {
       writeCustomPocOptions(fields, drawing);
     } else {
       const fields = this.drawingForm.elements;
-      for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size']) fields[key].value = drawing[key];
+      for (const key of ['color', 'width', 'dash', 'fill_opacity', 'font_size', 'base_color', 'up_color', 'down_color', 'up_dev', 'down_dev']) {
+        fields[key].value = drawing[key];
+      }
       fields.text.value = drawing.text ?? '';
-      for (const key of ['visible', 'fill', 'extend_right', 'show_price_delta']) fields[key].checked = Boolean(drawing[key]);
+      for (const key of ['visible', 'fill', 'extend_right', 'show_price_delta', 'show_base', 'show_up', 'show_down', 'show_pearson_r']) {
+        fields[key].checked = Boolean(drawing[key]);
+      }
       this.writeCoordinates(drawing);
+      this.drawingForm.querySelector('[data-color]').hidden = drawing.type === 'regression';
       this.drawingForm.querySelector('[data-stroke]').hidden = drawing.type === 'text';
       this.drawingForm.querySelector('[data-measure]').hidden = drawing.type !== 'measure';
-      this.drawingForm.querySelector('[data-rectangle]').hidden = drawing.type !== 'rectangle';
+      this.drawingForm.querySelector('[data-fill]').hidden = !['rectangle', 'arc', 'regression'].includes(drawing.type);
+      this.drawingForm.querySelector('[data-extend]').hidden = !['rectangle', 'regression'].includes(drawing.type);
+      this.drawingForm.querySelector('[data-extend-label]').textContent = drawing.type === 'regression'
+        ? 'Estendi linee a destra' : 'Estendi all’ultima candela';
+      this.drawingForm.querySelector('[data-regression]').hidden = drawing.type !== 'regression';
       this.drawingForm.querySelector('[data-text]').hidden = drawing.type !== 'text';
       byId('drawing-save-status').textContent = '';
     }
@@ -470,18 +504,29 @@ export class CustomPocs {
   writeCoordinates(drawing) {
     const fields = this.drawingForm.elements;
     const horizontal = drawing.type === 'horizontal';
+    const isRegression = drawing.type === 'regression';
+    const isArc = drawing.type === 'arc';
     const timeLabel = this.drawingForm.querySelector('[data-time]');
     timeLabel.hidden = horizontal;
     fields.time_0.disabled = horizontal;
-    timeLabel.querySelector('span').textContent = drawing.points.length === 2 ? 'Data primo punto (UTC)' : 'Data ancoraggio (UTC)';
-    this.drawingForm.querySelector('[data-price-label]').textContent = drawing.points.length === 2 ? 'Prezzo primo punto' : 'Prezzo';
+    timeLabel.querySelector('span').textContent = drawing.points.length >= 2 ? 'Data primo punto (UTC)' : 'Data ancoraggio (UTC)';
+    const price0Wrap = this.drawingForm.querySelector('[data-price-0]');
+    price0Wrap.hidden = isRegression;
+    fields.price_0.disabled = isRegression;
+    this.drawingForm.querySelector('[data-price-label]').textContent = isArc
+      ? 'Prezzo base (orizzontale)' : drawing.points.length >= 2 ? 'Prezzo primo punto' : 'Prezzo';
     const second = this.drawingForm.querySelector('[data-point="1"]');
-    second.disabled = second.hidden = drawing.points.length === 1;
+    second.disabled = second.hidden = drawing.points.length < 2;
     fields.time_1.disabled = false;
+    const price1Wrap = this.drawingForm.querySelector('[data-price-1]');
+    price1Wrap.hidden = isRegression || isArc;
+    fields.price_1.disabled = isRegression || isArc;
     this.drawingForm.querySelector('[data-end-label]').textContent = 'Data (UTC)';
+    const third = this.drawingForm.querySelector('[data-point="2"]');
+    third.disabled = third.hidden = !isArc;
     drawing.points.forEach((point, index) => {
-      fields['time_' + index].value = new Date(point.time).toISOString().slice(0, -1);
-      fields['price_' + index].value = formatDrawingPrice(point.price);
+      if (fields['time_' + index]) fields['time_' + index].value = new Date(point.time).toISOString().slice(0, -1);
+      if (fields['price_' + index]) fields['price_' + index].value = formatDrawingPrice(point.price);
     });
     this.manualDrawingEnd = fields.time_1.value;
     this.syncDrawingEnd();
@@ -501,6 +546,15 @@ export class CustomPocs {
     const { type, points } = this.editing;
     const fields = this.drawingForm.elements;
     const result = points.map((point, index) => {
+      if (type === 'arc' && index === 1) {
+        return { time: fields.time_1.valueAsNumber, price: fields.price_0.valueAsNumber };
+      }
+      if (type === 'arc' && index === 2) {
+        return { time: Math.round((fields.time_0.valueAsNumber + fields.time_1.valueAsNumber) / 2), price: fields.price_2.valueAsNumber };
+      }
+      if (type === 'regression') {
+        return { time: fields['time_' + index].valueAsNumber, price: point.price };
+      }
       return {
         time: type === 'horizontal' ? point.time : fields['time_' + index].valueAsNumber,
         price: fields['price_' + index].valueAsNumber,

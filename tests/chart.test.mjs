@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.js';
-import { DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
+import { computeRegressionTrend, DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
 import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
 
@@ -870,4 +870,110 @@ test('measure tool formats percentage with 1 decimal, optional price delta, two 
   const [a, b] = tools.handles(up);
   assert.equal(tools.hit(up, { x: b.x, y: (a.y + b.y) / 2 }), true);
   assert.equal(tools.hit(up, { x: (a.x + b.x) / 2, y: a.y }), true);
+});
+
+test('computeRegressionTrend calculates OLS line, sigma and Pearson R and renders channel', () => {
+  const sample = [
+    { time: 1000, close: 10 },
+    { time: 2000, close: 12 },
+    { time: 3000, close: 14 },
+    { time: 4000, close: 16 },
+  ];
+  const perfect = computeRegressionTrend(sample, 1000, 4000);
+  assert.equal(perfect.count, 4);
+  assert.ok(Math.abs(perfect.slope - 2) < 1e-9);
+  assert.ok(Math.abs(perfect.intercept - 10) < 1e-9);
+  assert.ok(Math.abs(perfect.sigma) < 1e-9);
+  assert.ok(Math.abs(perfect.pearsonR - 1) < 1e-9);
+
+  const noisy = [
+    { time: 1000, close: 20 },
+    { time: 2000, close: 17 },
+    { time: 3000, close: 18 },
+    { time: 4000, close: 13 },
+  ];
+  const down = computeRegressionTrend(noisy, 4000, 1000);
+  assert.equal(down.count, 4);
+  assert.ok(down.slope < 0);
+  assert.ok(down.sigma > 0);
+  assert.ok(down.pearsonR < -0.8);
+
+  const chart = atLatest();
+  chart.range = { min: 500, max: 620 };
+  const texts = [];
+  chart.colors = { surface: '#111', label: '#fff', overlay: '#222' };
+  chart.ctx = {
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    stroke() {}, fill() {}, rect() {}, clip() {}, setLineDash() {}, fillRect() {}, strokeRect() {},
+    measureText: text => ({ width: text.length * 7 }),
+    fillText(text) { texts.push(text); },
+  };
+  const regItem = {
+    type: 'regression', id: 'r1', visible: true, color: '#2563eb', width: 1.5, dash: 'dashed',
+    show_base: true, show_up: true, show_down: true,
+    base_color: '#ef4444', up_color: '#2563eb', down_color: '#2563eb',
+    up_dev: 2, down_dev: 2, fill: true, fill_opacity: 15, extend_right: false, show_pearson_r: true,
+    points: [{ time: bars[520].time, price: 526 }, { time: bars[560].time, price: 566 }],
+  };
+  const tools = new DrawingTools(chart, { onSelect() {}, onChange: async () => {}, enabled: () => true });
+  tools.setItems([regItem]);
+  tools.select('r1');
+  tools.draw(chart.ctx);
+  assert.equal(texts.at(-1), 'r = 1.0000');
+  assert.equal(tools.grips(regItem).length, 2);
+  assert.equal(tools.settings()?.label, 'Configura regression trend');
+  const [g0, g1] = tools.handles(regItem);
+  assert.equal(tools.hit(regItem, { x: (g0.x + g1.x) / 2, y: (g0.y + g1.y) / 2 }), true);
+});
+
+test('arc tool uses 3 clicks with horizontal endpoints, keeps them horizontal on drag and hits curve', () => {
+  const chart = atLatest();
+  chart.colors = { surface: '#111', label: '#fff', overlay: '#222' };
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.ctx = {
+    save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+    ellipse() {}, stroke() {}, fill() {}, rect() {}, clip() {}, setLineDash() {}, fillRect() {}, strokeRect() {},
+  };
+  let inserted = null;
+  const steps = [];
+  const tools = new DrawingTools(chart, { onSelect() {}, onChange: async () => {}, enabled: () => true });
+  tools.insert(
+    'arc',
+    { color: '#2563eb', width: 1.5, dash: 'solid', fill: true, fill_opacity: 20 },
+    points => { inserted = points; },
+    step => { steps.push(step); },
+  );
+  // Click 1 at price 40
+  tools.click({ x: chart.xAt(520), y: chart.yAt(40) });
+  assert.equal(inserted, null);
+  assert.deepEqual(steps, [1]);
+  // Click 2 at a different Y (price 55) — must lock to price 40
+  tools.click({ x: chart.xAt(560), y: chart.yAt(55) });
+  assert.equal(inserted, null);
+  assert.deepEqual(steps, [1, 2]);
+  // Click 3 sets apex at price 70
+  tools.click({ x: chart.xAt(540), y: chart.yAt(70) });
+  assert.equal(inserted?.length, 3);
+  assert.equal(Math.round(inserted[0].price), 40);
+  assert.equal(inserted[1].price, inserted[0].price);
+  assert.equal(Math.round(inserted[2].price), 70);
+  assert.equal(inserted[2].time, Math.round((inserted[0].time + inserted[1].time) / 2));
+
+  const arcItem = {
+    type: 'arc', id: 'a1', visible: true, color: '#2563eb', width: 1.5, dash: 'solid',
+    fill: false, fill_opacity: 20, points: inserted,
+  };
+  tools.setItems([arcItem]);
+  tools.select('a1');
+  const grips = tools.grips(arcItem);
+  assert.equal(grips.length, 3);
+  assert.equal(tools.settings()?.label, 'Configura arco');
+  // Hit detection right on the apex of the curve
+  assert.equal(tools.hit(arcItem, grips[2].anchor), true);
+
+  // Drag left endpoint vertically: both endpoints must move together to preserve horizontality
+  assert.equal(tools.pointerDown({ pointerId: 1 }, grips[0].anchor), true);
+  tools.pointerMove({ pointerId: 1 }, { x: grips[0].anchor.x, y: grips[0].anchor.y - 25 });
+  assert.equal(tools.drag.draft.points[0].price, tools.drag.draft.points[1].price);
+  assert.notEqual(tools.drag.draft.points[0].price, arcItem.points[0].price);
 });

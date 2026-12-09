@@ -5,7 +5,7 @@ from threading import Lock
 from typing import Any
 
 DEFAULT_OPTIONS = {"poc_all": False, "poc_high": False}
-DRAWING_TYPES = ("measure", "segment", "horizontal", "rectangle", "text")
+DRAWING_TYPES = ("measure", "segment", "horizontal", "rectangle", "regression", "arc", "text")
 STORED_OBJECT_TYPES = ("custom_poc", *DRAWING_TYPES)
 
 SCHEMA_SQL = """

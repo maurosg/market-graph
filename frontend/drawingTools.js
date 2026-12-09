@@ -1,8 +1,78 @@
 import { DASH_PATTERNS } from './lineConfig.js';
 
 export const DRAWING_LABELS = {
-  measure: 'Misura', segment: 'Linea generica', horizontal: 'Linea orizzontale', rectangle: 'Rettangolo', text: 'Testo',
+  measure: 'Misura',
+  segment: 'Linea generica',
+  horizontal: 'Linea orizzontale',
+  rectangle: 'Rettangolo',
+  regression: 'Regression Trend',
+  arc: 'Arco',
+  text: 'Testo',
 };
+
+export function drawingPointCount(type) {
+  if (type === 'arc') return 3;
+  if (type === 'measure' || type === 'segment' || type === 'rectangle' || type === 'regression') return 2;
+  return 1;
+}
+
+export function computeRegressionTrend(bars, startTime, endTime) {
+  if (!Array.isArray(bars) || bars.length < 2) return null;
+  const t0 = Math.min(startTime, endTime);
+  const t1 = Math.max(startTime, endTime);
+  let startIndex = -1;
+  let endIndex = -1;
+  for (let i = 0; i < bars.length; i++) {
+    const t = bars[i].time;
+    if (t >= t0 && startIndex === -1) startIndex = i;
+    if (t <= t1) endIndex = i;
+  }
+  if (startIndex < 0 || endIndex <= startIndex) return null;
+  const n = endIndex - startIndex + 1;
+  let sumX = 0;
+  let sumY = 0;
+  for (let k = 0; k < n; k++) {
+    const y = bars[startIndex + k].close;
+    if (!Number.isFinite(y)) return null;
+    sumX += k;
+    sumY += y;
+  }
+  const meanX = sumX / n;
+  const meanY = sumY / n;
+  let sxx = 0;
+  let sxy = 0;
+  let syy = 0;
+  for (let k = 0; k < n; k++) {
+    const dx = k - meanX;
+    const dy = bars[startIndex + k].close - meanY;
+    sxx += dx * dx;
+    sxy += dx * dy;
+    syy += dy * dy;
+  }
+  if (sxx === 0) return null;
+  const slope = sxy / sxx;
+  const intercept = meanY - slope * meanX;
+  let rss = 0;
+  for (let k = 0; k < n; k++) {
+    const err = bars[startIndex + k].close - (intercept + slope * k);
+    rss += err * err;
+  }
+  const sigma = Math.sqrt(rss / n);
+  const pearsonR = syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+  return {
+    startIndex,
+    endIndex,
+    count: n,
+    slope,
+    intercept,
+    sigma,
+    pearsonR,
+    startTime: bars[startIndex].time,
+    endTime: bars[endIndex].time,
+    startPrice: intercept,
+    endPrice: intercept + slope * (n - 1),
+  };
+}
 
 const POINT_TOLERANCE = 8;
 
@@ -61,8 +131,8 @@ export class DrawingTools {
     this.chart.schedule(true);
   }
 
-  insert(type, style, onInsert) {
-    this.mode = { type, style, onInsert, points: [] };
+  insert(type, style, onInsert, onStep) {
+    this.mode = { type, style, onInsert, onStep, points: [] };
     this.select(null);
   }
 
@@ -78,8 +148,65 @@ export class DrawingTools {
     return { x: this.chart.drawingX(point.time), y: this.chart.yAt(point.price) };
   }
 
+  regressionGeometry(item) {
+    const chart = this.chart;
+    if (!item.points || item.points.length < 2) return null;
+    const reg = computeRegressionTrend(chart.bars, item.points[0].time, item.points[1].time);
+    if (!reg) return null;
+    const x0 = chart.xAt(reg.startIndex);
+    const x1 = chart.xAt(reg.endIndex);
+    const base0 = reg.startPrice;
+    const base1 = reg.endPrice;
+    const extended = Boolean(item.extend_right) && x1 > x0 && x1 < chart.plotWidth;
+    const xEnd = extended ? chart.plotWidth : x1;
+    const baseEnd = extended ? base0 + (base1 - base0) * ((xEnd - x0) / (x1 - x0)) : base1;
+    const upDev = Number.isFinite(item.up_dev) ? item.up_dev : 2;
+    const downDev = Number.isFinite(item.down_dev) ? item.down_dev : 2;
+    return {
+      reg, x0, x1, xEnd,
+      yBase0: chart.yAt(base0),
+      yBase1: chart.yAt(base1),
+      yBaseEnd: chart.yAt(baseEnd),
+      yUp0: chart.yAt(base0 + upDev * reg.sigma),
+      yUpEnd: chart.yAt(baseEnd + upDev * reg.sigma),
+      yDown0: chart.yAt(base0 - downDev * reg.sigma),
+      yDownEnd: chart.yAt(baseEnd - downDev * reg.sigma),
+    };
+  }
+
+  arcGeometry(item) {
+    if (!item.points || item.points.length < 2) return null;
+    const a = this.screen(item.points[0]);
+    const bRaw = this.screen(item.points[1]);
+    const b = { x: bRaw.x, y: a.y };
+    const cx = (a.x + b.x) / 2;
+    const cy = a.y;
+    const rx = Math.abs(b.x - a.x) / 2;
+    if (item.points.length < 3) {
+      return { a, b, apex: null, cx, cy, rx, ry: 0, dir: -1 };
+    }
+    const cRaw = this.screen(item.points[2]);
+    const apex = { x: cx, y: cRaw.y };
+    const ry = Math.abs(apex.y - cy);
+    const dir = apex.y < cy ? -1 : 1;
+    return { a, b, apex, cx, cy, rx, ry, dir };
+  }
+
   handles(item) {
     const chart = this.chart;
+    if (item.type === 'regression') {
+      const g = this.regressionGeometry(item);
+      if (g) {
+        const swapped = item.points[0].time > item.points[1].time;
+        const p0 = { x: g.x0, y: g.yBase0 };
+        const p1 = { x: g.x1, y: g.yBase1 };
+        return swapped ? [p1, p0] : [p0, p1];
+      }
+    }
+    if (item.type === 'arc') {
+      const g = this.arcGeometry(item);
+      if (g) return g.apex ? [g.a, g.b, g.apex] : [g.a, g.b];
+    }
     const points = item.points.map(point => this.screen(point));
     if (item.type === 'horizontal' && (points[0].x < 0 || points[0].x >= chart.plotWidth)) {
       points[0].x = chart.plotWidth / 2;
@@ -97,7 +224,8 @@ export class DrawingTools {
   grips(item) {
     const anchors = this.handles(item);
     const indices = item.type === 'rectangle' ? [[0, 0], [1, 1], [0, 1], [1, 0]]
-      : (item.type === 'segment' || item.type === 'measure') ? [[0, 0], [1, 1]] : [[0, 0]];
+      : item.type === 'arc' ? [[0, 0], [1, 1], [2, 2]]
+      : (item.type === 'segment' || item.type === 'measure' || item.type === 'regression') ? [[0, 0], [1, 1]] : [[0, 0]];
     return indices.map(([xIndex, yIndex]) => ({
       item, xIndex, yIndex, anchor: { x: anchors[xIndex].x, y: anchors[yIndex].y },
     })).filter(({ anchor }) => this.inPlot(anchor));
@@ -152,14 +280,29 @@ export class DrawingTools {
       y: anchor.y + deltaY,
     });
     const points = [...item.points];
-    const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
-    const extended = item.type === 'rectangle' && item.extend_right;
-    const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
-    if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
-    if (!priceOnly && deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
-    if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
-      points[right] = { ...points[right], time: points[xIndex].time };
-      if (right === 0) points.reverse();
+    if (item.type === 'arc') {
+      if (xIndex === 2) {
+        if (deltaY !== 0) {
+          points[2] = { time: Math.round((points[0].time + points[1].time) / 2), price: next.price };
+        }
+      } else {
+        if (deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
+        if (deltaY !== 0) {
+          points[0] = { ...points[0], price: next.price };
+          points[1] = { ...points[1], price: next.price };
+        }
+        points[2] = { ...points[2], time: Math.round((points[0].time + points[1].time) / 2) };
+      }
+    } else {
+      const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
+      const extended = item.type === 'rectangle' && item.extend_right;
+      const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
+      if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
+      if (!priceOnly && deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
+      if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
+        points[right] = { ...points[right], time: points[xIndex].time };
+        if (right === 0) points.reverse();
+      }
     }
     drag.draft = { ...item, points };
     this.chart.container.style.cursor = 'grabbing';
@@ -188,11 +331,24 @@ export class DrawingTools {
   click(point) {
     if (!this.enabled()) return;
     if (this.mode) {
-      const { type, points, onInsert } = this.mode;
-      points.push(this.chart.drawingPoint(point));
-      if (points.length === 2 || type === 'horizontal' || type === 'text') {
+      const { type, points, onInsert, onStep } = this.mode;
+      const clicked = this.chart.drawingPoint(point);
+      if (type === 'arc') {
+        if (points.length === 0) {
+          points.push(clicked);
+        } else if (points.length === 1) {
+          points.push({ time: clicked.time, price: points[0].price });
+        } else {
+          points.push({ time: Math.round((points[0].time + points[1].time) / 2), price: clicked.price });
+        }
+      } else {
+        points.push(clicked);
+      }
+      if (points.length >= drawingPointCount(type)) {
         this.mode = null;
         onInsert(points);
+      } else {
+        onStep?.(points.length);
       }
       this.chart.schedule();
       return;
@@ -237,6 +393,43 @@ export class DrawingTools {
       return item.fill || Math.min(Math.abs(point.x - left), Math.abs(point.x - right),
         Math.abs(point.y - top), Math.abs(point.y - bottom)) <= 6;
     }
+    if (item.type === 'regression') {
+      const g = this.regressionGeometry(item);
+      if (!g) return segmentDistance(point, a, b) <= 7;
+      if (item.show_base !== false && segmentDistance(point, { x: g.x0, y: g.yBase0 }, { x: g.xEnd, y: g.yBaseEnd }) <= 7) return true;
+      if (item.show_up !== false && segmentDistance(point, { x: g.x0, y: g.yUp0 }, { x: g.xEnd, y: g.yUpEnd }) <= 7) return true;
+      if (item.show_down !== false && segmentDistance(point, { x: g.x0, y: g.yDown0 }, { x: g.xEnd, y: g.yDownEnd }) <= 7) return true;
+      if (item.fill !== false && point.x >= Math.min(g.x0, g.xEnd) && point.x <= Math.max(g.x0, g.xEnd) && g.xEnd !== g.x0) {
+        const u = (point.x - g.x0) / (g.xEnd - g.x0);
+        const yUp = g.yUp0 + (g.yUpEnd - g.yUp0) * u;
+        const yDown = g.yDown0 + (g.yDownEnd - g.yDown0) * u;
+        return point.y >= Math.min(yUp, yDown) - 4 && point.y <= Math.max(yUp, yDown) + 4;
+      }
+      return false;
+    }
+    if (item.type === 'arc') {
+      const g = this.arcGeometry(item);
+      if (!g) return false;
+      if (!g.apex || g.ry < 0.5 || g.rx < 0.5) return segmentDistance(point, g.a, g.b) <= 7;
+      const steps = 24;
+      let prev = { x: g.cx - g.rx, y: g.cy };
+      for (let i = 1; i <= steps; i++) {
+        const theta = (Math.PI * i) / steps;
+        const curr = {
+          x: g.cx - g.rx * Math.cos(theta),
+          y: g.cy + g.dir * g.ry * Math.sin(theta),
+        };
+        if (segmentDistance(point, prev, curr) <= 7) return true;
+        prev = curr;
+      }
+      if (item.fill) {
+        const dx = (point.x - g.cx) / g.rx;
+        const dy = (point.y - g.cy) / g.ry;
+        const sameSide = g.dir < 0 ? point.y <= g.cy : point.y >= g.cy;
+        if (sameSide && dx * dx + dy * dy <= 1) return true;
+      }
+      return false;
+    }
     const ctx = chart.ctx;
     ctx.save();
     ctx.font = this.font(item);
@@ -249,13 +442,18 @@ export class DrawingTools {
     const chart = this.chart;
     const item = this.selectedDrawing();
     if (!item || this.mode || !chart.range || !chart.bars.length) return null;
-    const [a, b = a] = this.handles(item);
+    const pts = this.handles(item);
     const horizontal = item.type === 'horizontal';
-    const left = horizontal ? 0 : Math.min(a.x, b.x);
-    const right = horizontal ? chart.plotWidth : Math.max(a.x, b.x);
-    if (right < 0 || left >= chart.plotWidth || Math.max(a.y, b.y) < 0 || Math.min(a.y, b.y) >= chart.plotHeight) return null;
+    const xs = pts.map(p => p.x);
+    const ys = pts.map(p => p.y);
+    const left = horizontal ? 0 : Math.min(...xs);
+    const right = horizontal ? chart.plotWidth : Math.max(...xs);
+    const top = Math.min(...ys);
+    const bottom = Math.max(...ys);
+    if (right < 0 || left >= chart.plotWidth || bottom < 0 || top >= chart.plotHeight) return null;
     return {
-      id: item.id, color: item.color, x: horizontal ? chart.plotWidth / 2 : Math.min(right, chart.plotWidth - 1),
+      id: item.id, color: item.type === 'regression' ? (item.up_color ?? item.color) : item.color,
+      x: horizontal ? chart.plotWidth / 2 : Math.min(right, chart.plotWidth - 1),
       label: 'Configura ' + DRAWING_LABELS[item.type].toLowerCase(),
     };
   }
@@ -328,6 +526,111 @@ export class DrawingTools {
         ctx.globalAlpha = 1;
       }
       ctx.strokeRect(x, y, width, height);
+    } else if (item.type === 'regression') {
+      const g = this.regressionGeometry(item);
+      if (!g) {
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+        ctx.stroke();
+      } else {
+        const baseColor = item.base_color ?? '#ef4444';
+        const upColor = item.up_color ?? '#2563eb';
+        const downColor = item.down_color ?? '#2563eb';
+        const fillOpacity = Math.max(0, Math.min(100, item.fill_opacity ?? 15)) / 100;
+        if (item.fill !== false && fillOpacity > 0) {
+          ctx.save();
+          ctx.globalAlpha = fillOpacity;
+          if (item.show_up !== false) {
+            ctx.fillStyle = baseColor;
+            ctx.beginPath();
+            ctx.moveTo(g.x0, g.yUp0);
+            ctx.lineTo(g.xEnd, g.yUpEnd);
+            ctx.lineTo(g.xEnd, g.yBaseEnd);
+            ctx.lineTo(g.x0, g.yBase0);
+            ctx.closePath();
+            ctx.fill();
+          }
+          if (item.show_down !== false) {
+            ctx.fillStyle = downColor;
+            ctx.beginPath();
+            ctx.moveTo(g.x0, g.yBase0);
+            ctx.lineTo(g.xEnd, g.yBaseEnd);
+            ctx.lineTo(g.xEnd, g.yDownEnd);
+            ctx.lineTo(g.x0, g.yDown0);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+        if (item.show_up !== false) {
+          ctx.strokeStyle = upColor;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(g.x0, g.yUp0);
+          ctx.lineTo(g.xEnd, g.yUpEnd);
+          ctx.stroke();
+        }
+        if (item.show_down !== false) {
+          ctx.strokeStyle = downColor;
+          ctx.setLineDash([]);
+          ctx.beginPath();
+          ctx.moveTo(g.x0, g.yDown0);
+          ctx.lineTo(g.xEnd, g.yDownEnd);
+          ctx.stroke();
+        }
+        if (item.show_base !== false) {
+          ctx.strokeStyle = baseColor;
+          ctx.setLineDash(DASH_PATTERNS[item.dash] ?? [5, 4]);
+          ctx.beginPath();
+          ctx.moveTo(g.x0, g.yBase0);
+          ctx.lineTo(g.xEnd, g.yBaseEnd);
+          ctx.stroke();
+        }
+        if (item.show_pearson_r !== false) {
+          const rText = `r = ${g.reg.pearsonR.toFixed(4)}`;
+          ctx.save();
+          ctx.setLineDash([]);
+          ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
+          const tw = ctx.measureText(rText).width;
+          const lx = Math.max(4, Math.min(this.chart.plotWidth - tw - 8, g.x0));
+          const ly = Math.max(14, Math.min(this.chart.plotHeight - 6, Math.max(g.yDown0, g.yBase0) + 14));
+          ctx.fillStyle = this.chart.colors.overlay;
+          ctx.fillRect(lx - 3, ly - 9, tw + 6, 16);
+          ctx.fillStyle = downColor;
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(rText, lx, ly);
+          ctx.restore();
+        }
+      }
+    } else if (item.type === 'arc') {
+      const g = this.arcGeometry(item);
+      if (g) {
+        if (!g.apex || g.ry < 0.5 || g.rx < 0.5) {
+          ctx.save();
+          if (!g.apex) ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.moveTo(g.a.x, g.a.y);
+          ctx.lineTo(g.b.x, g.b.y);
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.beginPath();
+          ctx.ellipse(g.cx, g.cy, g.rx, g.ry, 0, Math.PI, 0, g.dir > 0);
+          if (item.fill) {
+            ctx.save();
+            ctx.closePath();
+            ctx.globalAlpha = (item.fill_opacity ?? 20) / 100;
+            ctx.fill();
+            ctx.restore();
+          }
+          ctx.beginPath();
+          ctx.ellipse(g.cx, g.cy, g.rx, g.ry, 0, Math.PI, 0, g.dir > 0);
+          ctx.stroke();
+        }
+      }
     } else {
       ctx.beginPath();
       ctx.moveTo(b ? a.x : 0, a.y);
@@ -354,7 +657,19 @@ export class DrawingTools {
     ctx.rect(0, 0, chart.plotWidth, chart.plotHeight);
     ctx.clip();
     if (this.mode?.points.length && hover) {
-      this.drawItem(ctx, { type: this.mode.type, ...this.mode.style, points: [...this.mode.points, chart.drawingPoint(hover)] });
+      const hoverPoint = chart.drawingPoint(hover);
+      let previewPoints;
+      if (this.mode.type === 'arc') {
+        if (this.mode.points.length === 1) {
+          previewPoints = [this.mode.points[0], { time: hoverPoint.time, price: this.mode.points[0].price }];
+        } else {
+          const [p0, p1] = this.mode.points;
+          previewPoints = [p0, p1, { time: Math.round((p0.time + p1.time) / 2), price: hoverPoint.price }];
+        }
+      } else {
+        previewPoints = [...this.mode.points, hoverPoint];
+      }
+      this.drawItem(ctx, { type: this.mode.type, ...this.mode.style, points: previewPoints });
     }
     const selected = this.selectedDrawing();
     if (selected && !this.mode && !chart.rangeSelection) {
