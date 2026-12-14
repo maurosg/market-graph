@@ -29,8 +29,8 @@ except ImportError:
 SERVICE = "market-graph"
 TICKER_URL = os.getenv("TICKER_SERVICE_URL", "http://ticker-router:8002").rstrip("/")
 CONFIG_URL = os.getenv("CONFIG_SERVICE_URL", "http://config-router:8001").rstrip("/")
-LONG_POSITION_URL = os.getenv("LONG_POSITION_SERVICE_URL", "http://market-long-position-engine:8015").rstrip("/")
-PORTFOLIO_URL = os.getenv("PORTFOLIO_SERVICE_URL", "http://market-portfolio-engine:8004").rstrip("/")
+MARKET_POSITION_URL = os.getenv("MARKET_POSITION_SERVICE_URL", "http://market-position:8025").rstrip("/")
+MARKET_POSITION_READ_TOKEN = os.getenv("MARKET_POSITION_READ_TOKEN", "")
 LIVE_PRICING_URL = os.getenv("LIVE_PRICING_SERVICE_URL", "http://live-pricing-service:8008").rstrip("/")
 MARKET_DATA_URL = os.getenv("MARKET_DATA_SERVICE_URL", "http://market-data-router:8003").rstrip("/")
 NOTES_URL = os.getenv("NOTES_SERVICE_URL", "http://notes-router:8005").rstrip("/")
@@ -79,43 +79,61 @@ def version():
     return {"service": SERVICE, "release": os.getenv("RELEASE_ID", "local")}
 
 
-async def active_long_position_tickers(request: Request) -> set[str]:
-    """Keep the broker filter scoped to active Long Position plans."""
-    symbols = set()
-    try:
-        for offset in range(0, 10000, 1000):
-            payload = await upstream(
-                request, f"{LONG_POSITION_URL}/long-positions",
-                active="true", limit=1000, offset=offset,
-            )
-            for row in payload.get("rows", []):
-                if row.get("active") and row.get("ticker"):
-                    symbols.add(str(row["ticker"]).strip().upper())
-            if offset + 1000 >= int(payload.get("total") or 0):
-                break
-    except (HTTPException, ValueError, TypeError, KeyError):
-        return set()
-    return symbols
+EXCHANGE_ALIASES = {
+    "NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ", "NAS": "NASDAQ", "NASDAQ": "NASDAQ", "ISLAND": "NASDAQ",
+    "NYQ": "NYSE", "NYS": "NYSE", "NYSE": "NYSE",
+    "PCX": "ARCA", "PSE": "ARCA", "NYSEARCA": "ARCA", "ARCA": "ARCA",
+    "ASE": "AMEX", "AMEX": "AMEX",
+    "LSE": "LSE", "LSEETF": "LSE", "LON": "LSE", "IOB": "LSE",
+    "MIL": "MIL", "BVME": "MIL", "BVME.ETF": "MIL", "BIT": "MIL",
+    "GER": "XETRA", "IBIS": "XETRA", "IBIS2": "XETRA", "XETRA": "XETRA", "FRA": "XETRA",
+    "PAR": "PAR", "SBF": "PAR", "EPA": "PAR",
+    "AMS": "AMS", "AEB": "AMS",
+    "SWX": "SWX", "EBS": "SWX", "VTX": "SWX",
+}
 
 
-async def portfolio_broker_markets(request: Request) -> dict[str, list[dict[str, str]]]:
-    """Read Portfolio memberships without making the ticker list depend on their availability."""
+def normalize_exchange(exchange: str | None) -> str:
+    """Normalize equivalent IBKR and Registry exchange codes for symbol+exchange matching."""
+    code = str(exchange or "").strip().upper()
+    return EXCHANGE_ALIASES.get(code, code)
+
+
+def market_position_headers() -> dict[str, str]:
+    """Attach the internal bearer credential when configured for Market Position reads."""
+    return {"Authorization": f"Bearer {MARKET_POSITION_READ_TOKEN}"} if MARKET_POSITION_READ_TOKEN else {}
+
+
+async def active_market_positions(request: Request) -> tuple[set[tuple[str, str]], set[str]]:
+    """Read active IBKR holdings from Market Position keyed by symbol and exchange."""
     try:
-        payload = await upstream(request, f"{PORTFOLIO_URL}/portfolio/positions/broker-markets")
-        result = {}
-        for row in payload["rows"]:
-            result.setdefault(row["ticker"], []).append({"broker": row["broker"], "market": row["market"]})
-        return result
-    except (HTTPException, ValueError, TypeError, KeyError):
-        return {}
+        response = await request.app.state.client.get(
+            f"{MARKET_POSITION_URL}/internal/positions/symbols",
+            headers=market_position_headers(),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        keys: set[tuple[str, str]] = set()
+        symbol_counts: dict[str, int] = {}
+        for row in payload.get("rows", []):
+            sym = str(row.get("symbol") or "").strip().upper()
+            exch = normalize_exchange(row.get("normalized_exchange") or row.get("exchange"))
+            if not sym:
+                continue
+            keys.add((sym, exch))
+            symbol_counts[sym] = symbol_counts.get(sym, 0) + 1
+        unique_symbols = {sym for sym, count in symbol_counts.items() if count == 1}
+        return keys, unique_symbols
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        return set(), set()
+
 
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, active_symbols, memberships = await asyncio.gather(
+    first, config, (position_keys, unique_symbols) = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
-        active_long_position_tickers(request),
-        portfolio_broker_markets(request),
+        active_market_positions(request),
     )
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
@@ -136,15 +154,22 @@ async def tickers(request: Request):
             canonical[key] = status
         symbol = row["ticker"]
         normalized_symbol = symbol.strip().upper()
-        pairs = memberships.get(normalized_symbol, []) if normalized_symbol in active_symbols else []
+        exchange = (row.get("exchange") or "").strip()
+        norm_exchange = normalize_exchange(exchange)
+        in_ibkr = (normalized_symbol, norm_exchange) in position_keys or (
+            not norm_exchange and normalized_symbol in unique_symbols
+        )
+        market = row.get("market") or "Altro"
+        pairs = [{"broker": "IBKR", "market": market}] if in_ibkr else []
         items.append({
             "ticker": symbol,
+            "exchange": exchange,
             "name": row.get("shortName") or "",
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
-            "market": row.get("market") or "Altro",
+            "market": market,
             "tick_size": row.get("tick_size"),
-            "brokers": sorted({pair["broker"] for pair in pairs}, key=str.casefold),
+            "brokers": ["IBKR"] if in_ibkr else [],
             "broker_markets": pairs,
         })
     return {
@@ -645,33 +670,33 @@ def positive_float(value: object) -> float | None:
 async def levels(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
-    """Read a ticker's active plan, Journal levels and price/FX snapshots independently.
+    """Read a ticker's active IBKR position, orders, post-purchase sells, Journal alerts and quotes.
 
-    Exact identity is checked after the upstream substring search. Pagination is
-    bounded and ambiguity never silently chooses a different position. No writes
-    or provider downloads occur; source timestamps retain their original meaning.
+    Matches Market Position by symbol and exchange. No writes or provider downloads occur;
+    source timestamps retain their original meaning.
     """
     symbol = ticker.strip().upper()
     if not symbol:
         raise HTTPException(422, "Ticker obbligatorio.")
+    clean_exchange = exchange.strip()
 
     async def position():
-        offset = 0
-        while offset < 10000:
-            payload = await upstream(request, f"{LONG_POSITION_URL}/long-positions",
-                                     ticker=symbol, active="true", limit=1000, offset=offset)
-            for row in payload["rows"]:
-                if row["ticker"].upper() == symbol and row["active"]:
-                    fields = ["currency", "entry_price", "entry_quantity", "latest_purchase_date", "stop_price",
-                              "stop_quantity", "stop_reached", "updated_at"]
-                    fields += [f"profit_{n}_{field}" for n in (1, 2, 3)
-                               for field in ("price", "quantity", "reached")]
-                    return {field: row.get(field) for field in fields}
-            offset += 1000
-            if offset >= payload["total"]:
-                return None
-        raise HTTPException(502, "Ricerca posizione troppo ampia.")
+        response = await request.app.state.client.get(
+            f"{MARKET_POSITION_URL}/internal/positions/detail",
+            params={"symbol": symbol, "exchange": clean_exchange},
+            headers=market_position_headers(),
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if not isinstance(payload, dict):
+            raise ValueError("Invalid Market Position payload")
+        return {
+            "position": payload.get("position"),
+            "active_orders": payload.get("active_orders") or [],
+            "executed_sells": payload.get("executed_sells") or [],
+        }
 
     async def prices():
         response = await request.app.state.client.post(
@@ -751,7 +776,9 @@ async def levels(
     if positive_float((fx or {}).get("current_price")) is None:
         fx = await fallback_fx(use_live_summary=not prices_failed)
     return {
-        "position": None if plan_failed else plan,
+        "position": None if plan_failed else plan["position"],
+        "active_orders": [] if plan_failed else plan["active_orders"],
+        "executed_sells": [] if plan_failed else plan["executed_sells"],
         "position_status": "unavailable" if plan_failed else "ok",
         "note_alert_levels": None if alerts_failed else alerts,
         "note_alerts_status": "unavailable" if alerts_failed else "ok",

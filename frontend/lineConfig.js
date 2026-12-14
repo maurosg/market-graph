@@ -1,8 +1,9 @@
 export const LINE_DEFINITIONS = [
   { key: 'entry', label: 'Acquisto', light: '#2166b1', dark: '#81b8fa', width: 1, dash: 'dashed' },
   { key: 'stop', label: 'Stop loss', light: '#bd3345', dark: '#ff8897', width: 1, dash: 'dashed' },
-  { key: 'target', label: 'Target (TP1–TP3)', light: '#008477', dark: '#67dac2', width: 1, dash: 'dashed' },
-  { key: 'reached', label: 'Livello raggiunto', light: '#737b86', dark: '#a4adba', width: 1, dash: 'dashed' },
+  { key: 'target', label: 'Ordini attivi SELL', light: '#008477', dark: '#67dac2', width: 1, dash: 'dashed' },
+  { key: 'buy_order', label: 'Ordini attivi BUY', light: '#0284c7', dark: '#38bdf8', width: 1, dash: 'dashed' },
+  { key: 'reached', label: 'Vendite eseguite', light: '#737b86', dark: '#a4adba', width: 1, dash: 'dashed' },
   { key: 'live', label: 'Prezzo live', light: '#8044af', dark: '#c49aff', width: 1, dash: 'dotted' },
   { key: 'alert_pull_back', label: 'Pullback', light: '#bd3345', dark: '#ff596e', width: 1, dash: 'dotted' },
   { key: 'alert_breakout', label: 'Breakout', light: '#bd3345', dark: '#ff596e', width: 1, dash: 'dotted' },
@@ -27,7 +28,7 @@ const DASH_LABELS = [
 ];
 
 const WIDTH_OPTIONS = [1, 1.5, 2, 2.5, 3, 4];
-const TABLE_LEVEL_KEYS = ['entry', 'stop', 'target', 'reached', 'live'];
+const TABLE_LEVEL_KEYS = ['entry', 'stop', 'target', 'buy_order', 'reached', 'live'];
 
 export const DEFAULT_CUSTOM_POC_OPTIONS = Object.freeze({
   color: '#7c3aed', progressive: true, fixed: false, visible: true,

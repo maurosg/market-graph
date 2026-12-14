@@ -251,7 +251,7 @@ button:disabled { opacity: .5; cursor: default; }
 :root {
   --chart-surface: #fff; --chart-band: #f5f8fc; --chart-overlay: #ffffffeb;
   --level-entry: #2166b1; --level-stop: #bd3345; --level-target: #008477;
-  --level-reached: #737b86; --level-live: #8044af;
+  --level-buy_order: #0284c7; --level-reached: #737b86; --level-live: #8044af;
   --positive: #008477; --negative: #bd3345;
 }
 :root[data-theme="dark"] {
@@ -261,7 +261,7 @@ button:disabled { opacity: .5; cursor: default; }
   --chart-border: #334458; --chart-text: #a4b5c9; --chart-up: #4fc6ad;
   --chart-down: #f27a8a; --chart-crosshair: #98aac0;
   --level-entry: #81b8fa; --level-stop: #ff8897; --level-target: #67dac2;
-  --level-reached: #a4adba; --level-live: #c49aff;
+  --level-buy_order: #38bdf8; --level-reached: #a4adba; --level-live: #c49aff;
   --positive: #67dac2; --negative: #ff8897;
 }
 [data-theme="dark"] .timeframes { background: #24364a; }

@@ -213,7 +213,7 @@ export class CandleChart {
     for (const key of Object.keys(COLORS)) {
       this.colors[key] = style.getPropertyValue('--chart-' + key).trim() || COLORS[key];
     }
-    for (const key of ['entry', 'stop', 'target', 'reached', 'live']) {
+    for (const key of ['entry', 'stop', 'target', 'buy_order', 'reached', 'live']) {
       this.colors[key] = style.getPropertyValue('--level-' + key).trim();
     }
     this.schedule(true);

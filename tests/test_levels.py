@@ -27,21 +27,26 @@ class GraphTestCase(unittest.TestCase):
 
 
 class LevelsTest(GraphTestCase):
-    def test_exact_ticker_after_pagination_and_minimal_payload(self):
+    def test_market_position_detail_orders_and_sells(self):
         def handler(request):
             if request.method == "POST":
                 return httpx.Response(200, json={"rows": [{"ticker": "A", "current_price": 42}]})
-            offset = int(request.url.params["offset"])
-            rows = [{"ticker": "AA", "active": True}] if not offset else [
-                {"ticker": "A", "active": True, "currency": "USD", "entry_price": "41.25",
-                 "latest_purchase_date": "2026-10-12", "notes": "private"}]
-            return httpx.Response(200, json={"rows": rows, "total": 1001})
+            if request.url.path == "/internal/positions/detail":
+                self.assertEqual(request.url.params["symbol"], "A")
+                return httpx.Response(200, json={
+                    "position": {"symbol": "A", "exchange": "NYSE", "currency": "USD",
+                                 "average_cost": "41.25", "quantity": "10", "latest_purchase_date": "2026-10-12"},
+                    "active_orders": [{"id": "1", "side": "BUY", "type": "LMT", "price": "38", "remaining": "5"}],
+                    "executed_sells": [{"id": "s1", "date": "2026-10-15", "price": "45", "quantity": "2"}],
+                })
+            return httpx.Response(503)
         response = self.request(handler)
         self.assertEqual(response.status_code, 200)
         data = response.json()
-        self.assertEqual(data["position"]["entry_price"], "41.25")
+        self.assertEqual(data["position"]["average_cost"], "41.25")
         self.assertEqual(data["position"]["latest_purchase_date"], "2026-10-12")
-        self.assertNotIn("notes", data["position"])
+        self.assertEqual(len(data["active_orders"]), 1)
+        self.assertEqual(len(data["executed_sells"]), 1)
         self.assertEqual(data["quote"]["current_price"], 42)
 
     def test_selected_quote_exposes_ibkr_details(self):
@@ -71,15 +76,21 @@ class LevelsTest(GraphTestCase):
 
     def test_price_outage_does_not_hide_plan(self):
         def handler(request):
-            return httpx.Response(503) if request.method == "POST" else httpx.Response(200, json={
-                "rows": [{"ticker": "A", "active": True, "entry_price": "10"}], "total": 1})
+            if request.url.path == "/internal/positions/detail":
+                return httpx.Response(200, json={
+                    "position": {"symbol": "A", "currency": "USD", "average_cost": "10", "latest_purchase_date": None},
+                    "active_orders": [], "executed_sells": [],
+                })
+            return httpx.Response(503)
         data = self.request(handler).json()
         self.assertEqual(data["prices_status"], "unavailable")
-        self.assertEqual(data["position"]["entry_price"], "10")
+        self.assertEqual(data["position"]["average_cost"], "10")
         self.assertIsNone(data["position"]["latest_purchase_date"])
 
     def test_no_exact_position_is_distinct_from_an_error(self):
         def handler(request):
+            if request.url.path == "/internal/positions/detail":
+                return httpx.Response(200, json={"position": None, "active_orders": [], "executed_sells": []})
             return httpx.Response(200, json={"rows": [], "total": 0})
         data = self.request(handler).json()
         self.assertEqual(data["position_status"], "ok")
@@ -196,15 +207,15 @@ class WatchlistTest(GraphTestCase):
                 self.assertEqual(response.content[:8], b'\x89PNG\r\n\x1a\n')
                 self.assertEqual(struct.unpack('>II', response.content[16:24]), (size, size))
 
-    def test_tickers_include_active_long_position_brokers(self):
+    def test_tickers_include_active_market_position_ibkr_holdings(self):
         def handler(request):
             if request.url.path == '/tickers':
                 return httpx.Response(200, json={
                     'total': 3,
                     'rows': [
-                        {'ticker': 'AAPL', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'market': 'USA'},
-                        {'ticker': 'ENI.MI', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'market': 'EU'},
-                        {'ticker': 'SAP.DE', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'USD', 'market': 'EU'},
+                        {'ticker': 'AAPL', 'exchange': 'NMS', 'shortName': 'Apple', 'status': 'Acquistato', 'currency': 'USD', 'market': 'USA'},
+                        {'ticker': 'ENI', 'exchange': 'MIL', 'shortName': 'Eni', 'status': 'Acquistato', 'currency': 'EUR', 'market': 'EU'},
+                        {'ticker': 'SAP', 'exchange': 'GER', 'shortName': 'SAP', 'status': 'Acquistato', 'currency': 'EUR', 'market': 'EU'},
                     ],
                 })
             if request.url.path == '/config/note':
@@ -214,16 +225,10 @@ class WatchlistTest(GraphTestCase):
                     'Da vendere': {'order': 3, 'in_portfolio': True},
                     'In osservazione': {'order': 4, 'in_portfolio': True},
                 }}})
-            if request.url.path == '/long-positions':
-                return httpx.Response(200, json={
-                    'total': 1,
-                    'rows': [{'ticker': 'AAPL', 'active': True, 'broker': 'Ignored'}],
-                })
-            if request.url.path == '/portfolio/positions/broker-markets':
+            if request.url.path == '/internal/positions/symbols':
                 return httpx.Response(200, json={'rows': [
-                    {'ticker': 'AAPL', 'broker': 'Directa', 'market': 'USA'},
-                    {'ticker': 'AAPL', 'broker': 'IBKR', 'market': 'USA'},
-                    {'ticker': 'ENI.MI', 'broker': 'Directa', 'market': 'EU'},
+                    {'symbol': 'AAPL', 'exchange': 'NASDAQ', 'normalized_exchange': 'NASDAQ', 'currency': 'USD'},
+                    {'symbol': 'ENI', 'exchange': 'BVME', 'normalized_exchange': 'MIL', 'currency': 'EUR'},
                 ]})
             return httpx.Response(404)
 
@@ -240,14 +245,13 @@ class WatchlistTest(GraphTestCase):
         self.assertEqual(response.json()['alert_statuses'], ['Attenzione'])
         self.assertEqual(response.json()['portfolio_statuses'], ['Da vendere', 'In osservazione'])
         by_ticker = {row['ticker']: row for row in response.json()['tickers']}
-        self.assertEqual(by_ticker['AAPL']['brokers'], ['Directa', 'IBKR'])
-        self.assertEqual(by_ticker['AAPL']['market'], 'USA')
-        self.assertEqual(by_ticker['AAPL']['broker_markets'], [
-            {'broker': 'Directa', 'market': 'USA'}, {'broker': 'IBKR', 'market': 'USA'},
-        ])
-        self.assertEqual(by_ticker['ENI.MI']['broker_markets'], [])
-        self.assertEqual(by_ticker['ENI.MI']['brokers'], [])
-        self.assertEqual(by_ticker['ENI.MI']['market'], 'EU')
+        self.assertEqual(by_ticker['AAPL']['brokers'], ['IBKR'])
+        self.assertEqual(by_ticker['AAPL']['exchange'], 'NMS')
+        self.assertEqual(by_ticker['AAPL']['broker_markets'], [{'broker': 'IBKR', 'market': 'USA'}])
+        self.assertEqual(by_ticker['ENI']['brokers'], ['IBKR'])
+        self.assertEqual(by_ticker['ENI']['broker_markets'], [{'broker': 'IBKR', 'market': 'EU'}])
+        self.assertEqual(by_ticker['SAP']['broker_markets'], [])
+        self.assertEqual(by_ticker['SAP']['brokers'], [])
         self.assertEqual(by_ticker['SAP.DE']['market'], 'EU')
 
     def test_ticker_alert_filter_only_returns_requested_journal_matches(self):

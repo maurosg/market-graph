@@ -24,16 +24,16 @@ export function sourceTime(snapshot) {
   return Number.isFinite(parsed.getTime()) ? dateTime.format(parsed) + ' Europe/Rome' : 'data/ora non disponibili';
 }
 
-/** Build presentation rows from the saved plan; quantities never infer executions. */
+/** Build presentation rows from Market Position holdings, active IBKR orders and post-purchase sells. */
 export function levelRows(payload, currency) {
-  const plan = payload.position;
-  const hasMatchingPlan = Boolean(plan && plan.currency === currency);
+  const pos = payload.position;
+  const hasMatchingPosition = Boolean(pos && pos.currency === currency);
   const rows = [];
-  const entryPrice = hasMatchingPlan && positive(Number(plan.entry_price))
-    ? Number(plan.entry_price)
+  const entryPrice = hasMatchingPosition && positive(Number(pos.average_cost))
+    ? Number(pos.average_cost)
     : null;
-  const entryQuantity = hasMatchingPlan && positive(Number(plan.entry_quantity))
-    ? Number(plan.entry_quantity)
+  const entryQuantity = hasMatchingPosition && positive(Number(pos.quantity))
+    ? Number(pos.quantity)
     : null;
   const quote = payload.quote;
   if (positive(quote?.current_price)) {
@@ -43,38 +43,55 @@ export function levelRows(payload, currency) {
       quantity: entryQuantity,
       color: '#8044af', live: true, kind: 'live', isEntry: false,
     });
-    if (entryQuantity !== null) {
-      let reachedTpQuantity = 0;
-      for (const prefix of ['profit_1', 'profit_2', 'profit_3']) {
-        if (plan[prefix + '_reached'] === true) {
-          const qty = Number(plan[prefix + '_quantity']);
-          if (positive(qty)) reachedTpQuantity += qty;
-        }
-      }
-      if (reachedTpQuantity > 0) {
-        const remainingQuantity = Math.max(0, Number((entryQuantity - reachedTpQuantity).toFixed(10)));
-        rows.push({
-          label: liveLabel + ' residua', price: quote.current_price,
-          quantity: remainingQuantity,
-          color: '#8044af', live: true, residual: true, chartOverlay: false, kind: 'live', isEntry: false,
-        });
-      }
-    }
   }
-  if (hasMatchingPlan) {
-    for (const [prefix, label, color] of [
-      ['entry', 'Acquisto', '#2166b1'], ['stop', 'Stop loss', '#bd3345'],
-      ['profit_1', 'TP1', '#008477'], ['profit_2', 'TP2', '#008477'], ['profit_3', 'TP3', '#008477'],
-    ]) {
-      const price = Number(plan[prefix + '_price']);
-      const quantity = Number(plan[prefix + '_quantity']);
-      const reached = plan[prefix + '_reached'] === true;
-      if (positive(price)) rows.push({
-        label: label + (reached ? ' · raggiunto' : ''), price,
-        quantity: positive(quantity) ? quantity : null, color: reached ? '#737b86' : color,
-        kind: reached ? 'reached' : prefix === 'entry' ? 'entry' : prefix === 'stop' ? 'stop' : 'target',
-        isEntry: prefix === 'entry',
-        ...(prefix === 'entry' && plan.latest_purchase_date ? { purchaseDate: plan.latest_purchase_date } : {}),
+  if (hasMatchingPosition) {
+    if (entryPrice !== null) {
+      rows.push({
+        label: 'Acquisto', price: entryPrice,
+        quantity: entryQuantity, color: '#2166b1',
+        kind: 'entry', isEntry: true,
+        ...(pos.latest_purchase_date ? { purchaseDate: pos.latest_purchase_date } : {}),
+      });
+    }
+    const stopPrice = Number(pos.stop);
+    if (positive(stopPrice)) {
+      rows.push({
+        label: 'Stop loss', price: stopPrice,
+        quantity: entryQuantity, color: '#bd3345',
+        kind: 'stop', isEntry: false,
+      });
+    }
+    for (const order of payload.active_orders ?? []) {
+      const price = positive(Number(order.price)) ? Number(order.price)
+        : positive(Number(order.limit)) ? Number(order.limit)
+        : positive(Number(order.trigger)) ? Number(order.trigger) : null;
+      if (price === null) continue;
+      const side = String(order.side || '').toUpperCase();
+      const orderType = String(order.type || '').toUpperCase();
+      const isBuy = side === 'BUY' || side === 'BOT';
+      const qty = positive(Number(order.remaining)) ? Number(order.remaining)
+        : positive(Number(order.quantity)) ? Number(order.quantity) : null;
+      const label = [isBuy ? 'BUY' : 'SELL', orderType].filter(Boolean).join(' ');
+      rows.push({
+        label, price,
+        quantity: qty,
+        color: isBuy ? '#0284c7' : '#008477',
+        kind: isBuy ? 'buy_order' : 'target',
+        isEntry: false,
+      });
+    }
+    for (const sell of payload.executed_sells ?? []) {
+      const price = positive(Number(sell.price)) ? Number(sell.price) : null;
+      if (price === null) continue;
+      const qty = positive(Number(sell.quantity)) ? Number(sell.quantity) : null;
+      const sellDate = String(sell.date || '').trim();
+      rows.push({
+        label: sellDate ? 'Vendita · ' + sellDate : 'Vendita eseguita',
+        price,
+        quantity: qty,
+        color: '#737b86',
+        kind: 'reached',
+        isEntry: false,
       });
     }
   }
@@ -194,7 +211,9 @@ export class PositionLevels {
     byId('levels-status').textContent = 'Caricamento livelli e prezzo live…';
     const item = this.item;
     try {
-      const response = await fetch('/api/levels?' + new URLSearchParams({ ticker: item.ticker }), {
+      const params = new URLSearchParams({ ticker: item.ticker });
+      if (item.exchange) params.set('exchange', item.exchange);
+      const response = await fetch('/api/levels?' + params, {
         signal: controller.signal, headers: { Accept: 'application/json' },
       });
       if (!response.ok) throw new Error('HTTP ' + response.status);
@@ -224,10 +243,10 @@ export class PositionLevels {
 
   render(payload, item) {
     const messages = [];
-    if (payload.position_status !== 'ok') messages.push('Long Position non disponibile.');
+    if (payload.position_status !== 'ok') messages.push('Market Position non disponibile.');
     else if (!payload.position) messages.push('Nessuna posizione attiva.');
-    else if (payload.position.currency !== item.currency) messages.push('Valuta Long Position diversa dal grafico: livelli non visualizzati.');
-    else if (!this.rows.some(row => !row.live)) messages.push('Nessun prezzo configurato in Long Position.');
+    else if (payload.position.currency !== item.currency) messages.push('Valuta Market Position diversa dal grafico: livelli non visualizzati.');
+    else if (!this.rows.some(row => !row.live)) messages.push('Nessun livello configurato in Market Position.');
     if (payload.note_alerts_status === 'unavailable') messages.push('Allarmi del diario non disponibili.');
     const quote = payload.quote;
     if (!positive(quote?.current_price)) messages.push('Prezzo live non disponibile.');
@@ -285,8 +304,7 @@ export class PositionLevels {
         cells.push(row.isEntry ? '' : row.variationEuro === null ? '—' : formatSignedAmount(row.variationEuro));
       }
       for (const text of cells) tr.insertCell().textContent = text;
-      if (row.residual) tr.title = 'Controvalore indicativo sulla quantità di ingresso al netto dei take profit raggiunti';
-      else if (row.live) tr.title = 'Controvalore indicativo sulla quantità di ingresso Long Position';
+      if (row.live) tr.title = 'Controvalore indicativo sulla quantità attuale in Market Position';
     }
     byId('levels-summary').replaceChildren(...(this.rows.length ? [table] : []));
   }
