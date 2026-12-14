@@ -153,6 +153,28 @@ h2 { font-size: 14px; }
 }
 .scroll-latest[hidden] { display: none; }
 .scroll-latest:is(:hover, :focus-visible) { border-color: currentColor; }
+.center-live {
+  position: absolute;
+  right: 4px;
+  z-index: 2;
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 23px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font: 600 14px/1 system-ui, sans-serif;
+  cursor: pointer;
+}
+.center-live[data-direction="up"] { top: 3px; }
+.center-live[data-direction="up"] > span { transform: rotate(-90deg); }
+.center-live[data-direction="down"] { bottom: 32px; }
+.center-live[data-direction="down"] > span { transform: rotate(90deg); }
+.center-live[hidden] { display: none; }
+.center-live:is(:hover, :focus-visible) { border-color: currentColor; }
 .chart-message {
   position: absolute;
   inset: 0;

@@ -121,7 +121,7 @@ function niceStep(span, count) {
 }
 
 export class CandleChart {
-  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange, pocSettingsLayer, scrollLatestButton }) {
+  constructor(container, plot, overlay, { onHover, onNearStart, onAutoScaleChange, pocSettingsLayer, scrollLatestButton, centerLiveButton }) {
     this.container = container;
     this.plot = plot;
     this.overlay = overlay;
@@ -132,15 +132,21 @@ export class CandleChart {
     this.onAutoScaleChange = onAutoScaleChange;
     this.pocSettingsLayer = pocSettingsLayer;
     this.scrollLatestButton = scrollLatestButton ?? null;
-    if (this.scrollLatestButton) {
-      this.scrollLatestButton.addEventListener('pointerdown', event => event.stopPropagation());
-      this.scrollLatestButton.addEventListener('pointermove', event => {
+    this.centerLiveButton = centerLiveButton ?? null;
+    for (const [button, onClick] of [
+      [this.scrollLatestButton, () => this.scrollToLatest()],
+      [this.centerLiveButton, () => this.centerLivePrice()],
+    ]) {
+      if (!button) continue;
+      button.addEventListener('pointerdown', event => event.stopPropagation());
+      button.addEventListener('dblclick', event => event.stopPropagation());
+      button.addEventListener('pointermove', event => {
         event.stopPropagation();
         if (!this.hover) return;
         this.hover = null;
         this.schedule();
       });
-      this.scrollLatestButton.addEventListener('click', () => this.scrollToLatest());
+      button.addEventListener('click', onClick);
     }
     pocSettingsLayer.addEventListener('pointerdown', event => event.stopPropagation());
     pocSettingsLayer.addEventListener('pointermove', event => {
@@ -234,7 +240,7 @@ export class CandleChart {
   }
 
   updateHourlyBands() {
-    if (this.timeframe !== 'H') return;
+    if (this.timeframe !== 'H' && this.timeframe !== '4H') return;
     const days = [];
     for (const { time } of this.bars) {
       let day = this.hourlyDates.get(time);
@@ -545,6 +551,44 @@ export class CandleChart {
     const show = this.bars.length > 0 && Math.abs(this.right - this.latestRight()) > 0.75;
     this.scrollLatestButton.hidden = !show;
   }
+  livePrice() {
+    const live = this.levels?.find(level => level.kind === 'live' && Number.isFinite(level.price) && level.price > 0);
+    if (live) return live.price;
+    const last = this.bars.at(-1)?.close;
+    return Number.isFinite(last) && last > 0 ? last : null;
+  }
+  centerLivePrice() {
+    const price = this.livePrice();
+    const current = this.manualRange ?? this.range;
+    if (price === null || !current) return;
+    const halfSpan = (current.max - current.min) / 2;
+    if (!Number.isFinite(halfSpan) || halfSpan <= 0) return;
+    this.wheels.length = 0;
+    this.manualRange = { min: price - halfSpan, max: price + halfSpan };
+    this.onAutoScaleChange?.(false);
+    this.schedule(true);
+  }
+  syncCenterLive() {
+    if (!this.centerLiveButton) return;
+    const price = this.livePrice();
+    if (price === null || !this.range || !this.plotHeight) {
+      this.centerLiveButton.hidden = true;
+      return;
+    }
+    const offset = this.yAt(price) - this.plotHeight / 2;
+    if (Math.abs(offset) <= 12) {
+      this.centerLiveButton.hidden = true;
+      return;
+    }
+    const direction = offset < 0 ? 'up' : 'down';
+    this.centerLiveButton.hidden = false;
+    if (this.centerLiveButton.dataset) this.centerLiveButton.dataset.direction = direction;
+    const label = direction === 'up'
+      ? "Scorri verso l'alto per centrare il prezzo live"
+      : 'Scorri verso il basso per centrare il prezzo live';
+    this.centerLiveButton.setAttribute?.('aria-label', label);
+    this.centerLiveButton.title = label;
+  }
   clampRight() {
     const earliest = Math.min(this.latestRight(), this.plotWidth / this.spacing - 0.5);
     // Allow room on the right so zooming out can keep a bar under the pointer.
@@ -760,6 +804,7 @@ export class CandleChart {
       this.drawPlot();
       this.drawPocSettings();
       this.syncScrollLatest();
+      this.syncCenterLive();
     }
     this.drawCursor();
   }
@@ -848,7 +893,7 @@ export class CandleChart {
     if (!this.timeBandsVisible) return;
     const { ctx, bars, spacing, plotWidth, plotHeight, timeframe } = this;
     const boundary = index => clamp(Math.round(this.xAt(index) - spacing / 2), 0, plotWidth);
-    const isShaded = index => timeframe === 'H'
+    const isShaded = index => (timeframe === 'H' || timeframe === '4H')
       ? this.hourlyShades.get(this.hourlyDates.get(bars[index].time))
       : calendarBand(bars[index].time, timeframe);
     ctx.fillStyle = this.colors.band;

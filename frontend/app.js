@@ -86,6 +86,7 @@ const chart = new CandleChart(byId('chart'), byId('plot'), byId('crosshair'), {
   onAutoScaleChange: syncAutoScale,
   pocSettingsLayer: byId('poc-settings'),
   scrollLatestButton: byId('scroll-latest'),
+  centerLiveButton: byId('center-live'),
 });
 const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(selected, true), readLatestCandle, (interval, time) => {
   if (active && interval === timeframe && time >= chart.bars[0]?.time && time <= chart.bars.at(-1)?.time) {

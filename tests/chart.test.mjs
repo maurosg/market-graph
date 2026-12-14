@@ -54,6 +54,19 @@ test('hourly bands follow the exchange date and keep their phase after history i
   assert.deepEqual(shaded, []);
 });
 
+test('4H bands alternate every session day and keep their phase after history is prepended', () => {
+  const { chart, shaded } = timeBands('4H', [
+    '2026-03-09 12:00:00', '2026-03-09 16:00:00', '2026-03-10 12:00:00', '2026-03-10 16:00:00', '2026-03-11 12:00:00',
+  ]);
+  chart.setSessionTimeZone('America/New_York');
+  const shadeAt = index => chart.hourlyShades.get(chart.hourlyDates.get(chart.bars[index].time));
+  assert.deepEqual(chart.bars.map((_, index) => shadeAt(index)), [false, false, true, true, false]);
+  chart.drawTimeBands(0, 4);
+  assert.deepEqual(shaded, [[25, 0, 20, 40]]);
+  chart.prepend([{ time: candleTime('2026-03-06 16:00:00') }, ...chart.bars]);
+  assert.deepEqual(chart.bars.map((_, index) => shadeAt(index)), [true, false, false, true, true, false]);
+});
+
 test('daily bands use Monday boundaries across New Year and weekly bands use the candle month', () => {
   for (const [timeframe, dates] of [
     ['D', ['2026-12-24', '2026-12-28', '2027-01-01', '2027-01-04']],
@@ -675,6 +688,47 @@ test('applyLiveQuote appends a new provisional bar when session opens and ignore
   chart.syncScrollLatest();
   assert.equal(chart.right, chart.latestRight());
   assert.equal(scrollButton.hidden, true);
+});
+
+test('centerLivePrice shifts Y axis to midpoint without zooming and toggles directional arrow', () => {
+  const chart = Object.create(CandleChart.prototype);
+  let autoScaleState = true;
+  const centerButton = { hidden: true, dataset: {}, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; } };
+  Object.assign(chart, {
+    bars: [{ time: candleTime('2026-12-01'), open: 100, high: 110, low: 90, close: 105 }],
+    levels: [{ kind: 'live', price: 120 }],
+    range: { min: 80, max: 120 },
+    manualRange: null,
+    plotHeight: 400,
+    wheels: [],
+    centerLiveButton: centerButton,
+    onAutoScaleChange(enabled) { autoScaleState = enabled; },
+    schedule() {},
+  });
+
+  // Live price (120) is at top (y = 0 < 200): arrow points up
+  chart.syncCenterLive();
+  assert.equal(centerButton.hidden, false);
+  assert.equal(centerButton.dataset.direction, 'up');
+
+  // Centering preserves span (40) without zooming and moves price to midpoint
+  chart.centerLivePrice();
+  assert.equal(autoScaleState, false);
+  assert.deepEqual(chart.manualRange, { min: 100, max: 140 });
+  assert.equal(chart.manualRange.max - chart.manualRange.min, 40);
+  chart.range = chart.manualRange;
+  chart.syncCenterLive();
+  assert.equal(centerButton.hidden, true);
+
+  // When live price is below midpoint (y > 200): arrow points down
+  chart.levels = [{ kind: 'live', price: 102 }];
+  chart.syncCenterLive();
+  assert.equal(centerButton.hidden, false);
+  assert.equal(centerButton.dataset.direction, 'down');
+
+  // Falls back to last candle close when live level is absent
+  chart.levels = [];
+  assert.equal(chart.livePrice(), 105);
 });
 
 test('applyLiveQuote updates an existing provisional H bar only within its 60-minute window', () => {
