@@ -10,12 +10,30 @@ STORED_OBJECT_TYPES = ("custom_poc", *DRAWING_TYPES)
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chart_configs (
-    ticker TEXT PRIMARY KEY,
+    ticker TEXT NOT NULL,
+    exchange TEXT NOT NULL DEFAULT '',
     schema_version INTEGER NOT NULL DEFAULT 1,
     options JSONB NOT NULL DEFAULT '{"poc_all": false, "poc_high": false}'::jsonb,
     drawings JSONB NOT NULL DEFAULT '[]'::jsonb,
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (ticker, exchange)
 )
+"""
+
+MIGRATE_EXCHANGE_SQL = """
+ALTER TABLE chart_configs ADD COLUMN IF NOT EXISTS exchange TEXT NOT NULL DEFAULT '';
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conrelid = 'public.chart_configs'::regclass
+          AND contype = 'p'
+          AND array_length(conkey, 1) = 1
+    ) THEN
+        ALTER TABLE chart_configs DROP CONSTRAINT chart_configs_pkey;
+        ALTER TABLE chart_configs ADD PRIMARY KEY (ticker, exchange);
+    END IF;
+END $$;
 """
 
 SETTINGS_SCHEMA_SQL = """
@@ -84,6 +102,7 @@ class ChartConfigStore:
     def _patch_sync(
         self, ticker: str, options: dict[str, bool],
         drawing_id: str | None, drawing: dict[str, Any] | None, target_type: str | None,
+        exchange: str = "",
     ) -> dict[str, Any]:
         def apply(record):
             record["options"] = {**normalize_options(record["options"]), **options}
@@ -107,15 +126,18 @@ class ChartConfigStore:
 
         if not self.dsn:
             with self._memory_lock:
-                record = apply(self._get_sync(ticker))
-                return self._save_sync(ticker, record["schema_version"], record["options"], record["drawings"])
+                record = apply(self._get_sync(ticker, exchange))
+                return self._save_sync(ticker, record["schema_version"], record["options"], record["drawings"], exchange)
 
         self._ensure_schema_sync()
         with self._connect() as conn, conn.cursor() as cur:
-            cur.execute("INSERT INTO chart_configs (ticker) VALUES (%s) ON CONFLICT DO NOTHING", (ticker,))
             cur.execute(
-                "SELECT schema_version, options, drawings FROM chart_configs WHERE ticker = %s FOR UPDATE",
-                (ticker,),
+                "INSERT INTO chart_configs (ticker, exchange) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (ticker, exchange),
+            )
+            cur.execute(
+                "SELECT schema_version, options, drawings FROM chart_configs WHERE ticker = %s AND exchange = %s FOR UPDATE",
+                (ticker, exchange),
             )
             version, stored_options, drawings = cur.fetchone()
             record = apply({
@@ -124,8 +146,8 @@ class ChartConfigStore:
             })
             cur.execute(
                 "UPDATE chart_configs SET options = %s::jsonb, drawings = %s::jsonb, updated_at = NOW() "
-                "WHERE ticker = %s RETURNING updated_at",
-                (json.dumps(record["options"]), json.dumps(record["drawings"]), ticker),
+                "WHERE ticker = %s AND exchange = %s RETURNING updated_at",
+                (json.dumps(record["options"]), json.dumps(record["drawings"]), ticker, exchange),
             )
             record["updated_at"] = cur.fetchone()[0].isoformat()
             return record
@@ -133,8 +155,9 @@ class ChartConfigStore:
     async def patch(
         self, ticker: str, options: dict[str, bool],
         drawing_id: str | None = None, drawing: dict[str, Any] | None = None, target_type: str | None = None,
+        exchange: str = "",
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(self._patch_sync, ticker, options, drawing_id, drawing, target_type)
+        return await asyncio.to_thread(self._patch_sync, ticker, options, drawing_id, drawing, target_type, exchange)
 
     def _connect(self):
         import psycopg
@@ -149,24 +172,37 @@ class ChartConfigStore:
                 cur.execute("SELECT to_regclass('public.chart_configs')")
                 if cur.fetchone()[0] is None:
                     cur.execute(SCHEMA_SQL)
+                else:
+                    cur.execute(MIGRATE_EXCHANGE_SQL)
                 cur.execute("SELECT to_regclass('public.app_settings')")
                 if cur.fetchone()[0] is None:
                     cur.execute(SETTINGS_SCHEMA_SQL)
             conn.commit()
         self._schema_ready = True
 
-    def _get_sync(self, ticker: str) -> dict[str, Any]:
+    def _mem_key(self, ticker: str, exchange: str = "") -> str:
+        return f"{ticker}@{exchange}" if exchange else ticker
+
+    def _get_sync(self, ticker: str, exchange: str = "") -> dict[str, Any]:
         if not self.dsn:
-            stored = self._memory.get(ticker)
+            stored = self._memory.get(self._mem_key(ticker, exchange)) or self._memory.get(ticker)
             return dict(stored) if stored else default_chart_config(ticker)
         self._ensure_schema_sync()
         with self._connect() as conn:
             with conn.cursor() as cur:
-                cur.execute(
-                    "SELECT schema_version, options, drawings, updated_at "
-                    "FROM chart_configs WHERE ticker = %s",
-                    (ticker,),
-                )
+                if exchange:
+                    cur.execute(
+                        "SELECT schema_version, options, drawings, updated_at "
+                        "FROM chart_configs WHERE ticker = %s AND exchange IN (%s, '') "
+                        "ORDER BY (exchange = %s) DESC LIMIT 1",
+                        (ticker, exchange, exchange),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT schema_version, options, drawings, updated_at "
+                        "FROM chart_configs WHERE ticker = %s ORDER BY (exchange = '') DESC LIMIT 1",
+                        (ticker,),
+                    )
                 row = cur.fetchone()
         if not row:
             return default_chart_config(ticker)
@@ -185,6 +221,7 @@ class ChartConfigStore:
         schema_version: int,
         options: dict[str, Any],
         drawings: list[dict[str, Any]],
+        exchange: str = "",
     ) -> dict[str, Any]:
         clean_options = normalize_options(options)
         if not self.dsn:
@@ -197,23 +234,23 @@ class ChartConfigStore:
                 "drawings": drawings,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            self._memory[ticker] = record
+            self._memory[self._mem_key(ticker, exchange)] = record
             return dict(record)
         self._ensure_schema_sync()
         with self._connect() as conn:
             with conn.cursor() as cur:
                 cur.execute(
                     """
-                    INSERT INTO chart_configs (ticker, schema_version, options, drawings, updated_at)
-                    VALUES (%s, %s, %s::jsonb, %s::jsonb, NOW())
-                    ON CONFLICT (ticker) DO UPDATE
+                    INSERT INTO chart_configs (ticker, exchange, schema_version, options, drawings, updated_at)
+                    VALUES (%s, %s, %s, %s::jsonb, %s::jsonb, NOW())
+                    ON CONFLICT (ticker, exchange) DO UPDATE
                     SET schema_version = EXCLUDED.schema_version,
                         options = EXCLUDED.options,
                         drawings = EXCLUDED.drawings,
                         updated_at = NOW()
                     RETURNING schema_version, options, drawings, updated_at
                     """,
-                    (ticker, schema_version, json.dumps(clean_options), json.dumps(drawings)),
+                    (ticker, exchange, schema_version, json.dumps(clean_options), json.dumps(drawings)),
                 )
                 row = cur.fetchone()
             conn.commit()
@@ -226,8 +263,8 @@ class ChartConfigStore:
             "updated_at": updated_at.isoformat() if updated_at else None,
         }
 
-    async def get(self, ticker: str) -> dict[str, Any]:
-        return await asyncio.to_thread(self._get_sync, ticker)
+    async def get(self, ticker: str, exchange: str = "") -> dict[str, Any]:
+        return await asyncio.to_thread(self._get_sync, ticker, exchange)
 
     async def save(
         self,
@@ -235,8 +272,9 @@ class ChartConfigStore:
         schema_version: int,
         options: dict[str, Any],
         drawings: list[dict[str, Any]],
+        exchange: str = "",
     ) -> dict[str, Any]:
-        return await asyncio.to_thread(self._save_sync, ticker, schema_version, options, drawings)
+        return await asyncio.to_thread(self._save_sync, ticker, schema_version, options, drawings, exchange)
 
     def _get_global_sync(self) -> dict[str, Any]:
         if not self.dsn:

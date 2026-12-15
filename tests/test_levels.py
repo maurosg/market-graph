@@ -252,7 +252,7 @@ class WatchlistTest(GraphTestCase):
         self.assertEqual(by_ticker['ENI']['broker_markets'], [{'broker': 'IBKR', 'market': 'EU'}])
         self.assertEqual(by_ticker['SAP']['broker_markets'], [])
         self.assertEqual(by_ticker['SAP']['brokers'], [])
-        self.assertEqual(by_ticker['SAP.DE']['market'], 'EU')
+        self.assertEqual(by_ticker['SAP']['market'], 'EU')
 
     def test_ticker_alert_filter_only_returns_requested_journal_matches(self):
         def handler(request):

@@ -17,6 +17,7 @@ export function setupJournal(onChange) {
   const signIn = document.getElementById('journal-sign-in');
   let frame;
   let ticker = '';
+  let exchange = '';
   let canSelect = false;
   let editorOpen = false;
   let busy = false;
@@ -29,6 +30,7 @@ export function setupJournal(onChange) {
   function url(path) {
     const target = new URL(path, origin);
     target.searchParams.set('ticker', ticker);
+    if (exchange) target.searchParams.set('exchange', exchange);
     return target;
   }
 
@@ -76,11 +78,13 @@ export function setupJournal(onChange) {
     return !editorOpen || window.confirm('Abbandonare la nota in modifica?');
   }
 
-  function select(symbol) {
+  function select(symbol, nextExchange = '') {
     const next = normalizeTicker(symbol);
+    const cleanExchange = normalizeTicker(nextExchange);
     button.disabled = !next && panel.hidden;
-    if (ticker === next) return;
+    if (ticker === next && exchange === cleanExchange) return;
     ticker = next;
+    exchange = cleanExchange;
     if (panel.hidden) return;
     heading.textContent = ticker ? 'Diario titoli · ' + ticker : 'Diario titoli';
     if (!ticker) {
@@ -100,7 +104,7 @@ export function setupJournal(onChange) {
     busy = false;
     waitForJournal();
     frame.title = 'Diario titoli di ' + ticker;
-    frame.contentWindow.postMessage({ type: 'market-journal:select', ticker }, origin);
+    frame.contentWindow.postMessage({ type: 'market-journal:select', ticker, exchange }, origin);
   }
 
   function toggle() {

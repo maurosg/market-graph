@@ -82,14 +82,16 @@ def version():
 EXCHANGE_ALIASES = {
     "NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ", "NAS": "NASDAQ", "NASDAQ": "NASDAQ", "ISLAND": "NASDAQ",
     "NYQ": "NYSE", "NYS": "NYSE", "NYSE": "NYSE",
-    "PCX": "ARCA", "PSE": "ARCA", "NYSEARCA": "ARCA", "ARCA": "ARCA",
+    "PCX": "ARCA", "PSE": "ARCA", "NYSEARCA": "ARCA", "ARCA": "ARCA", "ARCX": "ARCA",
     "ASE": "AMEX", "AMEX": "AMEX",
+    "BTS": "BATS", "BATS": "BATS", "BZX": "BATS",
     "LSE": "LSE", "LSEETF": "LSE", "LON": "LSE", "IOB": "LSE",
     "MIL": "MIL", "BVME": "MIL", "BVME.ETF": "MIL", "BIT": "MIL",
     "GER": "XETRA", "IBIS": "XETRA", "IBIS2": "XETRA", "XETRA": "XETRA", "FRA": "XETRA",
     "PAR": "PAR", "SBF": "PAR", "EPA": "PAR",
     "AMS": "AMS", "AEB": "AMS",
     "SWX": "SWX", "EBS": "SWX", "VTX": "SWX",
+    "CCY": "CCY", "IDEALPRO": "CCY", "FX": "CCY",
 }
 
 
@@ -558,14 +560,18 @@ async def candles(
     limit: Annotated[int, Query(ge=1, le=3000)] = 480,
     before: Annotated[str | None, Query(pattern=r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}:\d{2})?$")] = None,
     include_provisional: bool = True,
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     # The upstream end is inclusive. Discard the boundary bar, if still present.
     boundary = (before or "").replace("T", " ")
-    history_task = upstream(
-        request, f"{MARKET_DATA_URL}/market-data/prices/history",
-        ticker=ticker, timeframe=timeframe, end=boundary,
-        limit=limit + 1 + bool(boundary), sort_dir="desc",
-    )
+    norm_exchange = normalize_exchange(exchange)
+    history_params: dict[str, Any] = {
+        "ticker": ticker, "timeframe": timeframe, "end": boundary,
+        "limit": limit + 1 + bool(boundary), "sort_dir": "desc",
+    }
+    if norm_exchange:
+        history_params["exchange"] = norm_exchange
+    history_task = upstream(request, f"{MARKET_DATA_URL}/market-data/prices/history", **history_params)
     hourly = {}
     provisional_hourly = not boundary and timeframe in ("H", "4H") and include_provisional
     if provisional_hourly:
@@ -764,7 +770,11 @@ async def levels(
         return None
 
     async def note_alerts():
-        payload = await upstream(request, f"{NOTES_URL}/notes/alerts", ticker=symbol)
+        alert_params: dict[str, Any] = {"ticker": symbol}
+        norm_exch = normalize_exchange(clean_exchange)
+        if norm_exch:
+            alert_params["exchange"] = norm_exch
+        payload = await upstream(request, f"{NOTES_URL}/notes/alerts", **alert_params)
         return payload["alert_levels"]
 
     plan, quotes, alerts = await asyncio.gather(position(), prices(), note_alerts(), return_exceptions=True)
@@ -1126,6 +1136,7 @@ async def volume_profile(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
     tick_size: Annotated[float | None, Query(gt=0)] = None,
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     """Read server-calculated all-horizon (POC) and from-max (POCH) volume profiles."""
     symbol = ticker.strip().upper()
@@ -1134,6 +1145,9 @@ async def volume_profile(
     params: dict[str, Any] = {"ticker": symbol, "volume_distribution": await poc_distribution(request)}
     if tick_size is not None and isfinite(tick_size) and tick_size > 0:
         params["tick_size"] = tick_size
+    norm_exch = normalize_exchange(exchange)
+    if norm_exch:
+        params["exchange"] = norm_exch
     try:
         response = await request.app.state.client.get(
             f"{MARKET_DATA_URL}/market-data/weekly-volume-profile", params=params
@@ -1165,12 +1179,13 @@ async def volume_profile(
 async def get_chart_config(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     symbol = ticker.strip().upper()
     if not symbol:
         raise HTTPException(422, "Ticker obbligatorio.")
     try:
-        return await request.app.state.config_store.get(symbol)
+        return await request.app.state.config_store.get(symbol, normalize_exchange(exchange))
     except Exception as exc:
         raise HTTPException(503, "Archivio configurazioni grafico temporaneamente non disponibile.") from exc
 
@@ -1180,6 +1195,7 @@ async def put_chart_config(
     request: Request,
     payload: ChartConfigPayload,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     symbol = ticker.strip().upper()
     if not symbol:
@@ -1190,6 +1206,7 @@ async def put_chart_config(
             payload.schema_version,
             payload.options.model_dump(),
             payload.drawings,
+            normalize_exchange(exchange),
         )
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
@@ -1199,6 +1216,7 @@ async def put_chart_config(
 async def patch_chart_config(
     request: Request, payload: ChartConfigPatch,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     symbol = ticker.strip().upper()
     if not symbol:
@@ -1210,6 +1228,7 @@ async def patch_chart_config(
         return await request.app.state.config_store.patch(
             symbol, options, drawing.id if drawing else (payload.remove_custom_poc or payload.remove_drawing),
             drawing.model_dump() if drawing else None, target_type,
+            normalize_exchange(exchange),
         )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

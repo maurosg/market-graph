@@ -258,8 +258,9 @@ async function getJson(path, signal) {
   return response.json();
 }
 
-async function getCandles(ticker, interval, signal, before, limit, includeProvisional = true) {
+async function getCandles(ticker, interval, signal, before, limit, includeProvisional = true, exchange = '') {
   const params = new URLSearchParams({ ticker, timeframe: interval, limit: String(limit) });
+  if (exchange) params.set('exchange', exchange);
   if (before) params.set('before', before);
   if (!includeProvisional) params.set('include_provisional', 'false');
   const payload = await getJson('/api/candles?' + params, signal);
@@ -358,6 +359,7 @@ async function ensureVolumeProfile(item) {
     return;
   }
   const params = new URLSearchParams({ ticker: item.ticker });
+  if (item.exchange) params.set('exchange', item.exchange);
   if (Number.isFinite(Number(item.tick_size)) && Number(item.tick_size) > 0) {
     params.set('tick_size', String(item.tick_size));
   }
@@ -400,7 +402,9 @@ async function loadChartConfig(item, retry = false) {
   try {
     await chartWrites.get(item.ticker)?.catch(() => {});
     if (controller.signal.aborted) return;
-    const remote = await getJson('/api/chart-config?' + new URLSearchParams({ ticker: item.ticker }), controller.signal);
+    const cfgParams = new URLSearchParams({ ticker: item.ticker });
+    if (item.exchange) cfgParams.set('exchange', item.exchange);
+    const remote = await getJson('/api/chart-config?' + cfgParams, controller.signal);
     if (controller.signal.aborted || selected?.ticker !== item.ticker) return;
     loadedConfigTicker = item.ticker;
     applyChartConfig(remote);
@@ -416,7 +420,9 @@ async function saveChartPatch(patch) {
   const item = selected;
   const controller = configController;
   if (!item || loadedConfigTicker !== item.ticker) throw new Error('Configurazione del ticker non disponibile.');
-  const path = '/api/chart-config?' + new URLSearchParams({ ticker: item.ticker });
+  const cfgParams = new URLSearchParams({ ticker: item.ticker });
+  if (item.exchange) cfgParams.set('exchange', item.exchange);
+  const path = '/api/chart-config?' + cfgParams;
   const previous = chartWrites.get(item.ticker);
   const write = (async () => {
     await previous?.catch(() => {});
@@ -467,7 +473,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   loadController = new AbortController();
   const { signal } = loadController;
   const item = selected;
-  journal.select(item?.ticker);
+  journal.select(item?.ticker, item?.exchange || '');
   tickerPanel.select(item?.ticker);
   positionLevels.select(item);
   customPocs.setContext(item, timeframe, refreshHistory);
