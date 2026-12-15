@@ -290,7 +290,7 @@ async function readLatestCandle(item, interval, signal, refreshProvisional = fal
   const elapsedHours = displayed ? Math.ceil((Date.now() - request.series.loadedAt) / 3_600_000) : 0;
   const limit = displayed ? Math.max(2, Math.min(480, elapsedHours + 2)) : 1;
   const includeProvisional = !isIntraday(interval) || refreshProvisional;
-  const { bars, hourlyIbkr } = await getCandles(item.ticker, interval, signal, null, limit, includeProvisional);
+  const { bars, hourlyIbkr } = await getCandles(item.ticker, interval, signal, null, limit, includeProvisional, item.exchange || '');
   const latest = bars.at(-1);
   if (!displayed || signal.aborted || request !== active) return latest?.time;
   const { series } = request;
@@ -505,7 +505,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   try {
     if (!fromCache) {
       showMessage('chart', 'Caricamento storico…');
-      const page = await getCandles(item.ticker, interval, signal, null, 480);
+      const page = await getCandles(item.ticker, interval, signal, null, 480, true, item.exchange || '');
       if (signal.aborted) return;
       series = { ...page, loadedAt: Date.now() };
       putCache(key, series);
@@ -513,7 +513,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
     if (anchor && series.before && !(series.bars[0]?.time <= anchor.time)) {
       showMessage('chart', 'Caricamento della data selezionata…');
       while (series.before && !(series.bars[0]?.time <= anchor.time)) {
-        const page = await getCandles(item.ticker, interval, signal, series.before, 3000);
+        const page = await getCandles(item.ticker, interval, signal, series.before, 3000, true, item.exchange || '');
         if (signal.aborted) return;
         mergePage(series, page);
       }
@@ -550,7 +550,7 @@ async function loadOlder(retry = false) {
   request.failed = false;
   showMessage('history', 'Caricamento candele precedenti…');
   try {
-    const page = await getCandles(item.ticker, interval, signal, series.before, 900);
+    const page = await getCandles(item.ticker, interval, signal, series.before, 900, true, item.exchange || '');
     if (signal.aborted) return;
     mergePage(series, page);
     chart.prepend(series.bars, Boolean(series.before));

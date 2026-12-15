@@ -424,11 +424,14 @@ def build_provisional_monthly(
     return _build_provisional_period(last_monthly_date, daily_rows, hourly_rows, quote, monthly_business_date)
 
 
-async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48) -> list[dict[str, Any]]:
+async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48, exchange: str = "") -> list[dict[str, Any]]:
     try:
+        params: dict[str, Any] = {"ticker": ticker, "timeframe": "H", "limit": limit, "sort_dir": "desc"}
+        if exchange:
+            params["exchange"] = exchange
         response = await request.app.state.client.get(
             f"{MARKET_DATA_URL}/market-data/prices/history",
-            params={"ticker": ticker, "timeframe": "H", "limit": limit, "sort_dir": "desc"},
+            params=params,
         )
         response.raise_for_status()
         return list(response.json().get("rows") or [])
@@ -436,11 +439,14 @@ async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48) 
         return []
 
 
-async def fetch_optional_daily(request: Request, ticker: str, limit: int = 7) -> list[dict[str, Any]]:
+async def fetch_optional_daily(request: Request, ticker: str, limit: int = 7, exchange: str = "") -> list[dict[str, Any]]:
     try:
+        params: dict[str, Any] = {"ticker": ticker, "timeframe": "D", "limit": limit, "sort_dir": "desc"}
+        if exchange:
+            params["exchange"] = exchange
         response = await request.app.state.client.get(
             f"{MARKET_DATA_URL}/market-data/prices/history",
-            params={"ticker": ticker, "timeframe": "D", "limit": limit, "sort_dir": "desc"},
+            params=params,
         )
         response.raise_for_status()
         return list(response.json().get("rows") or [])
@@ -448,14 +454,17 @@ async def fetch_optional_daily(request: Request, ticker: str, limit: int = 7) ->
         return []
 
 
-async def fetch_optional_quote(request: Request, ticker: str) -> dict[str, Any] | None:
+async def fetch_optional_quote(request: Request, ticker: str, exchange: str = "") -> dict[str, Any] | None:
     symbol = ticker.strip().upper()
     if not symbol:
         return None
     try:
+        body: dict[str, Any] = {"tickers": [symbol]}
+        if exchange:
+            body["items"] = [{"ticker": symbol, "exchange": exchange}]
         response = await request.app.state.client.post(
             f"{LIVE_PRICING_URL}/live-prices/resolved-summary",
-            json={"tickers": [symbol]},
+            json=body,
         )
         response.raise_for_status()
         for row in response.json().get("rows") or []:
@@ -579,18 +588,18 @@ async def candles(
         history, hourly, quote = await asyncio.gather(
             history_task,
             prov_task,
-            fetch_optional_quote(request, ticker),
+            fetch_optional_quote(request, ticker, norm_exchange),
         )
         hourly_rows, daily_rows = [], []
     elif not boundary and include_provisional and timeframe in ("D", "W", "M"):
         extra_tasks = [
-            fetch_optional_hourly(request, ticker),
-            fetch_optional_quote(request, ticker),
+            fetch_optional_hourly(request, ticker, exchange=norm_exchange),
+            fetch_optional_quote(request, ticker, norm_exchange),
         ]
         if timeframe == "W":
-            extra_tasks.append(fetch_optional_daily(request, ticker, limit=7))
+            extra_tasks.append(fetch_optional_daily(request, ticker, limit=7, exchange=norm_exchange))
         elif timeframe == "M":
-            extra_tasks.append(fetch_optional_daily(request, ticker, limit=35))
+            extra_tasks.append(fetch_optional_daily(request, ticker, limit=35, exchange=norm_exchange))
         results = await asyncio.gather(history_task, *extra_tasks)
         history = results[0]
         hourly_rows = results[1]
@@ -614,11 +623,13 @@ async def candles(
     fallback_4h = False
     if timeframe == "4H" and not bars:
         h_limit = min(limit * 4 + 4, 3000)
-        h_history = await upstream(
-            request, f"{MARKET_DATA_URL}/market-data/prices/history",
-            ticker=ticker, timeframe="H", end=boundary,
-            limit=h_limit + 1 + bool(boundary), sort_dir="desc",
-        )
+        h_params: dict[str, Any] = {
+            "ticker": ticker, "timeframe": "H", "end": boundary,
+            "limit": h_limit + 1 + bool(boundary), "sort_dir": "desc",
+        }
+        if norm_exchange:
+            h_params["exchange"] = norm_exchange
+        h_history = await upstream(request, f"{MARKET_DATA_URL}/market-data/prices/history", **h_params)
         h_rows = h_history["rows"]
         if boundary:
             h_rows = [row for row in h_rows if row["datetime"].replace("T", " ") < boundary]
@@ -747,7 +758,7 @@ async def levels(
             try:
                 response = await request.app.state.client.get(
                     f"{MARKET_DATA_URL}/market-data/prices/history",
-                    params={"ticker": "EURUSD=X", "timeframe": timeframe, "limit": 1, "sort_dir": "desc"},
+                    params={"ticker": "EURUSD=X", "exchange": "CCY", "timeframe": timeframe, "limit": 1, "sort_dir": "desc"},
                 )
                 response.raise_for_status()
                 rows = response.json().get("rows", [])
@@ -831,6 +842,7 @@ class TickerPricesRequest(BaseModel):
     """Bound one read-only price batch and each requested ticker identifier."""
 
     tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=250)
+    exchanges: dict[str, str] = Field(default_factory=dict)
 
 
 def open_session_change(row: dict) -> float | None:
@@ -896,8 +908,15 @@ async def ticker_prices(request: Request, payload: TickerPricesRequest):
     if not symbols:
         return {"rows": []}
     try:
+        live_body: dict[str, Any] = {"tickers": symbols}
+        if payload.exchanges:
+            live_body["items"] = [
+                {"ticker": sym, "exchange": normalize_exchange(payload.exchanges.get(sym, ""))}
+                for sym in symbols
+                if payload.exchanges.get(sym)
+            ]
         response = await request.app.state.client.post(
-            f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json={"tickers": symbols},
+            f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json=live_body,
         )
         response.raise_for_status()
         rows = {row["ticker"]: row for row in response.json()["rows"]}

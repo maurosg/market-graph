@@ -131,11 +131,15 @@ export class WatchlistPrices {
     this.status.textContent = '';
     try {
       for (let offset = 0; offset < this.items.length; offset += TICKER_BATCH_SIZE) {
-        const batchTickers = this.items.slice(offset, offset + TICKER_BATCH_SIZE).map(item => item.ticker);
+        const batchItems = this.items.slice(offset, offset + TICKER_BATCH_SIZE);
+        const batchTickers = batchItems.map(item => item.ticker);
+        const exchanges = Object.fromEntries(
+          batchItems.filter(item => item.exchange).map(item => [item.ticker, item.exchange]),
+        );
         const response = await fetch('/api/ticker-prices', {
           method: 'POST', signal: controller.signal,
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tickers: batchTickers }),
+          body: JSON.stringify(Object.keys(exchanges).length ? { tickers: batchTickers, exchanges } : { tickers: batchTickers }),
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
