@@ -185,7 +185,7 @@ class ChartConfigStore:
 
     def _get_sync(self, ticker: str, exchange: str = "") -> dict[str, Any]:
         if not self.dsn:
-            stored = self._memory.get(self._mem_key(ticker, exchange)) or self._memory.get(ticker)
+            stored = self._memory.get(self._mem_key(ticker, exchange))
             return dict(stored) if stored else default_chart_config(ticker)
         self._ensure_schema_sync()
         with self._connect() as conn:
@@ -193,9 +193,8 @@ class ChartConfigStore:
                 if exchange:
                     cur.execute(
                         "SELECT schema_version, options, drawings, updated_at "
-                        "FROM chart_configs WHERE ticker = %s AND exchange IN (%s, '') "
-                        "ORDER BY (exchange = %s) DESC LIMIT 1",
-                        (ticker, exchange, exchange),
+                        "FROM chart_configs WHERE ticker = %s AND exchange = %s LIMIT 1",
+                        (ticker, exchange),
                     )
                 else:
                     cur.execute(
