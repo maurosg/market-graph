@@ -809,33 +809,43 @@ async def levels(
     }
 
 
+class TickerAlertListing(BaseModel):
+    ticker: str = Field(min_length=1, max_length=120)
+    exchange: str = Field(min_length=1, max_length=40)
+
+
 class TickerAlertFilterRequest(BaseModel):
     """Bound the Graph watchlist request and validate its alert mode."""
 
-    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=250)
+    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=250)
+    listings: list[TickerAlertListing] = Field(default_factory=list, max_length=250)
     status: str = Field(min_length=1, max_length=128)
     mode: Literal["configured", "active"]
 
 
 @app.post("/api/ticker-alerts")
-async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> dict[str, list[str]]:
-    """Read the watchlist alert matches from Journal without deriving hits in Graph."""
+async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> dict[str, Any]:
+    """Read qualified matches from Journal without deriving hits in Graph."""
     symbols = list(dict.fromkeys(ticker.strip().upper() for ticker in payload.tickers if ticker.strip()))
-    if not symbols:
-        return {"tickers": []}
+    listings = {(item.ticker.strip().upper(), normalize_exchange(item.exchange)) for item in payload.listings}
+    body = {"tickers": symbols, "status": payload.status, "mode": payload.mode}
+    if listings:
+        body["listings"] = [dict(ticker=ticker, exchange=exchange) for ticker, exchange in sorted(listings)]
     try:
-        response = await request.app.state.client.post(
-            f"{NOTES_URL}/notes/alert-filter", json={"tickers": symbols, "status": payload.status, "mode": payload.mode},
-        )
+        response = await request.app.state.client.post(f"{NOTES_URL}/notes/alert-filter", json=body)
         response.raise_for_status()
         data = response.json()
-        matches = data.get("tickers") if isinstance(data, dict) else None
+        matches = data.get("tickers")
         if not isinstance(matches, list) or not all(isinstance(ticker, str) for ticker in matches):
             raise ValueError("Invalid Journal alert matches")
-    except (httpx.HTTPError, ValueError) as exc:
+        returned = {"tickers": [ticker for ticker in symbols if ticker in set(matches)]}
+        if listings:
+            matches_by_listing = {(row["ticker"], row["exchange"]) for row in data["listings"]}
+            returned["listings"] = [dict(ticker=ticker, exchange=exchange)
+                                    for ticker, exchange in sorted(listings & matches_by_listing)]
+        return returned
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise HTTPException(502, "Allarmi del diario non disponibili.") from exc
-    selected = set(matches)
-    return {"tickers": [ticker for ticker in symbols if ticker in selected]}
 
 
 class TickerPricesRequest(BaseModel):
