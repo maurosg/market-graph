@@ -60,24 +60,25 @@ with sync_playwright() as pw:
             payload = {'statuses': ['Acquistato', 'Da vendere', 'Attenzione', 'In osservazione'],
                        'portfolio_statuses': ['Acquistato', 'Da vendere', 'In osservazione'],
                        'alert_statuses': ['Attenzione'], 'tickers': [
-                {'ticker': 'A', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
-                {'ticker': 'B', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
-                {'ticker': 'C', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'D', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'E', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'F', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
-                {'ticker': 'G', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
-                {'ticker': 'H', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]}]}
+                {'ticker': 'A', 'exchange': 'NYSE', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
+                {'ticker': 'B', 'exchange': 'MIL', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
+                {'ticker': 'C', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'D', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'E', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'F', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
+                {'ticker': 'G', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
+                {'ticker': 'H', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]}]}
         elif '/api/ticker-alerts' in path:
             alert_calls.append(route.request.post_data_json)
             if alert_unavailable:
                 route.fulfill(status=503, body='unavailable')
                 return
-            payload = {'tickers': active_alerts if alert_calls[-1]['mode'] == 'active' else ['C', 'D']}
+            symbols = active_alerts if alert_calls[-1]['mode'] == 'active' else ['C', 'D']
+            payload = {'tickers': [], 'listings': [{'ticker': ticker, 'exchange': 'NYSE'} for ticker in symbols]}
         elif '/api/ticker-prices' in path:
             if watchlist_mode == 'error':
                 route.fulfill(status=503, body='unavailable'); return
-            payload = {'rows': [{'ticker': 'A', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'change_pct': None}]}
+            payload = {'rows': [{'ticker': 'A', 'exchange': 'NYSE', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'exchange': 'MIL', 'change_pct': None}]}
         elif '/api/candles' in path and 'timeframe=H' in path and 'ticker=A&' in path and hourly_phase and 'include_provisional=false' not in path:
             payload = {'before': None, 'hourly_ibkr': True, 'candles': [
                 ['2026-10-30 13:30:00', 100, 103, 99, 102],
@@ -202,7 +203,7 @@ with sync_playwright() as pw:
     alert_filter.select_option('active')
     expect(page.locator('#ticker-list button')).to_have_count(1)
     expect(page.locator('#ticker-list [data-ticker=C]')).to_be_visible()
-    assert alert_calls[-1] == {'status': 'Attenzione', 'tickers': ['C', 'D', 'E'], 'mode': 'active'}
+    assert alert_calls[-1] == {'status': 'Attenzione', 'tickers': [], 'listings': [{'ticker': ticker, 'exchange': 'NYSE'} for ticker in 'CDE'], 'mode': 'active'}
     active_alerts.append('D')
     page.clock.fast_forward(60_000)
     expect(page.locator('#ticker-list button')).to_have_count(2)

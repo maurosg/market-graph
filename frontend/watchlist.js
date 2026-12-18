@@ -1,3 +1,5 @@
+import { listingKey } from './listing.js';
+
 const TICKER_BATCH_SIZE = 250;
 
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
@@ -106,18 +108,18 @@ export class WatchlistPrices {
   select(items) {
     this.items = items;
     this.cells = new Map();
-    for (const button of this.list.querySelectorAll('button[data-ticker]')) {
+    for (const button of this.list.querySelectorAll('button[data-listing]')) {
       const main = document.createElement('em');
       main.className = 'ticker-change';
       const ext = document.createElement('em');
       ext.className = 'ticker-ext-change';
-      const cached = this.cachedValues.get(button.dataset.ticker);
+      const cached = this.cachedValues.get(button.dataset.listing);
       if (cached) {
         applyCellEntry(main, cached.main);
         applyCellEntry(ext, cached.ext);
       }
       button.append(main, ext);
-      this.cells.set(button.dataset.ticker, { main, ext });
+      this.cells.set(button.dataset.listing, { main, ext });
     }
     this.syncExtColumn();
     this.load();
@@ -132,22 +134,21 @@ export class WatchlistPrices {
     try {
       for (let offset = 0; offset < this.items.length; offset += TICKER_BATCH_SIZE) {
         const batchItems = this.items.slice(offset, offset + TICKER_BATCH_SIZE);
-        const batchTickers = batchItems.map(item => item.ticker);
-        const exchanges = Object.fromEntries(
-          batchItems.filter(item => item.exchange).map(item => [item.ticker, item.exchange]),
-        );
+        const listings = batchItems.filter(item => item.exchange).map(({ ticker, exchange }) => ({ ticker, exchange }));
+        if (!listings.length) continue;
         const response = await fetch('/api/ticker-prices', {
           method: 'POST', signal: controller.signal,
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify(Object.keys(exchanges).length ? { tickers: batchTickers, exchanges } : { tickers: batchTickers }),
+          body: JSON.stringify({ listings }),
         });
         if (!response.ok) throw new Error('HTTP ' + response.status);
         const payload = await response.json();
         if (controller.signal.aborted) return;
-        const rowsByTicker = new Map(payload.rows.map(row => [row.ticker, row]));
-        for (const ticker of batchTickers) {
-          const pair = this.cells.get(ticker);
-          const row = rowsByTicker.get(ticker);
+        const prices = new Map(payload.rows.map(row => [listingKey(row), row]));
+        for (const item of listings) {
+          const key = listingKey(item);
+          const pair = this.cells.get(key);
+          const row = prices.get(key);
           const mainTitle = row?.change_mode === 'close'
             ? 'Variazione di chiusura dell’ultima seduta regolare'
             : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
@@ -155,8 +156,8 @@ export class WatchlistPrices {
           const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
           const main = formatChangeEntry(row?.change_pct, mainTitle);
           const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
-          if (main || ext) this.cachedValues.set(ticker, { main, ext });
-          else this.cachedValues.delete(ticker);
+          if (main || ext) this.cachedValues.set(key, { main, ext });
+          else this.cachedValues.delete(key);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
         }

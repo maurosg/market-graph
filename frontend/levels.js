@@ -1,3 +1,4 @@
+import { listingKey } from './listing.js';
 const byId = id => document.getElementById(id);
 const number = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 10 });
 const amount = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -172,7 +173,7 @@ export class PositionLevels {
   }
 
   select(item) {
-    if (this.item?.ticker === item?.ticker && this.item?.currency === item?.currency) return;
+    if (listingKey(this.item) === listingKey(item) && this.item?.currency === item?.currency) return;
     this.controller?.abort();
     this.item = item;
     this.rows = [];

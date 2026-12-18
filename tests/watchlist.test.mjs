@@ -20,7 +20,7 @@ test('isPurchasedStatus matches only Acquistato regardless of case or spaces', (
 
 test('buildBrokerMarketOptions includes only populated broker+market pairs for Acquistato without aggregate broker entries', () => {
   const items = [
-    { ticker: 'AAPL', status: 'Acquistato', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] },
+    { ticker: 'DAN', exchange: 'NYSE', status: 'Acquistato', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] },
     { ticker: 'ENI.MI', status: 'Acquistato', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'Directa', market: 'EU' }] },
     { ticker: 'MSFT', status: 'Watchlist', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }] },
     { ticker: 'SAP.DE', status: 'Watchlist', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'IBKR', market: 'EU' }] },
@@ -34,7 +34,7 @@ test('buildBrokerMarketOptions includes only populated broker+market pairs for A
 });
 
 test('matchesBrokerFilter filters strictly by both broker and market region', () => {
-  const aapl = { ticker: 'AAPL', status: 'Acquistato', market: 'USA', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] };
+  const aapl = { ticker: 'DAN', exchange: 'NYSE', status: 'Acquistato', market: 'USA', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] };
   const eni = { ticker: 'ENI.MI', status: 'Acquistato', market: 'EU', broker_markets: [{ broker: 'Directa', market: 'EU' }] };
   const sap = { ticker: 'SAP.DE', status: 'Acquistato', currency: 'EUR', broker_markets: [{ broker: 'IBKR', market: 'Altro' }] };
 
@@ -57,13 +57,13 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     title: '',
     removeAttribute(name) { if (name === 'title') this.title = ''; },
   });
-  const makeButton = ticker => ({
-    dataset: { ticker },
+  const makeButton = listing => ({
+    dataset: { listing },
     children: [],
     append(...children) { this.children.push(...children); },
   });
 
-  let buttons = [makeButton('BTC1.L'), makeButton('AAPL')];
+  let buttons = [makeButton('DAN@MIL'), makeButton('DAN@NYSE')];
   const list = { dataset: {}, querySelectorAll: () => buttons };
 
   const prevDocument = globalThis.document;
@@ -84,12 +84,12 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
 
   try {
     const prices = new WatchlistPrices(list);
-    prices.select([{ ticker: 'BTC1.L' }, { ticker: 'AAPL' }]);
+    prices.select([{ ticker: 'DAN', exchange: 'MIL' }, { ticker: 'DAN', exchange: 'NYSE' }]);
     assert.equal(status.textContent, '');
 
     resolvers.shift()([
-      { ticker: 'BTC1.L', change_pct: 1.5, change_mode: 'close' },
-      { ticker: 'AAPL', change_pct: -0.4, change_mode: 'close', ext_change_pct: 0.6, ext_session: 'after_hours' },
+      { ticker: 'DAN', exchange: 'MIL', change_pct: 1.5, change_mode: 'close' },
+      { ticker: 'DAN', exchange: 'NYSE', change_pct: -0.4, change_mode: 'close', ext_change_pct: 0.6, ext_session: 'after_hours' },
     ]);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(buttons[0].children[0].textContent, '+1,5%');
@@ -105,8 +105,8 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     assert.equal(buttons[1].children[0].textContent, '-0,4%');
     assert.equal(buttons[1].children[1].textContent, '+0,6%');
 
-    // New batch replaces BTC1.L in place, clears AAPL, and hides Ext column when no ticker has ext data.
-    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.3, change_mode: 'live' }]);
+    // New batch replaces DAN@MIL in place, clears DAN@NYSE, and hides Ext column when no ticker has ext data.
+    resolvers.shift()([{ ticker: 'DAN', exchange: 'MIL', change_pct: 2.3, change_mode: 'live' }]);
     await refreshPromise;
     assert.equal(buttons[0].children[0].textContent, '+2,3%');
     assert.equal(buttons[1].children[0].textContent, '');
@@ -114,11 +114,11 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     assert.equal(list.dataset.hasExt, undefined);
 
     // Rebuilding DOM on filter change restores cached values immediately while fetching.
-    buttons = [makeButton('BTC1.L')];
-    prices.select([{ ticker: 'BTC1.L' }]);
+    buttons = [makeButton('DAN@MIL')];
+    prices.select([{ ticker: 'DAN', exchange: 'MIL' }]);
     assert.equal(status.textContent, '');
     assert.equal(buttons[0].children[0].textContent, '+2,3%');
-    resolvers.shift()([{ ticker: 'BTC1.L', change_pct: 2.8 }]);
+    resolvers.shift()([{ ticker: 'DAN', exchange: 'MIL', change_pct: 2.8 }]);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(buttons[0].children[0].textContent, '+2,8%');
   } finally {

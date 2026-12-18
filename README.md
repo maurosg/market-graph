@@ -27,6 +27,11 @@ Dalla directory della release su server, avvia `docker compose -f compose.prod.y
 
 Verifica via HTTPS la pagina, la lista ticker e una serie H/D/W dopo l’accesso. Conferma che l’API rifiuti richieste senza sessione e che il Compose avvii solo il backend. Per tornare a una release precedente, conserva l’immagine con il tag `RELEASE_ID` e riavviala con il Compose della stessa release usando `--no-build`.
 
+La watchlist identifica ogni quotazione con ticker e borsa. Le variazioni del
+grafico si richiedono a `POST /api/ticker-prices` con `listings` contenente le
+coppie `ticker` e `exchange`. Le API di configurazione del grafico richiedono
+entrambi i parametri anche in lettura, così i disegni di due omonimi restano distinti.
+
 ## Filtri della watchlist
 
 **Broker** compare sotto **Stato** quando lo stato selezionato ha **In portafoglio**

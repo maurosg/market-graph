@@ -14,6 +14,7 @@ export function setupTickerPanel(onHistoryUpdated) {
   const signIn = document.getElementById('ticker-info-sign-in');
   const applyWidth = setupPanelWidth(panel, 'market-graph.ticker-info-width');
   let ticker = '';
+  let exchange = '';
   let frame;
   let ready = false;
   let timer;
@@ -38,7 +39,7 @@ export function setupTickerPanel(onHistoryUpdated) {
     timer = setTimeout(() => showStatus('Market Ticker non risponde.', true), 4500);
     frame = document.createElement('iframe');
     frame.title = heading.textContent;
-    frame.src = origin + '/embed?' + new URLSearchParams({ ticker, mode: 'info' });
+    frame.src = origin + '/embed?' + new URLSearchParams({ ticker, exchange, mode: 'info' });
     panel.append(frame);
   }
 
@@ -49,7 +50,7 @@ export function setupTickerPanel(onHistoryUpdated) {
       showStatus('Seleziona un ticker per vedere le informazioni.');
       return;
     }
-    signIn.href = origin + '/?' + new URLSearchParams({ ticker });
+    signIn.href = origin + '/?' + new URLSearchParams({ ticker, exchange });
     if (!ready) {
       mount();
       return;
@@ -57,7 +58,7 @@ export function setupTickerPanel(onHistoryUpdated) {
     frame.hidden = false;
     showStatus('');
     frame.title = heading.textContent;
-    frame.contentWindow.postMessage({ type: 'market-ticker:select', ticker }, origin);
+    frame.contentWindow.postMessage({ type: 'market-ticker:select', ticker, exchange }, origin);
   }
 
   function toggle() {
@@ -87,7 +88,7 @@ export function setupTickerPanel(onHistoryUpdated) {
     }
     if (message?.type === 'market-ticker:history-updated' &&
         typeof message.ticker === 'string' && message.ticker.length <= 128) {
-      onHistoryUpdated(message.ticker);
+      onHistoryUpdated(message.ticker, typeof message.exchange === 'string' ? message.exchange : '');
     }
   });
 
@@ -99,10 +100,12 @@ export function setupTickerPanel(onHistoryUpdated) {
   });
 
   return {
-    select(symbol = '') {
+    select(symbol = '', venue = '') {
       button.disabled = !symbol && panel.hidden;
-      if (symbol === ticker) return;
+      const nextExchange = venue.trim().toUpperCase();
+      if (symbol === ticker && exchange === nextExchange) return;
       ticker = symbol;
+      exchange = nextExchange;
       if (!panel.hidden) updatePanel();
     },
   };

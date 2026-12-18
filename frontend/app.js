@@ -1,3 +1,4 @@
+import { listingKey, seriesKey } from './listing.js';
 import { CandleChart, candleTime } from './chart.js';
 import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
@@ -63,7 +64,7 @@ let selected;
 let active;
 let loadController;
 let configController;
-let loadedConfigTicker = null;
+let loadedConfigListing = null;
 let chartConfig = emptyChartConfig();
 const chartWrites = new Map();
 let requestedAnchor;
@@ -113,7 +114,7 @@ const tickerPanel = setupTickerPanel(refreshImportedHistory);
 function remember() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      timeframe, ...appliedFilters, ticker: selected?.ticker,
+      timeframe, ...appliedFilters, ticker: selected?.ticker, exchange: selected?.exchange,
     }));
   } catch {
     // Storage is optional.
@@ -138,13 +139,13 @@ function showUpdatedAt(timestamp) {
 }
 
 function handleQuoteUpdate(quote, item) {
-  if (!item || selected?.ticker !== item.ticker) return;
+  if (!item || listingKey(selected) !== listingKey(item)) return;
   showUpdatedAt(Date.now());
   if (quote?.exchangeTimezoneName) {
     sessionTimeZones.set(selected, quote.exchangeTimezoneName);
     chart.setSessionTimeZone(quote.exchangeTimezoneName);
   }
-  if (!active || active.item.ticker !== item.ticker) return;
+  if (!active || listingKey(active.item) !== listingKey(item)) return;
   if (isIntraday(active.interval)) {
     if (chart.applyLiveQuote(quote)) {
       const latest = active.series.bars.at(-1);
@@ -339,7 +340,7 @@ function putCache(key, series) {
 }
 
 function syncPocButtons() {
-  const disabled = !selected || loadedConfigTicker !== selected.ticker || chartWrites.has(selected.ticker);
+  const disabled = !selected || loadedConfigListing !== listingKey(selected) || chartWrites.has(listingKey(selected));
   pocAllButton.disabled = disabled;
   pocHighButton.disabled = disabled;
   const allOn = Boolean(chartConfig.options?.poc_all);
@@ -353,7 +354,7 @@ function syncPocButtons() {
 async function ensureVolumeProfile(item) {
   if (!item) return;
   const signal = loadController?.signal;
-  const cached = profileCache.get(item.ticker);
+  const cached = profileCache.get(listingKey(item));
   if (cached && Date.now() - cached.loadedAt <= CACHE_AGE) {
     chart.setVolumeProfile(cached.data, chartConfig.options);
     return;
@@ -365,8 +366,8 @@ async function ensureVolumeProfile(item) {
   }
   try {
     const data = await getJson('/api/volume-profile?' + params, signal);
-    if (signal?.aborted || selected?.ticker !== item.ticker) return;
-    profileCache.set(item.ticker, { data, loadedAt: Date.now() });
+    if (signal?.aborted || listingKey(selected) !== listingKey(item)) return;
+    profileCache.set(listingKey(item), { data, loadedAt: Date.now() });
     chart.setVolumeProfile(data, chartConfig.options);
   } catch {
     // Profile overlay is optional and must not block candles.
@@ -385,28 +386,28 @@ function applyChartConfig(remote) {
 }
 
 async function loadChartConfig(item, retry = false) {
-  if (!retry && item && loadedConfigTicker === item.ticker) {
+  if (!retry && item && loadedConfigListing === listingKey(item)) {
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
       ensureVolumeProfile(item);
     }
     return;
   }
   configController?.abort();
-  loadedConfigTicker = null;
+  loadedConfigListing = null;
   chartConfig = emptyChartConfig();
   customPocs.setConfig(null);
   syncPocButtons();
   chart.setVolumeProfile(null, chartConfig.options);
-  if (!item) return;
+  if (!item?.exchange) return;
   const controller = configController = new AbortController();
   try {
-    await chartWrites.get(item.ticker)?.catch(() => {});
+    await chartWrites.get(listingKey(item))?.catch(() => {});
     if (controller.signal.aborted) return;
     const cfgParams = new URLSearchParams({ ticker: item.ticker });
     if (item.exchange) cfgParams.set('exchange', item.exchange);
     const remote = await getJson('/api/chart-config?' + cfgParams, controller.signal);
-    if (controller.signal.aborted || selected?.ticker !== item.ticker) return;
-    loadedConfigTicker = item.ticker;
+    if (controller.signal.aborted || listingKey(selected) !== listingKey(item)) return;
+    loadedConfigListing = listingKey(item);
     applyChartConfig(remote);
     if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
       await ensureVolumeProfile(item);
@@ -419,11 +420,11 @@ async function loadChartConfig(item, retry = false) {
 async function saveChartPatch(patch) {
   const item = selected;
   const controller = configController;
-  if (!item || loadedConfigTicker !== item.ticker) throw new Error('Configurazione del ticker non disponibile.');
+  if (!item || loadedConfigListing !== listingKey(item)) throw new Error('Configurazione del ticker non disponibile.');
   const cfgParams = new URLSearchParams({ ticker: item.ticker });
   if (item.exchange) cfgParams.set('exchange', item.exchange);
   const path = '/api/chart-config?' + cfgParams;
-  const previous = chartWrites.get(item.ticker);
+  const previous = chartWrites.get(listingKey(item));
   const write = (async () => {
     await previous?.catch(() => {});
     const response = await fetch(path, {
@@ -435,13 +436,13 @@ async function saveChartPatch(patch) {
     if (!response.ok) throw new Error('Salvataggio non riuscito. Riprova.');
     return response.json();
   })();
-  chartWrites.set(item.ticker, write);
+  chartWrites.set(listingKey(item), write);
   syncPocButtons();
   try {
     const remote = await write;
-    if (configController === controller && selected?.ticker === item.ticker) applyChartConfig(remote);
+    if (configController === controller && listingKey(selected) === listingKey(item)) applyChartConfig(remote);
   } finally {
-    if (chartWrites.get(item.ticker) === write) chartWrites.delete(item.ticker);
+    if (chartWrites.get(listingKey(item)) === write) chartWrites.delete(listingKey(item));
     syncPocButtons();
   }
 }
@@ -459,10 +460,13 @@ async function togglePoc(key) {
   }
 }
 
-function refreshImportedHistory(ticker) {
-  for (const interval of ['H', '4H', 'D', 'W', 'M']) cache.delete(JSON.stringify([ticker, interval]));
-  profileCache.delete(ticker);
-  if (selected?.ticker !== ticker) return;
+function refreshImportedHistory(ticker, exchange) {
+  const affected = tickers.filter(item => item.ticker === ticker && (!exchange || item.exchange === exchange));
+  for (const item of affected) {
+    for (const interval of ['H', '4H', 'D', 'W', 'M']) cache.delete(seriesKey(item, interval));
+    profileCache.delete(listingKey(item));
+  }
+  if (!affected.some(item => listingKey(item) === listingKey(selected))) return;
   chart.setVolumeProfile(undefined, chartConfig.options);
   void selectSeries(active ? chart.anchor() : requestedAnchor, true);
 }
@@ -474,7 +478,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   const { signal } = loadController;
   const item = selected;
   journal.select(item?.ticker, item?.exchange || '');
-  tickerPanel.select(item?.ticker);
+  tickerPanel.select(item?.ticker, item?.exchange);
   positionLevels.select(item);
   customPocs.setContext(item, timeframe, refreshHistory);
   loadChartConfig(item);
@@ -486,7 +490,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   showUpdatedAt(null);
   chart.setSeries([], interval);
   chart.setSessionTimeZone(sessionTimeZones.get(item));
-  byId('symbol').textContent = item?.ticker ?? '—';
+  byId('symbol').textContent = item?.exchange ? `${item.ticker} · ${item.exchange}` : item?.ticker ?? '—';
   byId('instrument-name').textContent = item?.name ?? '';
   displayTimeframe();
   remember();
@@ -499,7 +503,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
     return;
   }
 
-  const key = JSON.stringify([item.ticker, interval]);
+  const key = seriesKey(item, interval);
   let series = cache.get(key);
   const fromCache = Boolean(series && Date.now() - series.loadedAt <= CACHE_AGE);
   try {
@@ -589,7 +593,7 @@ function showWatchlistState() {
   else showMessage('ticker', visibleTickers.length ? '' : 'Nessun ticker per i filtri selezionati.');
 }
 
-async function applyWatchlistFilters(preferredTicker, requested = {
+async function applyWatchlistFilters(preferredListing, requested = {
   status: statusFilter.value, broker: brokerFilter.value, alert: alertFilter.value,
 }, automatic = false) {
   if (automatic && (filterRequest || failedFilter)) return;
@@ -622,9 +626,9 @@ async function applyWatchlistFilters(preferredTicker, requested = {
     }
   }
 
-  const preferred = selected === initialSelection ? preferredTicker : selected?.ticker;
-  const next = visible.find(item => item.ticker === preferred) ?? visible[0];
-  if (!journal.canLeave(next?.ticker, !automatic)) {
+  const preferred = selected === initialSelection ? preferredListing : listingKey(selected);
+  const next = visible.find(item => listingKey(item) === preferred) ?? visible[0];
+  if (!journal.canLeave(next?.ticker, next?.exchange, !automatic)) {
     displayWatchlistFilters(appliedFilters);
     showWatchlistState();
     return;
@@ -640,10 +644,11 @@ async function applyWatchlistFilters(preferredTicker, requested = {
     const row = document.createElement('li');
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.listing = listingKey(item);
     button.dataset.ticker = item.ticker;
     button.setAttribute('aria-pressed', String(item === next));
     const symbol = document.createElement('strong');
-    symbol.textContent = item.ticker;
+    symbol.textContent = item.exchange ? `${item.ticker} · ${item.exchange}` : item.ticker;
     button.append(symbol);
     if (item.name) {
       const name = document.createElement('span');
@@ -668,7 +673,7 @@ async function applyWatchlistFilters(preferredTicker, requested = {
 
 function refreshWatchlistAlerts() {
   if (!document.hidden && appliedFilters.alert !== 'all') {
-    void applyWatchlistFilters(selected?.ticker, appliedFilters, true);
+    void applyWatchlistFilters(listingKey(selected), appliedFilters, true);
   }
 }
 
@@ -677,7 +682,8 @@ async function loadTickers() {
   showMessage('chart', 'Caricamento ticker…');
   try {
     const payload = await getJson('/api/tickers');
-    tickers = payload.tickers.sort((a, b) => collator.compare(a.ticker, b.ticker));
+    tickers = payload.tickers.filter(item => item.ticker && item.exchange).sort((a, b) =>
+      collator.compare(a.ticker, b.ticker) || collator.compare(a.exchange, b.exchange));
     const statuses = [...payload.statuses];
     alertStatuses = new Set(payload.alert_statuses ?? []);
     portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
@@ -697,7 +703,9 @@ async function loadTickers() {
     validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
     statusFilter.disabled = !tickers.length;
     appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
-    await applyWatchlistFilters(selected?.ticker ?? saved.ticker, { ...appliedFilters, alert: saved.alert });
+    const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);
+    const previous = saved.exchange ? saved : legacyMatches.length === 1 ? legacyMatches[0] : undefined;
+    await applyWatchlistFilters(listingKey(selected ?? previous), { ...appliedFilters, alert: saved.alert });
     tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
   } catch {
     showMessage('ticker', 'Impossibile caricare i ticker.', true);
@@ -706,17 +714,17 @@ async function loadTickers() {
 }
 
 tickerList.addEventListener('click', event => {
-  const button = event.target.closest('button[data-ticker]');
-  if (!button || selected?.ticker === button.dataset.ticker) return;
-  const item = tickers.find(row => row.ticker === button.dataset.ticker);
-  if (!item || !journal.canLeave(item.ticker)) return;
+  const button = event.target.closest('button[data-listing]');
+  if (!button || listingKey(selected) === button.dataset.listing) return;
+  const item = tickers.find(row => listingKey(row) === button.dataset.listing);
+  if (!item || !journal.canLeave(item.ticker, item.exchange)) return;
   tickerList.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
   button.setAttribute('aria-pressed', 'true');
   selected = item;
   selectSeries();
 });
 for (const filter of [statusFilter, brokerFilter, alertFilter]) {
-  filter.addEventListener('change', () => void applyWatchlistFilters(selected?.ticker));
+  filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
 }
 setInterval(refreshWatchlistAlerts, 60_000);
 document.addEventListener('visibilitychange', refreshWatchlistAlerts);
@@ -733,7 +741,7 @@ timeframeButtons.forEach(button => button.addEventListener('click', () => {
   if (!statusFilter.disabled) selectSeries(anchor);
 }));
 byId('retry-ticker').addEventListener('click', () => {
-  if (failedFilter) void applyWatchlistFilters(selected?.ticker, failedFilter);
+  if (failedFilter) void applyWatchlistFilters(listingKey(selected), failedFilter);
   else void loadTickers();
 });
 byId('retry-chart').addEventListener('click', () => selectSeries(requestedAnchor));

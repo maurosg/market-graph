@@ -851,7 +851,8 @@ async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> 
 class TickerPricesRequest(BaseModel):
     """Bound one read-only price batch and each requested ticker identifier."""
 
-    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(max_length=250)
+    tickers: list[Annotated[str, Field(min_length=1, max_length=120)]] = Field(default_factory=list, max_length=250)
+    listings: list[TickerAlertListing] = Field(default_factory=list, max_length=250)
     exchanges: dict[str, str] = Field(default_factory=dict)
 
 
@@ -914,25 +915,41 @@ async def ticker_prices(request: Request, payload: TickerPricesRequest):
     The endpoint reads cached/resolved service snapshots and never fetches provider
     quotes or writes data. Upstream failure is explicit.
     """
-    symbols = list(dict.fromkeys(t.strip().upper() for t in payload.tickers if t.strip()))
-    if not symbols:
+    listings = dict.fromkeys(
+        (item.ticker.strip().upper(), normalize_exchange(item.exchange)) for item in payload.listings
+    )
+    if any(not ticker or not exchange for ticker, exchange in listings):
+        raise HTTPException(422, "Indica ticker e borsa.")
+    for raw in payload.tickers:
+        if symbol := raw.strip().upper():
+            listings.setdefault((symbol, normalize_exchange(payload.exchanges.get(symbol, ""))))
+    if not listings:
         return {"rows": []}
     try:
-        live_body: dict[str, Any] = {"tickers": symbols}
-        if payload.exchanges:
-            live_body["items"] = [
-                {"ticker": sym, "exchange": normalize_exchange(payload.exchanges.get(sym, ""))}
-                for sym in symbols
-                if payload.exchanges.get(sym)
-            ]
-        response = await request.app.state.client.post(
-            f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json=live_body,
-        )
-        response.raise_for_status()
-        rows = {row["ticker"]: row for row in response.json()["rows"]}
+        # Keep symbol-only requests from older clients separate from qualified responses.
+        by_listing = {}
+        for qualified in (True, False):
+            batch = [(ticker, exchange) for ticker, exchange in listings if bool(exchange) == qualified]
+            if not batch:
+                continue
+            body = ({"items": [{"ticker": ticker, "exchange": exchange} for ticker, exchange in batch]}
+                    if qualified else {"tickers": [ticker for ticker, _ in batch]})
+            response = await request.app.state.client.post(
+                f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json=body,
+            )
+            response.raise_for_status()
+            for row in response.json()["rows"]:
+                key = (row["ticker"], normalize_exchange(row.get("exchange"))) if qualified else (row["ticker"], "")
+                by_listing[key] = row
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "Variazioni live temporaneamente non disponibili.") from exc
-    return {"rows": [watchlist_price_row(symbol, rows.get(symbol, {})) for symbol in symbols]}
+    rows = []
+    for ticker, exchange in listings:
+        row = watchlist_price_row(ticker, by_listing.get((ticker, exchange), {}))
+        if exchange:
+            row["exchange"] = exchange
+        rows.append(row)
+    return {"rows": rows}
 
 
 class ChartOptionsPayload(BaseModel):
@@ -1117,6 +1134,7 @@ async def poc_distribution(request: Request) -> str:
 async def custom_poc_profile(
     request: Request, payload: CustomPocQuery,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    exchange: Annotated[str, Query(max_length=40)] = "",
 ):
     symbol = ticker.strip().upper()
     if not symbol:
@@ -1127,6 +1145,8 @@ async def custom_poc_profile(
         "timeframe": payload.display_timeframe, "progressive": str(payload.progressive).lower(),
         "volume_distribution": await poc_distribution(request),
     }
+    if venue := normalize_exchange(exchange):
+        params["exchange"] = venue
     if payload.tick_size is not None:
         params["tick_size"] = payload.tick_size
     if payload.points_from is not None:
@@ -1208,13 +1228,14 @@ async def volume_profile(
 async def get_chart_config(
     request: Request,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    exchange: Annotated[str, Query(max_length=40)] = "",
+    exchange: Annotated[str, Query(min_length=1, max_length=40)],
 ):
     symbol = ticker.strip().upper()
-    if not symbol:
-        raise HTTPException(422, "Ticker obbligatorio.")
+    venue = normalize_exchange(exchange)
+    if not symbol or not venue:
+        raise HTTPException(422, "Indica ticker e borsa.")
     try:
-        return await request.app.state.config_store.get(symbol, normalize_exchange(exchange))
+        return await request.app.state.config_store.get(symbol, venue)
     except Exception as exc:
         raise HTTPException(503, "Archivio configurazioni grafico temporaneamente non disponibile.") from exc
 
@@ -1224,18 +1245,19 @@ async def put_chart_config(
     request: Request,
     payload: ChartConfigPayload,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    exchange: Annotated[str, Query(max_length=40)] = "",
+    exchange: Annotated[str, Query(min_length=1, max_length=40)],
 ):
     symbol = ticker.strip().upper()
-    if not symbol:
-        raise HTTPException(422, "Ticker obbligatorio.")
+    venue = normalize_exchange(exchange)
+    if not symbol or not venue:
+        raise HTTPException(422, "Indica ticker e borsa.")
     try:
         return await request.app.state.config_store.save(
             symbol,
             payload.schema_version,
             payload.options.model_dump(),
             payload.drawings,
-            normalize_exchange(exchange),
+            venue,
         )
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
@@ -1245,11 +1267,12 @@ async def put_chart_config(
 async def patch_chart_config(
     request: Request, payload: ChartConfigPatch,
     ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    exchange: Annotated[str, Query(max_length=40)] = "",
+    exchange: Annotated[str, Query(min_length=1, max_length=40)],
 ):
     symbol = ticker.strip().upper()
-    if not symbol:
-        raise HTTPException(422, "Ticker obbligatorio.")
+    venue = normalize_exchange(exchange)
+    if not symbol or not venue:
+        raise HTTPException(422, "Indica ticker e borsa.")
     options = payload.model_dump(include={"poc_all", "poc_high"}, exclude_none=True)
     drawing = payload.custom_poc or payload.drawing
     target_type = drawing.type if drawing else "custom_poc" if payload.remove_custom_poc else None
@@ -1257,7 +1280,7 @@ async def patch_chart_config(
         return await request.app.state.config_store.patch(
             symbol, options, drawing.id if drawing else (payload.remove_custom_poc or payload.remove_drawing),
             drawing.model_dump() if drawing else None, target_type,
-            normalize_exchange(exchange),
+            venue,
         )
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc

@@ -1,3 +1,4 @@
+import { listingKey } from './listing.js';
 import { candleTime, monthlyBusinessDate, weeklyBusinessDate } from './chart.js';
 import { DEFAULT_CUSTOM_POC_OPTIONS, bindCustomPocOpacity, readCustomPocOptions, writeCustomPocOptions } from './lineConfig.js';
 import { DRAWING_LABELS, DrawingTools, drawingPointCount, formatDrawingPrice, formatMeasureLabel } from './drawingTools.js';
@@ -203,11 +204,11 @@ export class CustomPocs {
     this.latestRequest?.abort();
     this.latestRequest = null;
     this.latestFailed = false;
-    if (refreshHistory || this.item?.ticker !== item?.ticker || this.timeframe !== timeframe) {
+    if (refreshHistory || listingKey(this.item) !== listingKey(item) || this.timeframe !== timeframe) {
       for (const result of this.results.values()) result.controller.abort();
       this.results.clear();
     }
-    if (this.item?.ticker !== item?.ticker) {
+    if (listingKey(this.item) !== listingKey(item)) {
       if (this.dialog.open) this.dialog.close();
       this.tools.select(null);
       this.retrySave = null;
@@ -631,7 +632,7 @@ export class CustomPocs {
 
   async persist(patch, drawing, remember = false) {
     if (this.saving) return;
-    const ticker = this.item?.ticker;
+    const listing = listingKey(this.item);
     const status = this.dialog.open ? byId(this.editing
       ? this.editing.type === 'custom_poc' ? 'custom-poc-save-status' : 'drawing-save-status'
       : 'custom-poc-delete-status') : null;
@@ -652,7 +653,7 @@ export class CustomPocs {
         this.styles[drawing.type] = Object.fromEntries(Object.keys(defaults).map(key => [key, drawing[key]]));
         try { localStorage.setItem(STYLE_STORAGE, JSON.stringify(this.styles)); } catch {}
       }
-      if (this.item?.ticker === ticker) {
+      if (listingKey(this.item) === listing) {
         if (drawing) this.tools.select(drawing.id);
         if (this.dialog.open) {
           if (drawing || this.editing) this.dialog.close();
@@ -660,7 +661,7 @@ export class CustomPocs {
         }
       }
     } catch (error) {
-      if (this.item?.ticker === ticker) {
+      if (listingKey(this.item) === listing) {
         const message = error.message || 'Salvataggio non riuscito. Riprova.';
         if (status) status.textContent = message;
         else this.retrySave = { patch, drawing, remember, message };
@@ -746,7 +747,7 @@ export class CustomPocs {
     const { start, end, timeframe, progressive } = drawing;
     const display = this.timeframe;
     const tickSize = Number(this.item.tick_size);
-    const path = '/api/custom-poc?' + new URLSearchParams({ ticker: this.item.ticker });
+    const path = '/api/custom-poc?' + new URLSearchParams({ ticker: this.item.ticker, exchange: this.item.exchange || '' });
     for (const window of pointWindows(drawing, display)) {
       const { signal } = result.controller;
       const response = await fetch(path, {

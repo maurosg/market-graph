@@ -23,7 +23,7 @@ class CustomPocTest(unittest.TestCase):
         shapes[3].update(points=points[::-1], extend_right=True, fill_opacity=30)
         shapes[4]["text"] = " Nota "
         with patch.dict("os.environ", {"GRAPH_DATABASE_URL": ""}), TestClient(graph.app) as client:
-            path = "/api/chart-config?ticker=ABC"
+            path = "/api/chart-config?ticker=ABC&exchange=NYSE"
             client.patch(path, json={"custom_poc": poc, "poc_high": True}).raise_for_status()
             for shape in shapes:
                 client.patch(path, json={"drawing": shape}).raise_for_status()
@@ -34,7 +34,7 @@ class CustomPocTest(unittest.TestCase):
             self.assertTrue(saved["drawings"][4]["extend_right"])
             self.assertEqual(saved["drawings"][4]["points"], points)
             self.assertEqual(saved["drawings"][5]["text"], "Nota")
-            self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
+            self.assertEqual(client.get("/api/chart-config?ticker=DEF&exchange=NYSE").json()["drawings"], [])
             self.assertEqual(client.patch(path, json={"drawing": {**shapes[0], "points": points[:1]}}).status_code, 422)
             self.assertEqual(client.patch(path, json={"drawing": {**shapes[4], "text": " "}}).status_code, 422)
             self.assertEqual(client.patch(path, json={"remove_custom_poc": shapes[0]["id"]}).status_code, 409)
@@ -53,7 +53,7 @@ class CustomPocTest(unittest.TestCase):
         first = {"id": str(uuid4()), "timeframe": "D", "start": "2026-10-12", "end": "2026-10-14"}
         second = {**first, "id": str(uuid4()), "start": "2026-10-13"}
         with patch.dict("os.environ", {"GRAPH_DATABASE_URL": ""}), TestClient(graph.app) as client:
-            path = "/api/chart-config?ticker=ABC"
+            path = "/api/chart-config?ticker=ABC&exchange=NYSE"
             self.assertEqual(client.put(path, json={"drawings": [
                 {"type": "another-tool"}, {"type": "custom_poc", **second, "progressive": True},
             ]}).status_code, 200)
@@ -82,7 +82,7 @@ class CustomPocTest(unittest.TestCase):
             self.assertEqual(edited["volume_profile_fill_opacity"], 0)
             self.assertEqual(edited["volume_profile_side"], "right")
             self.assertTrue(edited["extend_to_latest"])
-            self.assertEqual(client.get("/api/chart-config?ticker=DEF").json()["drawings"], [])
+            self.assertEqual(client.get("/api/chart-config?ticker=DEF&exchange=NYSE").json()["drawings"], [])
             remaining = client.patch(path, json={"remove_custom_poc": first["id"]}).json()["drawings"]
             self.assertEqual(remaining, [other, unchanged])
 

@@ -1,5 +1,6 @@
 """Verify Graph integration through real ASGI requests and isolated upstream mocks."""
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 
@@ -27,6 +28,33 @@ class GraphTestCase(unittest.TestCase):
 
 
 class LevelsTest(GraphTestCase):
+    def test_watchlist_prices_keep_homonyms_separate(self):
+        listings = [{"ticker": "DAN", "exchange": "MIL"}, {"ticker": "DAN", "exchange": "NYSE"}]
+
+        def handler(request):
+            self.assertEqual(json.loads(request.content), {"items": listings})
+            return httpx.Response(200, json={"rows": [
+                {**listings[1], "market_state": "open", "price_source": "live",
+                 "current_price": 105, "previous_close": 100},
+                {**listings[0], "market_state": "open", "price_source": "live",
+                 "current_price": 110, "previous_close": 100},
+            ]})
+
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                response = client.post("/api/ticker-prices", json={"listings": listings})
+                self.assertEqual(response.status_code, 200)
+                rows = response.json()["rows"]
+                self.assertEqual([row["exchange"] for row in rows], ["MIL", "NYSE"])
+                self.assertAlmostEqual(rows[0]["change_pct"], 10)
+                self.assertAlmostEqual(rows[1]["change_pct"], 5)
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+
     def test_market_position_detail_orders_and_sells(self):
         def handler(request):
             if request.method == "POST":
@@ -285,13 +313,13 @@ class WatchlistTest(GraphTestCase):
 
     def test_chart_config_defaults_and_persistence_preserve_drawings(self):
         with TestClient(graph.app) as client:
-            initial = client.get('/api/chart-config', params={'ticker': 'aapl'})
+            initial = client.get('/api/chart-config', params={'ticker': 'aapl', 'exchange': 'NASDAQ'})
             self.assertEqual(initial.status_code, 200)
             self.assertEqual(initial.json()['ticker'], 'AAPL')
             self.assertEqual(initial.json()['options'], {'poc_all': False, 'poc_high': False})
             self.assertEqual(initial.json()['drawings'], [])
 
-            saved = client.put('/api/chart-config', params={'ticker': 'AAPL'}, json={
+            saved = client.put('/api/chart-config', params={'ticker': 'AAPL', 'exchange': 'NASDAQ'}, json={
                 'schema_version': 1,
                 'options': {'poc_all': True, 'poc_high': False},
                 'drawings': [{'id': 'd1', 'type': 'line', 'y': 150}],
@@ -300,7 +328,7 @@ class WatchlistTest(GraphTestCase):
             self.assertTrue(saved.json()['options']['poc_all'])
             self.assertEqual(saved.json()['drawings'], [{'id': 'd1', 'type': 'line', 'y': 150}])
 
-            reloaded = client.get('/api/chart-config', params={'ticker': 'AAPL'})
+            reloaded = client.get('/api/chart-config', params={'ticker': 'AAPL', 'exchange': 'NASDAQ'})
             self.assertEqual(reloaded.status_code, 200)
             self.assertTrue(reloaded.json()['options']['poc_all'])
             self.assertFalse(reloaded.json()['options']['poc_high'])

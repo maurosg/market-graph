@@ -67,8 +67,8 @@ export function setupJournal(onChange) {
     panel.append(frame);
   }
 
-  function canLeave(next, interactive = true) {
-    if (next === ticker) return true;
+  function canLeave(next, nextExchange = '', interactive = true) {
+    if (normalizeTicker(next) === ticker && normalizeTicker(nextExchange) === exchange) return true;
     if (!interactive) return !busy && !editorOpen;
     if (busy) {
       status.hidden = false;
@@ -132,9 +132,9 @@ export function setupJournal(onChange) {
     const message = event.data;
     if (message?.type === 'market-journal:selection-ready') {
       canSelect = true;
-      frame.contentWindow.postMessage({ type: 'market-journal:select', ticker }, origin);
+      frame.contentWindow.postMessage({ type: 'market-journal:select', ticker, exchange }, origin);
     }
-    if (message?.ticker !== ticker) return;
+    if (message?.ticker !== ticker || (typeof message.exchange === 'string' && message.exchange !== exchange)) return;
     if (message.type === 'market-journal:open-image') openImage(message);
     if (message.type === 'market-journal:changed') onChange?.();
     if (message.type === 'market-journal:ready') {
