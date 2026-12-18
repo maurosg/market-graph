@@ -459,45 +459,41 @@ async def fetch_optional_quote(request: Request, ticker: str, exchange: str = ""
     if not symbol:
         return None
     try:
-        body: dict[str, Any] = {"tickers": [symbol]}
-        if exchange:
-            body["items"] = [{"ticker": symbol, "exchange": exchange}]
+        body = {"items": [{"ticker": symbol, "exchange": exchange}]} if exchange else {"tickers": [symbol]}
         response = await request.app.state.client.post(
             f"{LIVE_PRICING_URL}/live-prices/resolved-summary",
             json=body,
         )
         response.raise_for_status()
         for row in response.json().get("rows") or []:
-            if (row.get("ticker") or "").strip().upper() == symbol:
+            if (row.get("ticker") or "").strip().upper() == symbol and (
+                not exchange or normalize_exchange(row.get("exchange")) == exchange
+            ):
                 return row
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return None
     return None
 
 
-async def fetch_provisional_hours(request: Request, ticker: str) -> dict:
-    """Read the Market Data snapshot and let its worker refresh the selected ticker."""
+async def fetch_provisional_intraday(request: Request, ticker: str, exchange: str, timeframe: str) -> dict:
+    """Use Core's current symbol-only provisional cache only for unique Registry listings."""
+    client = request.app.state.client
     try:
-        response = await request.app.state.client.post(
-            f"{MARKET_DATA_URL}/market-data/providers/ibkr/provisional-hour",
-            params={"ticker": ticker},
-        )
+        if exchange:
+            response = await client.post(f"{TICKER_URL}/tickers/batch",
+                                         json={"tickers": [ticker], "all_listings": True})
+            response.raise_for_status()
+            registry = response.json()
+            venues = {normalize_exchange(row.get("exchange")) for row in registry["rows"]
+                      if row.get("ticker") == ticker}
+            if not registry.get("all_listings") or venues != {exchange}:
+                return {}
+        endpoint = "provisional-4h" if timeframe == "4H" else "provisional-hour"
+        response = await client.post(f"{MARKET_DATA_URL}/market-data/providers/ibkr/{endpoint}",
+                                     params={"ticker": ticker, "exchange": exchange})
         response.raise_for_status()
         return response.json()
-    except (httpx.HTTPError, ValueError):
-        return {}
-
-
-async def fetch_provisional_4h(request: Request, ticker: str) -> dict:
-    """Read the Market Data 4H snapshot and let its worker refresh the selected ticker."""
-    try:
-        response = await request.app.state.client.post(
-            f"{MARKET_DATA_URL}/market-data/providers/ibkr/provisional-4h",
-            params={"ticker": ticker},
-        )
-        response.raise_for_status()
-        return response.json()
-    except (httpx.HTTPError, ValueError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return {}
 
 
@@ -584,7 +580,7 @@ async def candles(
     hourly = {}
     provisional_hourly = not boundary and timeframe in ("H", "4H") and include_provisional
     if provisional_hourly:
-        prov_task = fetch_provisional_4h(request, ticker) if timeframe == "4H" else fetch_provisional_hours(request, ticker)
+        prov_task = fetch_provisional_intraday(request, ticker.strip().upper(), norm_exchange, timeframe)
         history, hourly, quote = await asyncio.gather(
             history_task,
             prov_task,
@@ -697,7 +693,7 @@ async def levels(
     symbol = ticker.strip().upper()
     if not symbol:
         raise HTTPException(422, "Ticker obbligatorio.")
-    clean_exchange = exchange.strip()
+    clean_exchange = normalize_exchange(exchange)
 
     async def position():
         response = await request.app.state.client.get(
@@ -716,12 +712,17 @@ async def levels(
         }
 
     async def prices():
+        if clean_exchange:
+            listings = dict.fromkeys([(symbol, clean_exchange), ("EURUSD=X", "CCY")])
+            body = {"items": [{"ticker": ticker, "exchange": venue} for ticker, venue in listings]}
+        else:
+            body = {"tickers": list(dict.fromkeys([symbol, "EURUSD=X"]))}
         response = await request.app.state.client.post(
-            f"{LIVE_PRICING_URL}/live-prices/resolved-summary",
-            json={"tickers": list(dict.fromkeys([symbol, "EURUSD=X"]))},
+            f"{LIVE_PRICING_URL}/live-prices/resolved-summary", json=body,
         )
         response.raise_for_status()
-        rows = response.json()["rows"]
+        rows = [row for row in response.json()["rows"] if not clean_exchange or
+                (row["ticker"], normalize_exchange(row.get("exchange"))) in listings]
         fields = (
             "current_price", "price_source", "price_as_of", "data_status",
             "price_session_date", "market_state", "live_open", "exchangeTimezoneName",
@@ -739,7 +740,7 @@ async def levels(
             try:
                 response = await request.app.state.client.post(
                     f"{LIVE_PRICING_URL}/live-prices/summary",
-                    json={"tickers": ["EURUSD=X"]},
+                    json={"items": [{"ticker": "EURUSD=X", "exchange": "CCY"}]},
                 )
                 response.raise_for_status()
                 for row in response.json().get("rows", []):

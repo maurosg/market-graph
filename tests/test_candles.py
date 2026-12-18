@@ -58,6 +58,27 @@ class CandlesProvisionalTest(unittest.TestCase):
             ["2026-12-08 12:00:00", 11.8, 12.5, 11.5, 12.1],
         ])
 
+    def test_homonyms_skip_the_symbol_only_provisional_cache(self):
+        for venue in ("MIL", "NYSE"):
+            def handler(request):
+                if request.url.path == "/tickers/batch":
+                    return httpx.Response(200, json={"all_listings": True, "rows": [
+                        {"ticker": "DAN", "exchange": "MIL"}, {"ticker": "DAN", "exchange": "NYSE"},
+                    ]})
+                if request.url.path == "/market-data/prices/history":
+                    self.assertEqual(request.url.params["exchange"], venue)
+                    return httpx.Response(200, json={"rows": [
+                        {"datetime": "2026-07-10 14:30:00", "open": 10, "high": 12, "low": 9, "close": 11},
+                    ]})
+                if request.url.path == "/live-prices/resolved-summary":
+                    self.assertIn(f'"exchange":"{venue}"', request.content.decode())
+                    return httpx.Response(200, json={"rows": []})
+                self.fail(f"Unexpected call to shared provisional cache: {request.url.path}")
+
+            payload = self.get_candles(handler, ticker="DAN", timeframe="H", exchange=venue).json()
+            self.assertEqual(payload["candles"], [["2026-07-10 14:30:00", 10, 12, 9, 11]])
+            self.assertEqual(payload["provisional_hours"], [])
+
     def get_candles(self, handler, **params):
         query = {"ticker": "AAPL", "timeframe": "D", **params}
         with TestClient(graph.app) as client:
