@@ -189,19 +189,34 @@
       </aside>
     </div>
   </main>
-  <dialog id="journal-image-dialog" class="config-dialog journal-image-dialog" aria-labelledby="journal-image-title">
-    <header class="config-dialog-header">
-      <h2 id="journal-image-title"></h2>
-      <button id="journal-image-close" class="config-close" type="button" aria-label="Chiudi immagine" autofocus>✕</button>
-    </header>
-    <div class="journal-image-body">
-      <img id="journal-image" alt="" hidden>
-      <p id="journal-image-status" role="status" hidden></p>
-    </div>
-    <footer class="journal-image-footer">
-      <button id="journal-image-resize" type="button" aria-label="Ridimensiona immagine con le frecce" title="Trascina per ridimensionare o usa le frecce">↘</button>
-    </footer>
-  </dialog>
+  <div id="journal-image-backdrop" class="journal-image-backdrop" role="dialog" aria-modal="true" aria-labelledby="journal-image-title" hidden>
+    <section id="journal-image-dialog" class="journal-image-dialog">
+      <header id="journal-image-header" class="journal-image-header">
+        <div class="journal-image-heading">
+          <h2 id="journal-image-title"></h2>
+          <p id="journal-image-subtitle"></p>
+        </div>
+        <div class="journal-image-actions">
+          <button id="journal-image-zoom-out" type="button" aria-label="Riduci zoom" title="Riduci zoom">−</button>
+          <button id="journal-image-zoom-reset" class="journal-image-zoom-reset" type="button" aria-label="Ripristina zoom al 100%" title="Adatta alla finestra (100%)">100%</button>
+          <button id="journal-image-zoom-in" type="button" aria-label="Aumenta zoom" title="Aumenta zoom">+</button>
+          <button id="journal-image-close" type="button" aria-label="Chiudi immagine" title="Chiudi immagine">✕</button>
+        </div>
+      </header>
+      <div id="journal-image-body" class="journal-image-body">
+        <img id="journal-image" alt="" draggable="false" hidden>
+        <p id="journal-image-status" role="status" hidden></p>
+      </div>
+      <div class="journal-image-resize journal-image-resize-n" data-resize="n" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-s" data-resize="s" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-e" data-resize="e" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-w" data-resize="w" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-nw" data-resize="nw" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-ne" data-resize="ne" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-sw" data-resize="sw" role="presentation"></div>
+      <div class="journal-image-resize journal-image-resize-se" data-resize="se" role="presentation" title="Ridimensiona finestra"></div>
+    </section>
+  </div>
   <dialog id="config-dialog" class="config-dialog" aria-labelledby="config-dialog-title">
     <header class="config-dialog-header">
       <h2 id="config-dialog-title">Configurazione grafico</h2>
