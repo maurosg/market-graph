@@ -537,7 +537,8 @@ button:disabled { opacity: .5; cursor: default; }
 }
 .calculator-grid input:focus { outline: none; border-color: var(--accent); }
 .calc-qty-cell { display: flex; align-items: center; gap: 3px; min-width: 0; }
-.calc-max-btn {
+.calc-max-btn,
+.calc-save-stop-btn {
   flex: none;
   height: 25px;
   padding: 0 5px;
@@ -548,7 +549,11 @@ button:disabled { opacity: .5; cursor: default; }
   font-size: 11px;
   font-weight: 600;
 }
-.calc-max-btn:hover:not(:disabled) { border-color: var(--accent); }
+.calc-max-btn:hover:not(:disabled),
+.calc-save-stop-btn:hover:not(:disabled) { border-color: var(--accent); }
+.calc-save-stop-btn { width: 100%; padding: 0 4px; }
+.calculator-note[data-state="ok"] { color: var(--positive); }
+.calculator-note[data-state="bad"] { color: var(--negative); }
 .calc-metric {
   display: inline-flex;
   align-items: center;

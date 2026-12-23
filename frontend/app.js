@@ -100,7 +100,9 @@ const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(s
   selectSeries({ time, fraction: 0.5 });
 });
 
-const calculator = setupCalculator(chart);
+const calculator = setupCalculator(chart, {
+  onStopSaved: () => positionLevels.load(),
+});
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
   onPositionUpdate: (payload, item) => calculator.updatePosition(payload, item),

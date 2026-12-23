@@ -1290,6 +1290,36 @@ async def patch_chart_config(
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
 
 
+class PositionStopPayload(BaseModel):
+    account: str = Field(min_length=1, max_length=64)
+    conid: int = Field(gt=0, le=9_007_199_254_740_991)
+    price: float = Field(gt=0, allow_inf_nan=False)
+
+
+@app.put("/api/position-stop")
+async def put_position_stop(request: Request, payload: PositionStopPayload):
+    """Save or update an active position's stop loss in Market Position."""
+    try:
+        response = await request.app.state.client.put(
+            f"{MARKET_POSITION_URL}/internal/positions/stop",
+            headers=market_position_headers(),
+            json={"account": payload.account, "conid": payload.conid, "price": payload.price},
+            timeout=10,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Market Position non raggiungibile.") from exc
+    if response.status_code >= 400:
+        detail = "Impossibile salvare lo stop loss in Market Position."
+        try:
+            body = response.json()
+            if isinstance(body, dict) and isinstance(body.get("detail"), str):
+                detail = body["detail"]
+        except ValueError:
+            pass
+        raise HTTPException(response.status_code, detail)
+    return response.json()
+
+
 @app.get("/api/calculator-settings")
 async def get_calculator_settings(request: Request):
     """Read Market Position risk and RR thresholds from Market Config."""

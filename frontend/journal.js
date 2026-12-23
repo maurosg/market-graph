@@ -159,5 +159,5 @@ export function setupJournal(onChange) {
     if (!event.defaultPrevented && event.key === 'Escape' && panel.contains(document.activeElement)) toggle();
   });
 
-  return { select, canLeave: (symbol, interactive) => canLeave(normalizeTicker(symbol), interactive) };
+  return { select, canLeave };
 }

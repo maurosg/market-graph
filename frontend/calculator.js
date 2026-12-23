@@ -179,7 +179,7 @@ export function buildCalculatorChartLevels(plan, metrics) {
 }
 
 /** Wire the compact movable position calculator popup with bidirectional chart lines. */
-export function setupCalculator(chart) {
+export function setupCalculator(chart, { onStopSaved } = {}) {
   const byId = id => document.getElementById(id);
   const toggleBtn = byId('calculator-toggle');
   const panel = byId('calculator-panel');
@@ -188,6 +188,7 @@ export function setupCalculator(chart) {
   const resetBtn = byId('calculator-reset');
   const closeBtn = byId('calculator-close');
   const maxQtyBtn = byId('calc-max-qty');
+  const saveStopBtn = byId('calc-save-stop');
   const stopLossPctEl = byId('calc-stop-loss-pct');
   const avgRrEl = byId('calc-avg-rr');
   const noteEl = byId('calc-note');
@@ -211,6 +212,8 @@ export function setupCalculator(chart) {
   let dirty = false;
   let settings = null;
   let settingsLoading = false;
+  let savingStop = false;
+  let feedback = null;
   let positioned = false;
   let pos = { x: 16, y: 88 };
 
@@ -273,6 +276,7 @@ export function setupCalculator(chart) {
     if (!input) return;
     input.value = formatted;
     dirty = true;
+    feedback = null;
     recalculate();
   }
 
@@ -313,17 +317,40 @@ export function setupCalculator(chart) {
       ? `Imposta quantità massima consentita (${metrics.recommendedQty})`
       : 'Inserisci acquisto e stop per calcolare la quantità massima';
 
-    if (plan.entryPrice != null && plan.stopPrice != null && plan.stopPrice >= plan.entryPrice) {
+    const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
+      ? currentPayload.position
+      : null;
+    const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
+    const hasStopChange = positive(plan.stopPrice) && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    saveStopBtn.disabled = savingStop || !activePos?.account || !activePos?.conid || !hasStopChange;
+    saveStopBtn.textContent = savingStop ? '…' : 'Salva';
+    saveStopBtn.title = !activePos?.account || !activePos?.conid
+      ? 'Disponibile solo per posizioni aperte in Market Position'
+      : !positive(plan.stopPrice)
+        ? 'Inserisci un prezzo di stop positivo per salvarlo in Market Position'
+        : !hasStopChange
+          ? 'Stop già allineato con Market Position'
+          : 'Salva o aggiorna lo stop loss in Market Position';
+
+    if (feedback) {
+      noteEl.textContent = feedback.text;
+      noteEl.dataset.state = feedback.state;
+      noteEl.hidden = false;
+    } else if (plan.entryPrice != null && plan.stopPrice != null && plan.stopPrice >= plan.entryPrice) {
       noteEl.textContent = 'Stop ≥ acquisto: rischio e RR non calcolabili.';
+      delete noteEl.dataset.state;
       noteEl.hidden = false;
     } else if (currentItem && !['EUR', 'USD'].includes(String(currentItem.currency || '').toUpperCase())) {
       noteEl.textContent = 'Soglia portafoglio disponibile solo per EUR e USD.';
+      delete noteEl.dataset.state;
       noteEl.hidden = false;
     } else if (settings && (metrics.portfolio == null || metrics.maxRiskFraction == null)) {
       noteEl.textContent = 'Soglie portafoglio/rischio non configurate in Position.';
+      delete noteEl.dataset.state;
       noteEl.hidden = false;
     } else {
       noteEl.textContent = '';
+      delete noteEl.dataset.state;
       noteEl.hidden = true;
     }
 
@@ -400,12 +427,48 @@ export function setupCalculator(chart) {
     if (!(metrics.recommendedQty > 0)) return;
     inputs.entryQty.value = String(metrics.recommendedQty);
     dirty = true;
+    feedback = null;
     recalculate();
+  });
+
+  saveStopBtn.addEventListener('click', async () => {
+    const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
+      ? currentPayload.position
+      : null;
+    const price = parsePositiveNumber(inputs.stopPrice.value);
+    if (savingStop || !activePos?.account || !activePos?.conid || !positive(price)) return;
+    savingStop = true;
+    feedback = null;
+    recalculate();
+    try {
+      const response = await fetch('/api/position-stop', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ account: activePos.account, conid: Number(activePos.conid), price }),
+      });
+      if (!response.ok) {
+        let detail = 'Salvataggio stop non riuscito.';
+        try {
+          const body = await response.json();
+          if (typeof body?.detail === 'string') detail = body.detail;
+        } catch {}
+        throw new Error(detail);
+      }
+      activePos.stop = String(price);
+      feedback = { text: 'Stop loss salvato in Market Position.', state: 'ok' };
+      onStopSaved?.();
+    } catch (error) {
+      feedback = { text: error instanceof Error ? error.message : 'Salvataggio stop non riuscito.', state: 'bad' };
+    } finally {
+      savingStop = false;
+      recalculate();
+    }
   });
 
   for (const input of Object.values(inputs)) {
     input.addEventListener('input', () => {
       dirty = true;
+      feedback = null;
       recalculate();
     });
   }
@@ -446,6 +509,7 @@ export function setupCalculator(chart) {
       if (!changed) return;
       currentPayload = null;
       dirty = false;
+      feedback = null;
       updateHeading();
       if (!currentItem) {
         if (open) setOpen(false);
