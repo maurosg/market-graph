@@ -106,7 +106,7 @@ setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
 const journal = setupJournal(() => {
   positionLevels.load();
-  refreshWatchlistAlerts();
+  void refreshTickers(true);
 });
 
 const tickerPanel = setupTickerPanel(refreshImportedHistory);
@@ -634,7 +634,11 @@ async function applyWatchlistFilters(preferredListing, requested = {
     return;
   }
   appliedFilters = filters;
-  if (automatic && visible.length === visibleTickers.length && visible.every((item, index) => item === visibleTickers[index])) {
+  if (automatic && visible.length === visibleTickers.length && visible.every((item, index) =>
+    listingKey(item) === listingKey(visibleTickers[index])
+    && item.status === visibleTickers[index].status
+    && item.name === visibleTickers[index].name)) {
+    if (next) selected = next;
     return;
   }
   visibleTickers = visible;
@@ -663,11 +667,56 @@ async function applyWatchlistFilters(preferredListing, requested = {
   tickerList.scrollTop = scrollTop;
   byId('ticker-count').textContent = String(visible.length);
   showWatchlistState();
-  if (next !== selected || !active) {
-    selected = next;
+  const sameSelection = listingKey(next) === listingKey(selected);
+  selected = next;
+  if (!sameSelection || !active) {
     selectSeries();
   } else {
     remember();
+  }
+}
+
+const TICKERS_REFRESH_COOLDOWN = 30_000;
+let lastTickersLoadAt = 0;
+let tickersRefreshInFlight = false;
+
+function syncTickersPayload(payload) {
+  tickers = payload.tickers.filter(item => item.ticker && item.exchange).sort((a, b) =>
+    collator.compare(a.ticker, b.ticker) || collator.compare(a.exchange, b.exchange));
+  const statuses = [...payload.statuses];
+  alertStatuses = new Set(payload.alert_statuses ?? []);
+  portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
+  const populated = new Set(tickers.map(item => item.status));
+  if (populated.has('')) statuses.push('');
+  statusFilter.replaceChildren(
+    new Option('Tutti', ALL_STATUSES),
+    ...statuses.map(status => new Option(status || 'Senza stato', status)),
+  );
+  const brokerOptions = buildBrokerMarketOptions(tickers);
+  brokerFilter.replaceChildren(
+    new Option('Tutti', ALL_BROKERS),
+    ...brokerOptions.map(option => new Option(option.label, option.value)),
+  );
+  validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
+  statusFilter.disabled = !tickers.length;
+  lastTickersLoadAt = Date.now();
+  return populated;
+}
+
+async function refreshTickers(force = false) {
+  if (tickersRefreshInFlight || !tickers.length) return;
+  if (!force && (document.hidden || Date.now() - lastTickersLoadAt < TICKERS_REFRESH_COOLDOWN)) return;
+  tickersRefreshInFlight = true;
+  try {
+    const payload = await getJson('/api/tickers');
+    const populated = syncTickersPayload(payload);
+    const nextStatus = appliedFilters.status === ALL_STATUSES || populated.has(appliedFilters.status)
+      ? appliedFilters.status : ALL_STATUSES;
+    await applyWatchlistFilters(listingKey(selected), { ...appliedFilters, status: nextStatus }, true);
+  } catch {
+    // Keep the existing watchlist visible when a background refresh fails.
+  } finally {
+    tickersRefreshInFlight = false;
   }
 }
 
@@ -682,26 +731,9 @@ async function loadTickers() {
   showMessage('chart', 'Caricamento ticker…');
   try {
     const payload = await getJson('/api/tickers');
-    tickers = payload.tickers.filter(item => item.ticker && item.exchange).sort((a, b) =>
-      collator.compare(a.ticker, b.ticker) || collator.compare(a.exchange, b.exchange));
-    const statuses = [...payload.statuses];
-    alertStatuses = new Set(payload.alert_statuses ?? []);
-    portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
-    const populated = new Set(tickers.map(item => item.status));
-    if (populated.has('')) statuses.push('');
-    statusFilter.replaceChildren(
-      new Option('Tutti', ALL_STATUSES),
-      ...statuses.map(status => new Option(status || 'Senza stato', status)),
-    );
+    const populated = syncTickersPayload(payload);
     const status = [saved.status, 'Acquistato'].find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
-    const brokerOptions = buildBrokerMarketOptions(tickers);
-    brokerFilter.replaceChildren(
-      new Option('Tutti', ALL_BROKERS),
-      ...brokerOptions.map(option => new Option(option.label, option.value)),
-    );
-    validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
-    statusFilter.disabled = !tickers.length;
     appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
     const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);
     const previous = saved.exchange ? saved : legacyMatches.length === 1 ? legacyMatches[0] : undefined;
@@ -727,7 +759,10 @@ for (const filter of [statusFilter, brokerFilter, alertFilter]) {
   filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
 }
 setInterval(refreshWatchlistAlerts, 60_000);
-document.addEventListener('visibilitychange', refreshWatchlistAlerts);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refreshTickers(false);
+  refreshWatchlistAlerts();
+});
 setInterval(refreshHourlyCandles, 60_000);
 document.addEventListener('visibilitychange', refreshHourlyCandles);
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
