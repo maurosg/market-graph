@@ -14,6 +14,7 @@ import {
 import { setupJournal } from './journal.js';
 import { marketTickerNewUrl, setupTickerPanel } from './ticker-panel.js';
 import { setupTickerSearch } from './ticker-search.js';
+import { setupCalculator } from './calculator.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
@@ -99,8 +100,10 @@ const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(s
   selectSeries({ time, fraction: 0.5 });
 });
 
+const calculator = setupCalculator(chart);
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
+  onPositionUpdate: (payload, item) => calculator.updatePosition(payload, item),
 });
 setupPreferences(chart);
 setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
@@ -490,6 +493,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   const item = selected;
   journal.select(item?.ticker, item?.exchange || '');
   tickerPanel.select(item?.ticker, item?.exchange);
+  calculator.select(item);
   positionLevels.select(item);
   customPocs.setContext(item, timeframe, refreshHistory);
   loadChartConfig(item);

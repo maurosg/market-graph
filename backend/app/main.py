@@ -1102,8 +1102,9 @@ class ChartConfigPatch(BaseModel):
 
 
 ALLOWED_LINE_KEYS = {
-    "entry", "stop", "target", "reached", "live", "poc_all", "poc_high",
+    "entry", "stop", "target", "buy_order", "reached", "live", "poc_all", "poc_high",
     "alert_pull_back", "alert_breakout", "bid", "ask",
+    "calc_entry", "calc_stop", "calc_target",
 }
 
 
@@ -1287,6 +1288,31 @@ async def patch_chart_config(
         raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(503, "Impossibile salvare la configurazione del grafico.") from exc
+
+
+@app.get("/api/calculator-settings")
+async def get_calculator_settings(request: Request):
+    """Read Market Position risk and RR thresholds from Market Config."""
+    try:
+        cfg = await upstream(request, f"{CONFIG_URL}/config/market_position")
+    except HTTPException:
+        return {
+            "portfolio_value_eur": None,
+            "portfolio_value_usd": None,
+            "max_risk_fraction": None,
+            "target_risk_reward": None,
+            "status": "unavailable",
+        }
+    payload = cfg.get("payload") if isinstance(cfg, dict) else {}
+    if not isinstance(payload, dict):
+        payload = {}
+    return {
+        "portfolio_value_eur": payload.get("portfolio_value_eur"),
+        "portfolio_value_usd": payload.get("portfolio_value_usd"),
+        "max_risk_fraction": payload.get("max_risk_fraction"),
+        "target_risk_reward": payload.get("target_risk_reward"),
+        "status": "ok",
+    }
 
 
 @app.get("/api/global-config")

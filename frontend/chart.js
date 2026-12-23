@@ -164,6 +164,8 @@ export class CandleChart {
     this.hourlyShades = new Map();
     this.levels = [];
     this.bidAskLevels = [];
+    this.calculatorLevels = [];
+    this.onCalculatorDrag = null;
     this.levelsVisible = true;
     this.volumeProfile = null;
     this.customPocs = [];
@@ -308,6 +310,12 @@ export class CandleChart {
     this.schedule(true);
   }
 
+  setCalculatorLevels(levels, onDrag = null) {
+    this.calculatorLevels = (levels || []).filter(level => Number.isFinite(level.price) && level.price > 0);
+    this.onCalculatorDrag = onDrag;
+    this.schedule(true);
+  }
+
   setVolumeProfile(profile, options) {
     if (profile !== undefined) this.volumeProfile = profile;
     if (options !== undefined) {
@@ -364,7 +372,22 @@ export class CandleChart {
   }
 
   visibleLevels() {
-    return this.levelsVisible ? [...this.levels, ...this.bidAskLevels] : this.bidAskLevels;
+    const base = this.levelsVisible ? [...this.levels, ...this.bidAskLevels] : this.bidAskLevels;
+    return this.calculatorLevels?.length ? [...base, ...this.calculatorLevels] : base;
+  }
+
+  calculatorLineAt(point) {
+    if (!this.calculatorLevels?.length || !this.range || !this.onCalculatorDrag) return null;
+    let best = null;
+    let bestDist = 9;
+    for (const level of this.calculatorLevels) {
+      const dist = Math.abs(point.y - this.yAt(level.price));
+      if (dist <= bestDist) {
+        bestDist = dist;
+        best = level;
+      }
+    }
+    return best;
   }
 
   fitLevels() {
@@ -702,6 +725,15 @@ export class CandleChart {
     if (event.target?.closest?.('form') || !this.bars.length || event.button !== 0 || !event.isPrimary
         || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
     if (this.range && this.drawingTools?.pointerDown(event, { x, y })) return;
+    const calcLine = !this.rangeSelection && !this.drawingTools?.activeTool ? this.calculatorLineAt({ x, y }) : null;
+    if (calcLine) {
+      this.drag = { id: event.pointerId, x, y, calcLine };
+      this.container.setPointerCapture(event.pointerId);
+      this.container.style.cursor = 'ns-resize';
+      this.hover = null;
+      this.schedule();
+      return;
+    }
     const resize = this.pocHandleAt({ x, y });
     if (resize) resize.originTime = resize.time;
     const canClick = Boolean(this.drawingTools && this.range && !resize);
@@ -718,6 +750,13 @@ export class CandleChart {
     const point = this.point(event);
     if (this.drawingTools?.pointerMove(event, point)) return;
     if (this.drag?.id === event.pointerId) {
+      if (this.drag.calcLine) {
+        const nextPrice = this.priceAt(clamp(point.y, 0, this.plotHeight));
+        if (Number.isFinite(nextPrice) && nextPrice > 0) {
+          this.onCalculatorDrag?.(this.drag.calcLine.id, nextPrice);
+        }
+        return;
+      }
       if (this.drag.resize) {
         this.drag.resize.time = this.pocResizeTime(this.drag, point.x);
         this.schedule();
@@ -747,16 +786,26 @@ export class CandleChart {
     }
     const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
     const handle = inPlot && this.pocHandleAt(point);
+    const calcHover = inPlot && !handle && !this.rangeSelection && !this.drawingTools?.activeTool
+      && this.calculatorLineAt(point);
     this.hover = inPlot && !handle ? point : null;
-    this.container.style.cursor = handle ? 'ew-resize' : inPlot
-      ? this.drawingTools?.handleAt(point) ? 'grab' : 'crosshair'
-      : point.y < this.plotHeight ? 'ns-resize' : '';
+    this.container.style.cursor = handle ? 'ew-resize'
+      : calcHover ? 'ns-resize'
+      : inPlot
+        ? this.drawingTools?.handleAt(point) ? 'grab' : 'crosshair'
+        : point.y < this.plotHeight ? 'ns-resize' : '';
     this.schedule();
   }
 
   pointerUp(event) {
     if (this.drawingTools?.pointerUp(event)) return;
     if (!this.drag || event.pointerId !== this.drag.id) return;
+    if (this.drag.calcLine) {
+      this.drag = null;
+      this.container.style.cursor = '';
+      this.schedule();
+      return;
+    }
     if (this.drag.resize) {
       const { range, edge, originTime } = this.drag.resize;
       const time = event.type === 'pointerup' ? this.pocResizeTime(this.drag, this.point(event).x) : originTime;
@@ -1355,6 +1404,11 @@ export class CandleChart {
 
   yAt(price) {
     return (this.range.max - price) / (this.range.max - this.range.min) * this.plotHeight;
+  }
+
+  priceAt(y) {
+    if (!this.range || !(this.plotHeight > 0)) return null;
+    return this.range.max - (y / this.plotHeight) * (this.range.max - this.range.min);
   }
 
   drawAxes(first, last) {

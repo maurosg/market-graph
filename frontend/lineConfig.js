@@ -11,6 +11,9 @@ export const LINE_DEFINITIONS = [
   { key: 'poc_high', label: 'POCH (dal massimo)', light: '#c2410c', dark: '#fb923c', width: 1.5, dash: 'solid' },
   { key: 'bid', label: 'Bid IBKR', light: '#0369a1', dark: '#7dd3fc', width: 1, dash: 'dashed' },
   { key: 'ask', label: 'Ask IBKR', light: '#a16207', dark: '#facc15', width: 1, dash: 'dashed' },
+  { key: 'calc_entry', label: 'Calcolatrice · Acquisto', light: '#1d4ed8', dark: '#60a5fa', width: 3, dash: 'solid' },
+  { key: 'calc_stop', label: 'Calcolatrice · Stop loss', light: '#dc2626', dark: '#f87171', width: 3, dash: 'solid' },
+  { key: 'calc_target', label: 'Calcolatrice · Take profit', light: '#059669', dark: '#34d399', width: 3, dash: 'solid' },
 ];
 
 export const DASH_PATTERNS = {

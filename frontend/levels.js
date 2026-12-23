@@ -145,9 +145,11 @@ export function bidAskOverlay(quote, currency, now = Date.now()) {
 
 /** Own read-only overlay loading, cancellation, visible-page refresh and controls. */
 export class PositionLevels {
-  constructor(chart, { onQuoteUpdate } = {}) {
+  constructor(chart, { onQuoteUpdate, onPositionUpdate } = {}) {
     this.chart = chart;
     this.onQuoteUpdate = onQuoteUpdate;
+    this.onPositionUpdate = onPositionUpdate;
+    this.lastPayload = null;
     this.visible = true;
     this.rows = [];
     this.noteAlerts = [];
@@ -176,9 +178,11 @@ export class PositionLevels {
     if (listingKey(this.item) === listingKey(item) && this.item?.currency === item?.currency) return;
     this.controller?.abort();
     this.item = item;
+    this.lastPayload = null;
     this.rows = [];
     this.noteAlerts = [];
     this.bidAsk = null;
+    this.onPositionUpdate?.(null, item);
     this.updateChart();
     byId('levels-summary').replaceChildren();
     byId('fx-status').textContent = '';
@@ -220,11 +224,13 @@ export class PositionLevels {
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const payload = await response.json();
       if (controller.signal.aborted) return;
+      this.lastPayload = payload;
       this.rows = levelRows(payload, item.currency);
       this.noteAlerts = noteAlertLevels(payload.note_alert_levels);
       this.bidAsk = bidAskOverlay(payload.quote, item.currency);
       this.render(payload, item);
       this.onQuoteUpdate?.(payload.quote, item);
+      this.onPositionUpdate?.(payload, item);
     } catch {
       if (controller.signal.aborted) return;
       this.rows = [];

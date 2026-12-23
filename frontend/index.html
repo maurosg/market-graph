@@ -30,6 +30,9 @@
       <button id="config-toggle" class="icon-toggle" type="button" aria-label="Configurazione grafico" title="Configurazione grafico">
         <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       </button>
+      <button id="calculator-toggle" class="icon-toggle" type="button" aria-label="Calcolatrice posizione" title="Calcolatrice posizione" aria-expanded="false" aria-controls="calculator-panel" disabled>
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><rect x="8" y="6" width="8" height="3" rx="0.5"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>
+      </button>
       <button id="journal-toggle" class="icon-toggle" type="button" aria-label="Diario titoli" title="Diario titoli" aria-expanded="false" aria-controls="journal-panel" disabled>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
       </button>
@@ -189,6 +192,56 @@
       </aside>
     </div>
   </main>
+  <section id="calculator-panel" class="calculator-panel" role="dialog" aria-labelledby="calculator-title" hidden>
+    <header id="calculator-header" class="calculator-header">
+      <h2 id="calculator-title">Calcolatrice</h2>
+      <div class="calculator-header-actions">
+        <button id="calculator-reset" type="button" title="Ripristina posizione o svuota" aria-label="Ripristina o svuota calcolatrice">↺</button>
+        <button id="calculator-close" type="button" title="Chiudi calcolatrice" aria-label="Chiudi calcolatrice">✕</button>
+      </div>
+    </header>
+    <div class="calculator-body">
+      <div class="calculator-grid">
+        <span class="calc-col-head">Livello</span>
+        <span class="calc-col-head">Qtà</span>
+        <span class="calc-col-head">Prezzo</span>
+        <span class="calc-col-head calc-col-rr">RR</span>
+
+        <label class="calc-row-label" for="calc-entry-price">Acquisto</label>
+        <div class="calc-qty-cell">
+          <input id="calc-entry-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità acquisto">
+          <button id="calc-max-qty" class="calc-max-btn" type="button" disabled>Max</button>
+        </div>
+        <input id="calc-entry-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo acquisto">
+        <span class="calc-rr-placeholder"></span>
+
+        <label class="calc-row-label" for="calc-stop-price">Stop</label>
+        <span class="calc-metric" id="calc-stop-loss-pct" data-state="neutral">—</span>
+        <input id="calc-stop-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo stop loss">
+        <span class="calc-rr-placeholder"></span>
+
+        <label class="calc-row-label" for="calc-tp1-price">TP 1</label>
+        <input id="calc-tp1-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 1">
+        <input id="calc-tp1-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 1">
+        <span class="calc-metric" id="calc-tp1-rr" data-state="neutral">—</span>
+
+        <label class="calc-row-label" for="calc-tp2-price">TP 2</label>
+        <input id="calc-tp2-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 2">
+        <input id="calc-tp2-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 2">
+        <span class="calc-metric" id="calc-tp2-rr" data-state="neutral">—</span>
+
+        <label class="calc-row-label" for="calc-tp3-price">TP 3</label>
+        <input id="calc-tp3-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 3">
+        <input id="calc-tp3-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 3">
+        <span class="calc-metric" id="calc-tp3-rr" data-state="neutral">—</span>
+      </div>
+      <div class="calculator-summary">
+        <span>RR medio</span>
+        <strong class="calc-metric" id="calc-avg-rr" data-state="neutral">—</strong>
+      </div>
+      <p id="calc-note" class="calculator-note" role="status" hidden></p>
+    </div>
+  </section>
   <div id="journal-image-backdrop" class="journal-image-backdrop" role="dialog" aria-modal="true" aria-labelledby="journal-image-title" hidden>
     <section id="journal-image-dialog" class="journal-image-dialog">
       <header id="journal-image-header" class="journal-image-header">
