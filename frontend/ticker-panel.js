@@ -3,6 +3,14 @@ import { setupPanelWidth } from './panel-width.js';
 const local = ['localhost', '127.0.0.1'].includes(location.hostname);
 const origin = local ? `http://${location.hostname}:8094` : 'https://market-ticker.zsolver.it';
 
+/** Build the Market Ticker URL to open the new-ticker form prefilled with a symbol. */
+export function marketTickerNewUrl(symbol = '') {
+  const params = new URLSearchParams({ mode: 'new' });
+  const clean = String(symbol || '').trim().toUpperCase();
+  if (clean) params.set('ticker', clean);
+  return `${origin}/?${params}`;
+}
+
 /** Show the Market Ticker detail for the selected chart symbol. */
 export function setupTickerPanel(onHistoryUpdated) {
   const button = document.getElementById('ticker-info-toggle');

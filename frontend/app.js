@@ -12,7 +12,8 @@ import {
   matchesBrokerFilter,
 } from './watchlist.js';
 import { setupJournal } from './journal.js';
-import { setupTickerPanel } from './ticker-panel.js';
+import { marketTickerNewUrl, setupTickerPanel } from './ticker-panel.js';
+import { setupTickerSearch } from './ticker-search.js';
 
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
@@ -110,6 +111,16 @@ const journal = setupJournal(() => {
 });
 
 const tickerPanel = setupTickerPanel(refreshImportedHistory);
+const tickerSearch = setupTickerSearch({
+  input: byId('ticker-search'),
+  dropdown: byId('ticker-search-results'),
+  getTickers: () => tickers,
+  onSelect: item => selectListing(item),
+  onCreate: symbol => {
+    lastTickersLoadAt = 0;
+    window.open(marketTickerNewUrl(symbol), '_blank', 'noopener');
+  },
+});
 
 function remember() {
   try {
@@ -627,7 +638,9 @@ async function applyWatchlistFilters(preferredListing, requested = {
   }
 
   const preferred = selected === initialSelection ? preferredListing : listingKey(selected);
-  const next = visible.find(item => listingKey(item) === preferred) ?? visible[0];
+  const next = visible.find(item => listingKey(item) === preferred)
+    ?? (automatic && preferred ? tickers.find(item => listingKey(item) === preferred) : undefined)
+    ?? visible[0];
   if (!journal.canLeave(next?.ticker, next?.exchange, !automatic)) {
     displayWatchlistFilters(appliedFilters);
     showWatchlistState();
@@ -700,6 +713,7 @@ function syncTickersPayload(payload) {
   validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
   statusFilter.disabled = !tickers.length;
   lastTickersLoadAt = Date.now();
+  tickerSearch.refresh();
   return populated;
 }
 
@@ -745,15 +759,27 @@ async function loadTickers() {
   }
 }
 
-tickerList.addEventListener('click', event => {
-  const button = event.target.closest('button[data-listing]');
-  if (!button || listingKey(selected) === button.dataset.listing) return;
-  const item = tickers.find(row => listingKey(row) === button.dataset.listing);
-  if (!item || !journal.canLeave(item.ticker, item.exchange)) return;
+function selectListing(item) {
+  if (!item) return false;
+  if (listingKey(selected) === listingKey(item)) return true;
+  if (!journal.canLeave(item.ticker, item.exchange)) return false;
   tickerList.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
-  button.setAttribute('aria-pressed', 'true');
+  const visibleButton = [...tickerList.querySelectorAll('button[data-listing]')]
+    .find(button => button.dataset.listing === listingKey(item));
+  if (visibleButton) {
+    visibleButton.setAttribute('aria-pressed', 'true');
+    visibleButton.scrollIntoView({ block: 'nearest' });
+  }
   selected = item;
   selectSeries();
+  return true;
+}
+
+tickerList.addEventListener('click', event => {
+  const button = event.target.closest('button[data-listing]');
+  if (!button) return;
+  const item = tickers.find(row => listingKey(row) === button.dataset.listing);
+  selectListing(item);
 });
 for (const filter of [statusFilter, brokerFilter, alertFilter]) {
   filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
