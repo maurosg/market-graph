@@ -294,3 +294,12 @@ pannello. Al completamento Graph invalida la cache delle candele H/D/W e dei
 profili del ticker e ricarica il grafico se il ticker è ancora selezionato.
 Puoi cambiare ticker o chiudere il pannello durante l’elaborazione. Il frame
 rimane attivo nella stessa pagina per seguire il job.
+
+## Semplicità e reattività
+
+Misura zoom, trascinamento e movimento del cursore su serie lunghe. Raggruppa i
+ridisegni con requestAnimationFrame e verifica che una risposta tardiva non
+ripristini il titolo precedente.
+
+Consulta le [regole di sviluppo](AGENTS.md) e gli
+[obiettivi indicativi](https://github.com/maurosg/market-docs/blob/main/README.md#performance-targets).
