@@ -399,10 +399,16 @@ export class CandleChart {
   levelSpan(level) {
     if (!level.startDate) return { start: 0, end: this.plotWidth, originX: null };
     const time = candleTime(level.startDate);
-    if (!Number.isFinite(time)) return null;
+    if (!Number.isFinite(time) || !this.bars.length) return null;
     const first = lowerBound(this.bars, time);
     const last = this.bars.length - 1;
-    if (first > last) return null;
+    if (first > last) {
+      const rawStart = this.xAt(last) + this.spacing / 2;
+      const start = Math.max(0, rawStart);
+      const end = this.plotWidth;
+      const originX = rawStart >= 0 && rawStart <= this.plotWidth ? rawStart : null;
+      return start < end ? { start, end, originX } : null;
+    }
     const rawStart = this.xAt(first) - this.spacing / 2;
     const start = Math.max(0, rawStart);
     const end = Math.min(this.plotWidth, this.xAt(last) + this.spacing / 2);
@@ -1151,14 +1157,12 @@ export class CandleChart {
 
     const placedAlerts = [];
     for (const item of alertItems) {
-      const preferredY = item.level.kind === 'alert_breakout'
-        ? item.y - LINE_OFFSET - HALF
-        : item.y + LINE_OFFSET + HALF;
-      const labelY = clamp(preferredY, HALF, plotHeight - HALF);
+      const labelY = clamp(item.y, HALF, plotHeight - HALF);
       const top = labelY - HALF;
       const bottom = labelY + HALF;
-      let labelX = item.span.originX !== null
-        ? item.span.originX + DIAMOND_RADIUS + 4
+      const anchorLeft = item.span.originX !== null;
+      let labelX = anchorLeft
+        ? item.span.originX - DIAMOND_RADIUS - 4 - item.width
         : item.span.start + 5;
       const blockers = [...placedLeft, ...placedAlerts];
       let shifted = true;
@@ -1167,8 +1171,16 @@ export class CandleChart {
         for (const other of blockers) {
           if (top < other.bottom && bottom > other.top
               && labelX < other.right && labelX + item.width > other.left) {
-            labelX = other.right + 4;
-            shifted = true;
+            if (anchorLeft) {
+              const candidate = other.left - item.width - 4;
+              if (candidate >= 5 && candidate < labelX) {
+                labelX = candidate;
+                shifted = true;
+              }
+            } else {
+              labelX = other.right + 4;
+              shifted = true;
+            }
           }
         }
       }

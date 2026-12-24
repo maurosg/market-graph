@@ -823,15 +823,15 @@ test('computeLevelLabels packs left labels with zero vertical gap, anchors Ask/B
   assert.ok(ask.labelX > 600);
   assert.ok(bid.labelX > 600);
 
-  // Breakout sits 2px above its line and shifts right when overlapping a left label
+  // Breakout sits centered on its line; when originX is null (scrolled off left), shifts right past left labels
   const breakout = byLabel.get('Breakout');
-  assert.equal(breakout.bottom, 109 - 2);
+  assert.equal(breakout.labelY, 109);
   assert.ok(breakout.left >= tp3.right + 4);
 
-  // Pullback sits 2px below its line and starts right after the diamond marker
+  // Pullback sits centered on its line and ends 8px to the left of the diamond marker
   const pullback = byLabel.get('Pullback');
-  assert.equal(pullback.top, 200 + 2);
-  assert.equal(pullback.left, 300 + 8);
+  assert.equal(pullback.labelY, 200);
+  assert.equal(pullback.right, 300 - 8);
 });
 
 test('weeklyBusinessDate maps any weekday to its ISO week Friday and updates weekly provisional bar', () => {
@@ -876,7 +876,12 @@ test('note alerts start on the next candle, follow the last candle and keep inde
       originX: startX,
     });
   }
-  assert.equal(chart.levelSpan({ ...levels[0], startDate: '2026-12-10' }), null);
+  const futureStartX = chart.xAt(2) + chart.spacing / 2;
+  assert.deepEqual(chart.levelSpan({ ...levels[0], startDate: '2026-12-10' }), {
+    start: futureStartX,
+    end: chart.plotWidth,
+    originX: futureStartX,
+  });
   chart.bars.push({ time: start + 5 * day });
   chart.right = chart.latestRight();
   assert.equal(chart.levelSpan(levels[0]).end, chart.xAt(3) + chart.spacing / 2);
