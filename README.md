@@ -19,6 +19,16 @@ Apri `http://127.0.0.1:18140`. La modalità locale è pensata per l’ascolto su
 
 Verifica zoom, trascinamento e continuità della vista con `node --test tests/chart.test.mjs`.
 
+Per confrontare le prestazioni, esegui `node tests/chart_performance.mjs` con
+Playwright Core e Chromium disponibili. Puoi indicare il modulo e il browser
+tramite `MARKET_PLAYWRIGHT_MODULE` e `MARKET_CHROMIUM_EXECUTABLE`. Per misurare
+una versione precedente, passa come argomento la sua cartella `frontend`.
+Il benchmark usa 50.000 candele sintetiche e conta i ridisegni e i punti dei
+profili, sia in movimento sia a fine corsa. Riporta anche il tempo di rendering
+e gli intervalli tra frame. Confronta le misure sullo stesso dispositivo.
+`MARKET_GRAPH_CPU_RATE` imposta un rallentamento CPU opzionale in Chromium.
+
+
 ## Produzione
 
 L’host previsto è `market-graph.zsolver.it`, con backend su `127.0.0.1:18140`. Registra DNS e applicazione Cloudflare Access, quindi imposta hostname del team e audience in un file `.env` dal modello `production/production.env.example`.

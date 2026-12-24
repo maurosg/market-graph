@@ -106,6 +106,45 @@ function lowerBound(bars, time) {
   return lo;
 }
 
+const volumeExtents = new WeakMap();
+
+function volumeExtent(rows) {
+  let extent = volumeExtents.get(rows);
+  if (extent) return extent;
+  let previous = -Infinity;
+  let maxVolume = 0;
+  let ordered = true;
+  for (const [price, volume] of rows) {
+    if (!Number.isFinite(price) || price < previous) ordered = false;
+    previous = price;
+    if (Number.isFinite(volume)) maxVolume = Math.max(maxVolume, volume);
+  }
+  extent = { maxVolume, ordered };
+  volumeExtents.set(rows, extent);
+  return extent;
+}
+
+function visibleVolumeRows(rows, min, max) {
+  // Profile rows are replaced when data changes. For an unordered payload
+  // retain its original path rather than treating it as a sorted profile.
+  if (!volumeExtent(rows).ordered) return rows;
+  if (rows[0][0] > max || rows.at(-1)[0] < min) return [];
+  function firstAtOrAbove(price) {
+    let lo = 0;
+    let hi = rows.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (rows[mid][0] < price) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  // Keep the adjacent points so strokes and fills cross the Canvas clip edge.
+  const start = Math.max(0, firstAtOrAbove(min) - 1);
+  const end = Math.min(rows.length, firstAtOrAbove(max) + 1);
+  return start === 0 && end === rows.length ? rows : rows.slice(start, end);
+}
+
 function nearestIndex(bars, time, timeframe) {
   const lo = lowerBound(bars, time);
   if (timeframe === 'W' && lo < bars.length && bars[lo].time - time < 7 * 86400000) return lo;
@@ -627,12 +666,15 @@ export class CandleChart {
     const vertical = x >= this.plotWidth;
     const delta = vertical ? event.deltaY : (event.deltaY || event.deltaX);
     if (!delta) return;
+    if (!vertical && !this.wheels.length &&
+        (delta > 0 ? this.spacing === MIN_SPACING : this.spacing === MAX_SPACING)) return;
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? this.plotHeight : 1;
     this.wheels.push({ vertical, x, y, delta: clamp(delta * unit, -220, 220) });
-    this.schedule(true);
+    this.schedule();
   }
 
   applyWheels() {
+    const { spacing, right, manualRange } = this;
     for (const { vertical, x, y, delta } of this.wheels) {
       if (vertical) {
         if (!this.range) continue;
@@ -640,18 +682,21 @@ export class CandleChart {
         const fraction = clamp(1 - y / this.plotHeight, 0, 1);
         const price = min + (max - min) * fraction;
         const span = (max - min) * Math.exp(delta * 0.0022);
-        if (span > Math.max(Math.abs(price) * 1e-10, 1e-12) && span < Math.max(1, Math.abs(price)) * 1e8) {
+        if (span !== max - min && span > Math.max(Math.abs(price) * 1e-10, 1e-12) && span < Math.max(1, Math.abs(price)) * 1e8) {
           this.manualRange = { min: price - span * fraction, max: price + span * (1 - fraction) };
-          this.onAutoScaleChange?.(false);
         }
       } else {
+        const nextSpacing = clamp(this.spacing * Math.exp(-delta * 0.0022), MIN_SPACING, MAX_SPACING);
+        if (nextSpacing === this.spacing) continue;
         const index = this.indexAt(x);
-        this.spacing = clamp(this.spacing * Math.exp(-delta * 0.0022), MIN_SPACING, MAX_SPACING);
+        this.spacing = nextSpacing;
         this.right = index + (this.plotWidth - x) / this.spacing;
         this.clampRight();
       }
     }
     this.wheels.length = 0;
+    if (!manualRange && this.manualRange) this.onAutoScaleChange?.(false);
+    return this.spacing !== spacing || this.right !== right || this.manualRange !== manualRange;
   }
 
   pocHandles() {
@@ -758,10 +803,14 @@ export class CandleChart {
         return;
       }
       if (this.drag.resize) {
-        this.drag.resize.time = this.pocResizeTime(this.drag, point.x);
-        this.schedule();
+        const time = this.pocResizeTime(this.drag, point.x);
+        if (time !== this.drag.resize.time) {
+          this.drag.resize.time = time;
+          this.schedule();
+        }
         return;
       }
+      const previousHover = this.hover;
       if (!this.drag.moved) {
         if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
         this.drag.moved = true;
@@ -769,10 +818,12 @@ export class CandleChart {
         this.container.style.cursor = 'grabbing';
         this.hover = null;
       }
+      const previousRight = this.right;
+      const previousRange = this.manualRange;
       this.right += (this.drag.x - point.x) / this.spacing;
       this.drag.x = point.x;
       this.clampRight();
-      if (this.manualRange && this.plotHeight > 0 && Number.isFinite(this.drag.y)) {
+      if (this.manualRange && this.plotHeight > 0 && Number.isFinite(this.drag.y) && point.y !== this.drag.y) {
         const span = this.manualRange.max - this.manualRange.min;
         const deltaPrice = ((point.y - this.drag.y) / this.plotHeight) * span;
         this.manualRange = {
@@ -781,7 +832,8 @@ export class CandleChart {
         };
       }
       this.drag.y = point.y;
-      this.schedule(true);
+      if (this.right !== previousRight || this.manualRange !== previousRange) this.schedule(true);
+      else if (previousHover && !this.hover) this.schedule();
       return;
     }
     const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
@@ -846,9 +898,9 @@ export class CandleChart {
   render() {
     this.frame = 0;
     if (!this.plotWidth || !this.plotHeight) return;
-    if (this.dirty) {
+    const viewportChanged = this.wheels.length > 0 && this.applyWheels();
+    if (this.dirty || viewportChanged) {
       this.dirty = false;
-      this.applyWheels();
       this.clampRight();
       this.drawPlot();
       this.drawPocSettings();
@@ -1260,7 +1312,7 @@ export class CandleChart {
     }
     const originX = this.xAt(anchor);
     if (originX < 0 || originX >= plotWidth) return null;
-    const maxVolume = rows.reduce((max, [, amount]) => Number.isFinite(amount) ? Math.max(max, amount) : max, 0);
+    const { maxVolume } = volumeExtent(rows);
     if (maxVolume <= 0) return null;
     const width = Math.min(plotWidth * 0.18, Math.max(0.5, end - start) * this.spacing);
     return { rows, originX, direction: fromEnd ? -1 : 1, width, maxVolume, opacity };
@@ -1273,9 +1325,12 @@ export class CandleChart {
     if (!custom.length && (!profile || (!opts.poc_all && !opts.poc_high))) return;
     const allRows = opts.poc_all && Array.isArray(profile?.volume_profile) ? profile.volume_profile : [];
     const highRows = opts.poc_high && Array.isArray(profile?.volume_high_profile) ? profile.volume_high_profile : [];
-    const peak = rows => rows.reduce((max, [, vol]) => Number.isFinite(vol) ? Math.max(max, vol) : max, 0);
-    const maxVolume = Math.max(peak(allRows), peak(highRows));
-    const { ctx, plotWidth, plotHeight } = this;
+    const maxVolume = Math.max(
+      allRows.length ? volumeExtent(allRows).maxVolume : 0,
+      highRows.length ? volumeExtent(highRows).maxVolume : 0,
+    );
+    const { ctx, plotWidth, plotHeight, range } = this;
+    const priceMargin = (range.max - range.min) * 2 / plotHeight;
     const styles = this.resolvedLineStyles();
     const pocStyle = styles.poc_all;
     const pochStyle = styles.poc_high;
@@ -1284,6 +1339,8 @@ export class CandleChart {
 
     const drawArea = (rows, originX, direction, width, color, maxVolume, alpha, outline = true) => {
       if (!rows.length || maxVolume <= 0 || (!outline && alpha === 0)) return;
+      rows = visibleVolumeRows(rows, range.min - priceMargin, range.max + priceMargin);
+      if (!rows.length) return;
       if (alpha > 0) {
         ctx.fillStyle = hexToRgba(color, alpha);
         if (!outline && rows.length === 1) {

@@ -1031,3 +1031,74 @@ test('arc tool uses 3 clicks with horizontal endpoints, keeps them horizontal on
   assert.equal(tools.drag.draft.points[0].price, tools.drag.draft.points[1].price);
   assert.notEqual(tools.drag.draft.points[0].price, arcItem.points[0].price);
 });
+
+
+test('time wheel at the zoom bounds does not schedule a plot redraw', () => {
+  const chart = atLatest();
+  chart.point = event => event;
+  chart.schedule = () => assert.fail('A saturated wheel event scheduled a frame');
+  for (const [spacing, deltaY] of [[1.6, 90], [48, -90]]) {
+    chart.spacing = spacing;
+    let consumed = false;
+    chart.wheel({ x: 400, y: 120, deltaY, preventDefault() { consumed = true; } });
+    assert.equal(consumed, true);
+    assert.deepEqual(chart.wheels, []);
+  }
+});
+
+test('panning at the history bound skips the plot unless manual price scale moves', () => {
+  const chart = atLatest();
+  chart.point = event => event;
+  chart.right = -10;
+  chart.clampRight();
+  const bound = chart.right;
+  chart.drag = { id: 1, x: 200, y: 100, moved: true };
+  const draws = [];
+  chart.schedule = (dirty) => draws.push(dirty);
+  chart.pointerMove({ x: 250, y: 170, pointerId: 1, isPrimary: true });
+  assert.equal(chart.right, bound);
+  assert.deepEqual(draws, []);
+  chart.manualRange = { ...chart.range };
+  chart.pointerMove({ x: 260, y: 195, pointerId: 1, isPrimary: true });
+  assert.equal(chart.right, bound);
+  assert.deepEqual(draws, [true]);
+  assert.equal(chart.manualRange.min, 10);
+});
+
+test('profile rendering keeps adjacent price bins and normalizes against the full peak', () => {
+  const chart = atLatest();
+  chart.customPocs = [];
+  chart.pocOptions = { poc_all: true };
+  chart.range = { min: 50, max: 80 };
+  const rows = [[0, 1000], [20, 200], [40, 100], [55, 500], [65, 750], [75, 500], [90, 100], [120, 50]];
+  chart.volumeProfile = { volume_profile: rows };
+  let path;
+  let outline;
+  chart.ctx = {
+    beginPath() { path = []; },
+    moveTo(x, y) { path.push([x, y]); },
+    lineTo(x, y) { path.push([x, y]); },
+    closePath() {},
+    fill() {},
+    stroke() { outline = path; },
+  };
+  const width = chart.plotWidth * .18;
+  const geometry = (visible) => visible.map(([price, volume]) => [(volume / 1000) * width, chart.yAt(price)]);
+  chart.drawVolumeProfiles();
+  assert.deepEqual(outline, geometry(rows.slice(2, 7)));
+
+  chart.range = { min: 57, max: 60 };
+  chart.drawVolumeProfiles();
+  assert.deepEqual(outline, geometry(rows.slice(3, 5)));
+
+  chart.range = { min: 140, max: 150 };
+  outline = undefined;
+  chart.drawVolumeProfiles();
+  assert.equal(outline, undefined);
+
+  chart.range = { min: 50, max: 80 };
+  const unordered = rows.slice().reverse();
+  chart.volumeProfile = { volume_profile: unordered };
+  chart.drawVolumeProfiles();
+  assert.deepEqual(outline, geometry(unordered));
+});
