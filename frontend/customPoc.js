@@ -626,7 +626,7 @@ export class CustomPocs {
   }
 
   deleteDrawing(drawing) {
-    if (!drawing || this.saving || !window.confirm('Eliminare questo oggetto dal grafico?')) return;
+    if (!drawing || this.saving) return;
     return this.persist({ remove_drawing: drawing.id });
   }
 

@@ -278,7 +278,7 @@ export class DrawingTools {
     const next = this.chart.drawingPoint({
       x: anchor.x + deltaX,
       y: anchor.y + deltaY,
-    });
+    }, { allowFuture: item.type !== 'regression' });
     const points = [...item.points];
     if (item.type === 'arc') {
       if (xIndex === 2) {
@@ -332,7 +332,7 @@ export class DrawingTools {
     if (!this.enabled()) return;
     if (this.mode) {
       const { type, points, onInsert, onStep } = this.mode;
-      const clicked = this.chart.drawingPoint(point);
+      const clicked = this.chart.drawingPoint(point, { allowFuture: type !== 'regression' });
       if (type === 'arc') {
         if (points.length === 0) {
           points.push(clicked);
@@ -657,7 +657,7 @@ export class DrawingTools {
     ctx.rect(0, 0, chart.plotWidth, chart.plotHeight);
     ctx.clip();
     if (this.mode?.points.length && hover) {
-      const hoverPoint = chart.drawingPoint(hover);
+      const hoverPoint = chart.drawingPoint(hover, { allowFuture: this.mode.type !== 'regression' });
       let previewPoints;
       if (this.mode.type === 'arc') {
         if (this.mode.points.length === 1) {

@@ -1107,3 +1107,44 @@ test('profile rendering keeps adjacent price bins and normalizes against the ful
   chart.drawVolumeProfiles();
   assert.deepEqual(outline, geometry(unordered));
 });
+
+test('drawing points extend into the future for lines and arcs while regression stays on real bars', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.right = bars.length - 1 + 20;
+  const futureX = chart.xAt(bars.length - 1 + 8);
+  const futurePt = chart.drawingPoint({ x: futureX, y: 200 });
+  assert.equal(futurePt.time, bars.at(-1).time + 8 * 86_400_000);
+  assert.equal(chart.drawingX(futurePt.time), futureX);
+
+  const clampedPt = chart.drawingPoint({ x: futureX, y: 200 }, { allowFuture: false });
+  assert.equal(clampedPt.time, bars.at(-1).time);
+
+  // Monthly timeframe projects exact calendar month-ends without skipping February.
+  const monthly = atLatest();
+  monthly.timeframe = 'M';
+  monthly.bars = [
+    { time: Date.UTC(2026, 11, 31), open: 10, high: 12, low: 9, close: 11 },
+  ];
+  monthly.right = 5;
+  const febX = monthly.xAt(2);
+  const febPt = monthly.drawingPoint({ x: febX, y: 200 });
+  assert.equal(febPt.time, Date.UTC(2027, 1, 28));
+  assert.equal(monthly.drawingX(febPt.time), febX);
+
+  // Arc placement and regression placement respect allowFuture.
+  const tools = new DrawingTools(chart, { enabled: () => true });
+  let inserted;
+  tools.insert('arc', {}, pts => { inserted = pts; });
+  tools.click({ x: chart.xAt(595), y: 250 });
+  tools.click({ x: futureX, y: 250 });
+  tools.click({ x: chart.xAt(600), y: 150 });
+  assert.equal(inserted[0].time, bars[595].time);
+  assert.equal(inserted[1].time, bars.at(-1).time + 8 * 86_400_000);
+
+  let regInserted;
+  tools.insert('regression', {}, pts => { regInserted = pts; });
+  tools.click({ x: chart.xAt(590), y: 250 });
+  tools.click({ x: futureX, y: 250 });
+  assert.equal(regInserted[1].time, bars.at(-1).time);
+});

@@ -581,10 +581,28 @@ export class CandleChart {
   indexAt(x) { return this.right + (x - this.plotWidth) / this.spacing; }
   xAt(index) { return this.plotWidth + (index - this.right) * this.spacing; }
   barAt(x) { return clamp(Math.round(this.indexAt(x)), 0, this.bars.length - 1); }
-  drawingPoint({ x, y }) {
+  drawingPeriodMs() {
+    return (this.timeframe === 'H' ? 1 : this.timeframe === '4H' ? 4 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
+  }
+
+  drawingPoint({ x, y }, { allowFuture = true } = {}) {
     const { min, max } = this.range;
+    const rawIndex = Math.round(this.indexAt(clamp(x, 0, this.plotWidth)));
+    let time;
+    if (allowFuture && rawIndex > this.bars.length - 1) {
+      const steps = rawIndex - (this.bars.length - 1);
+      const last = this.bars.at(-1).time;
+      if (this.timeframe === 'M') {
+        const lastDate = new Date(last);
+        time = Date.UTC(lastDate.getUTCFullYear(), lastDate.getUTCMonth() + steps + 1, 0);
+      } else {
+        time = last + steps * this.drawingPeriodMs();
+      }
+    } else {
+      time = this.bars[clamp(rawIndex, 0, this.bars.length - 1)].time;
+    }
     return {
-      time: this.bars[this.barAt(clamp(x, 0, this.plotWidth))].time,
+      time,
       price: Number(formatDrawingPrice(max - clamp(y, 0, this.plotHeight) / this.plotHeight * (max - min))),
     };
   }
@@ -602,9 +620,18 @@ export class CandleChart {
     }
     const first = this.bars[0].time;
     const last = this.bars.at(-1).time;
-    const period = (this.timeframe === 'H' ? 1 : this.timeframe === '4H' ? 4 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
+    const period = this.drawingPeriodMs();
     if (time < first) return this.xAt((time - first) / period);
-    if (time > last) return this.xAt(this.bars.length - 1 + (time - last) / period);
+    if (time > last) {
+      if (this.timeframe === 'M') {
+        const lastDate = new Date(last);
+        const targetDate = new Date(time);
+        const months = (targetDate.getUTCFullYear() - lastDate.getUTCFullYear()) * 12
+          + (targetDate.getUTCMonth() - lastDate.getUTCMonth());
+        return this.xAt(this.bars.length - 1 + months);
+      }
+      return this.xAt(this.bars.length - 1 + (time - last) / period);
+    }
     return this.xAt(nearestIndex(this.bars, time, this.timeframe));
   }
   latestRight() { return this.bars.length - 1 + RIGHT_MARGIN / this.spacing; }
