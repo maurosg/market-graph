@@ -1,4 +1,4 @@
-import { listingKey, seriesKey } from './listing.js';
+import { findRequestedListing, listingKey, parseListingFromUrl, seriesKey } from './listing.js';
 import { CandleChart, candleTime } from './chart.js';
 import { CustomPocs } from './customPoc.js';
 import { PositionLevels } from './levels.js';
@@ -612,7 +612,7 @@ function showWatchlistState() {
 
 async function applyWatchlistFilters(preferredListing, requested = {
   status: statusFilter.value, broker: brokerFilter.value, alert: alertFilter.value,
-}, automatic = false) {
+}, automatic = false, allowHiddenPreferred = automatic) {
   if (automatic && (filterRequest || failedFilter)) return;
   filterRequest?.abort();
   filterRequest = null;
@@ -645,7 +645,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
 
   const preferred = selected === initialSelection ? preferredListing : listingKey(selected);
   const next = visible.find(item => listingKey(item) === preferred)
-    ?? (automatic && preferred ? tickers.find(item => listingKey(item) === preferred) : undefined)
+    ?? (allowHiddenPreferred && preferred ? tickers.find(item => listingKey(item) === preferred) : undefined)
     ?? visible[0];
   if (!journal.canLeave(next?.ticker, next?.exchange, !automatic)) {
     displayWatchlistFilters(appliedFilters);
@@ -757,7 +757,13 @@ async function loadTickers() {
     appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
     const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);
     const previous = saved.exchange ? saved : legacyMatches.length === 1 ? legacyMatches[0] : undefined;
-    await applyWatchlistFilters(listingKey(selected ?? previous), { ...appliedFilters, alert: saved.alert });
+    const requested = findRequestedListing(tickers, parseListingFromUrl(window.location.search, window.location.hash));
+    await applyWatchlistFilters(
+      listingKey(requested ?? selected ?? previous),
+      { ...appliedFilters, alert: saved.alert },
+      false,
+      Boolean(requested),
+    );
     tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest' });
   } catch {
     showMessage('ticker', 'Impossibile caricare i ticker.', true);
@@ -781,6 +787,23 @@ function selectListing(item) {
   return true;
 }
 
+function selectListingFromHash() {
+  const requested = parseListingFromUrl('', window.location.hash);
+  if (!requested) return;
+  const item = findRequestedListing(tickers, requested);
+  if (item) {
+    selectListing(item);
+    return;
+  }
+  if (tickers.length) {
+    void refreshTickers(true).then(() => {
+      const refreshed = findRequestedListing(tickers, requested);
+      if (refreshed) selectListing(refreshed);
+    });
+  }
+}
+
+window.addEventListener('hashchange', selectListingFromHash);
 tickerList.addEventListener('click', event => {
   const button = event.target.closest('button[data-listing]');
   if (!button) return;
