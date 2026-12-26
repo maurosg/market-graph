@@ -5,6 +5,8 @@ export function setupPreferences(chart) {
   const names = document.getElementById('show-ticker-names');
   const summary = document.getElementById('toggle-summary');
   const panel = document.getElementById('levels-panel');
+  const watchlistToggle = document.getElementById('watchlist-toggle');
+  const watchlistPanel = document.getElementById('watchlist-panel');
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   try { names.checked = localStorage.getItem('market-graph.show-names') !== 'false'; } catch {}
   const applyTheme = () => {
@@ -35,6 +37,19 @@ export function setupPreferences(chart) {
     store('market-graph.show-summary', String(!panel.hidden));
     applySummary();
   });
+  if (watchlistToggle && watchlistPanel) {
+    const applyWatchlist = () => {
+      const label = watchlistPanel.hidden ? 'Mostra elenco ticker' : 'Nascondi elenco ticker';
+      watchlistToggle.setAttribute('aria-label', label);
+      watchlistToggle.setAttribute('aria-expanded', String(!watchlistPanel.hidden));
+      watchlistToggle.title = label;
+    };
+    watchlistToggle.addEventListener('click', () => {
+      watchlistPanel.hidden = !watchlistPanel.hidden;
+      applyWatchlist();
+    });
+    applyWatchlist();
+  }
   applySummary();
   applyNames();
   applyTheme();

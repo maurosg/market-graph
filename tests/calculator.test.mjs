@@ -4,8 +4,11 @@ import test from 'node:test';
 import {
   buildCalculatorChartLevels,
   computeCalculatorMetrics,
+  computePriceDeltaPct,
+  deserializeCalculatorPlan,
   extractPositionPlan,
   roundPriceForTick,
+  serializeCalculatorPlan,
 } from '../frontend/calculator.js';
 
 const SETTINGS = {
@@ -100,4 +103,47 @@ test('roundPriceForTick snaps dragged prices to tick_size or 2 decimals', () => 
   assert.equal(roundPriceForTick(123.456, 0.01), 123.46);
   assert.equal(roundPriceForTick(12.347, 0.005), 12.345);
   assert.equal(roundPriceForTick(99.994, null), 99.99);
+});
+
+test('extractPositionPlan falls back to quote current_price when no open position exists', () => {
+  const fromLive = extractPositionPlan({ position: null, quote: { current_price: 42.75, price_source: 'live' } }, 'USD');
+  assert.equal(fromLive.entryPrice, 42.75);
+  assert.equal(fromLive.entryQty, null);
+  assert.equal(fromLive.stopPrice, null);
+
+  const fromClose = extractPositionPlan({ position: null, quote: { current_price: 18.5, price_source: 'daily_close' } }, 'EUR');
+  assert.equal(fromClose.entryPrice, 18.5);
+});
+
+test('computePriceDeltaPct and calculator metrics expose SL and TP percentage changes vs entry', () => {
+  assert.equal(computePriceDeltaPct(92, 100), -8);
+  assert.equal(computePriceDeltaPct(115, 100), 15);
+  assert.equal(computePriceDeltaPct(null, 100), null);
+  assert.equal(computePriceDeltaPct(100, null), null);
+
+  const metrics = computeCalculatorMetrics(
+    { entryPrice: 100, entryQty: 50, stopPrice: 92, tps: [{ price: 112, qty: 20 }, { price: 125, qty: 30 }, {}] },
+    SETTINGS,
+    'USD',
+  );
+  assert.equal(metrics.stopDeltaPct, -8);
+  assert.deepEqual(metrics.targetDeltaPcts, [12, 25, null]);
+});
+
+test('serializeCalculatorPlan and deserializeCalculatorPlan round-trip server chart_config payload', () => {
+  const plan = {
+    entryPrice: 100.5,
+    entryQty: 40,
+    stopPrice: 94.2,
+    tps: [{ price: 115, qty: 20 }, { price: 125, qty: 20 }, { price: null, qty: null }],
+  };
+  const wire = serializeCalculatorPlan(plan);
+  assert.deepEqual(wire, {
+    entry_price: 100.5,
+    entry_qty: 40,
+    stop_price: 94.2,
+    tps: [{ price: 115, qty: 20 }, { price: 125, qty: 20 }, { price: null, qty: null }],
+  });
+  assert.deepEqual(deserializeCalculatorPlan(wire), plan);
+  assert.equal(deserializeCalculatorPlan(serializeCalculatorPlan({ tps: [] })), null);
 });

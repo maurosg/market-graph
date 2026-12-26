@@ -102,6 +102,7 @@ const customPocs = new CustomPocs(chart, saveChartPatch, () => loadChartConfig(s
 
 const calculator = setupCalculator(chart, {
   onStopSaved: () => positionLevels.load(),
+  onSavePlan: patch => saveChartPatch(patch),
 });
 const positionLevels = new PositionLevels(chart, {
   onQuoteUpdate: handleQuoteUpdate,
@@ -398,6 +399,7 @@ function applyChartConfig(remote) {
   };
   syncPocButtons();
   customPocs.setConfig(chartConfig.drawings);
+  calculator.setSavedPlan(chartConfig.options.calculator ?? null, selected);
   chart.setVolumeProfile(undefined, chartConfig.options);
 }
 

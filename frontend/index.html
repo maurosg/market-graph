@@ -33,6 +33,9 @@
       <button id="calculator-toggle" class="icon-toggle" type="button" aria-label="Calcolatrice posizione" title="Calcolatrice posizione" aria-expanded="false" aria-controls="calculator-panel" disabled>
         <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="4" y="2" width="16" height="20" rx="2"/><rect x="8" y="6" width="8" height="3" rx="0.5"/><path d="M8 13h.01M12 13h.01M16 13h.01M8 17h.01M12 17h.01M16 17h.01"/></svg>
       </button>
+      <button id="watchlist-toggle" class="icon-toggle" type="button" aria-label="Nascondi elenco ticker" title="Nascondi elenco ticker" aria-expanded="true" aria-controls="watchlist-panel">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/><path d="M18 8h.01M18 12h.01M18 16h.01"/></svg>
+      </button>
       <button id="journal-toggle" class="icon-toggle" type="button" aria-label="Diario titoli" title="Diario titoli" aria-expanded="false" aria-controls="journal-panel" disabled>
         <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></svg>
       </button>
@@ -129,7 +132,7 @@
         <button id="retry-history" type="button" hidden>Riprova</button>
       </footer>
     </section>
-    <aside class="watchlist" aria-labelledby="watchlist-title">
+    <aside id="watchlist-panel" class="watchlist" aria-labelledby="watchlist-title">
       <header>
         <h2 id="watchlist-title">Ticker <span id="ticker-count"></span></h2>
         <label class="name-option"><input id="show-ticker-names" type="checkbox" checked> Mostra nome ticker</label>
@@ -196,6 +199,9 @@
     <header id="calculator-header" class="calculator-header">
       <h2 id="calculator-title">Calcolatrice</h2>
       <div class="calculator-header-actions">
+        <button id="calc-save-stop" type="button" disabled title="Salva simulazione calcolatrice" aria-label="Salva simulazione calcolatrice">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v6h7V4"/><path d="M8 20v-6h8v6"/></svg>
+        </button>
         <button id="calculator-reset" type="button" title="Ripristina posizione o svuota" aria-label="Ripristina o svuota calcolatrice">↺</button>
         <button id="calculator-close" type="button" title="Chiudi calcolatrice" aria-label="Chiudi calcolatrice">✕</button>
       </div>
@@ -205,34 +211,37 @@
         <span class="calc-col-head">Livello</span>
         <span class="calc-col-head">Qtà</span>
         <span class="calc-col-head">Prezzo</span>
+        <span class="calc-col-head calc-col-num">%</span>
         <span class="calc-col-head calc-col-rr">RR</span>
 
         <label class="calc-row-label" for="calc-entry-price">Acquisto</label>
-        <div class="calc-qty-cell">
-          <input id="calc-entry-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità acquisto">
-          <button id="calc-max-qty" class="calc-max-btn" type="button" disabled>Max</button>
-        </div>
+        <input id="calc-entry-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità acquisto">
         <input id="calc-entry-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo acquisto">
         <span class="calc-rr-placeholder"></span>
+        <button id="calc-max-qty" class="calc-max-btn" type="button" disabled>Max</button>
 
         <label class="calc-row-label" for="calc-stop-price">Stop</label>
-        <span class="calc-metric" id="calc-stop-loss-pct" data-state="neutral">—</span>
+        <span class="calc-rr-placeholder"></span>
         <input id="calc-stop-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo stop loss">
-        <button id="calc-save-stop" class="calc-save-stop-btn" type="button" disabled title="Disponibile solo per posizioni aperte in Market Position">Salva</button>
+        <span class="calc-delta" id="calc-stop-delta-pct" data-state="neutral">—</span>
+        <span class="calc-metric" id="calc-stop-loss-pct" data-state="neutral">—</span>
 
         <label class="calc-row-label" for="calc-tp1-price">TP 1</label>
         <input id="calc-tp1-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 1">
         <input id="calc-tp1-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 1">
+        <span class="calc-delta" id="calc-tp1-delta-pct" data-state="neutral">—</span>
         <span class="calc-metric" id="calc-tp1-rr" data-state="neutral">—</span>
 
         <label class="calc-row-label" for="calc-tp2-price">TP 2</label>
         <input id="calc-tp2-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 2">
         <input id="calc-tp2-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 2">
+        <span class="calc-delta" id="calc-tp2-delta-pct" data-state="neutral">—</span>
         <span class="calc-metric" id="calc-tp2-rr" data-state="neutral">—</span>
 
         <label class="calc-row-label" for="calc-tp3-price">TP 3</label>
         <input id="calc-tp3-qty" type="text" inputmode="numeric" placeholder="Qtà" aria-label="Quantità TP 3">
         <input id="calc-tp3-price" type="text" inputmode="decimal" placeholder="Prezzo" aria-label="Prezzo TP 3">
+        <span class="calc-delta" id="calc-tp3-delta-pct" data-state="neutral">—</span>
         <span class="calc-metric" id="calc-tp3-rr" data-state="neutral">—</span>
       </div>
       <div class="calculator-summary">

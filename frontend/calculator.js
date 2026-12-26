@@ -1,7 +1,46 @@
 import { listingKey } from './listing.js';
 
 const percentFormat = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const deltaPercentFormat = new Intl.NumberFormat('it-IT', {
+  minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero',
+});
 const rrFormat = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/** Compute percentage price change relative to entry price (1 decimal display). */
+export function computePriceDeltaPct(price, entryPrice) {
+  if (!positive(price) || !positive(entryPrice)) return null;
+  return ((price - entryPrice) / entryPrice) * 100;
+}
+
+/** Serialize calculator plan to the server chart_config.options.calculator schema. */
+export function serializeCalculatorPlan(plan) {
+  return {
+    entry_price: positive(plan?.entryPrice) ? plan.entryPrice : null,
+    entry_qty: parsePositiveInt(plan?.entryQty),
+    stop_price: positive(plan?.stopPrice) ? plan.stopPrice : null,
+    tps: [0, 1, 2].map(i => ({
+      price: positive(plan?.tps?.[i]?.price) ? plan.tps[i].price : null,
+      qty: parsePositiveInt(plan?.tps?.[i]?.qty),
+    })),
+  };
+}
+
+/** Deserialize server-saved chart_config.options.calculator into a calculator plan. */
+export function deserializeCalculatorPlan(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const plan = {
+    entryPrice: parsePositiveNumber(raw.entry_price),
+    entryQty: parsePositiveInt(raw.entry_qty),
+    stopPrice: parsePositiveNumber(raw.stop_price),
+    tps: [0, 1, 2].map(i => ({
+      price: parsePositiveNumber(raw.tps?.[i]?.price),
+      qty: parsePositiveInt(raw.tps?.[i]?.qty),
+    })),
+  };
+  const hasAny = plan.entryPrice !== null || plan.entryQty !== null || plan.stopPrice !== null
+    || plan.tps.some(tp => tp.price !== null || tp.qty !== null);
+  return hasAny ? plan : null;
+}
 
 const positive = value => typeof value === 'number' && Number.isFinite(value) && value > 0;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -35,10 +74,17 @@ function formatInputPrice(price, tickSize) {
   return String(Number(price.toFixed(decimals)));
 }
 
-/** Extract entry, stop and up to 3 active SELL LMT targets from a /api/levels payload. */
+/** Extract entry, stop and up to 3 active SELL LMT targets from a /api/levels payload.
+ *
+ * When no open position exists, falls back to the current live or previous-close quote
+ * as the default entry price.
+ */
 export function extractPositionPlan(payload, currency) {
+  const quotePrice = positive(Number(payload?.quote?.current_price))
+    ? Number(payload.quote.current_price)
+    : null;
   const empty = {
-    entryPrice: null,
+    entryPrice: quotePrice,
     entryQty: null,
     stopPrice: null,
     tps: [
@@ -50,7 +96,7 @@ export function extractPositionPlan(payload, currency) {
   const pos = payload?.position;
   if (!pos || (currency && pos.currency && pos.currency !== currency)) return empty;
 
-  const entryPrice = positive(Number(pos.average_cost)) ? Number(pos.average_cost) : null;
+  const entryPrice = positive(Number(pos.average_cost)) ? Number(pos.average_cost) : quotePrice;
   const entryQty = parsePositiveInt(pos.quantity);
   const stopPrice = positive(Number(pos.stop)) ? Number(pos.stop) : null;
 
@@ -120,6 +166,8 @@ export function computeCalculatorMetrics(plan, settings = {}, currency = '') {
   const rrMeetsTarget = weightedRr !== null && targetRiskReward !== null
     ? weightedRr >= targetRiskReward
     : null;
+  const stopDeltaPct = computePriceDeltaPct(stopPrice, entryPrice);
+  const targetDeltaPcts = [0, 1, 2].map(i => computePriceDeltaPct(tps[i]?.price, entryPrice));
 
   return {
     portfolio,
@@ -129,6 +177,8 @@ export function computeCalculatorMetrics(plan, settings = {}, currency = '') {
     recommendedQty,
     lossFraction,
     riskWithinLimit,
+    stopDeltaPct,
+    targetDeltaPcts,
     targetRrs,
     targetMeets,
     weightedRr,
@@ -179,7 +229,7 @@ export function buildCalculatorChartLevels(plan, metrics) {
 }
 
 /** Wire the compact movable position calculator popup with bidirectional chart lines. */
-export function setupCalculator(chart, { onStopSaved } = {}) {
+export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
   const byId = id => document.getElementById(id);
   const toggleBtn = byId('calculator-toggle');
   const panel = byId('calculator-panel');
@@ -190,6 +240,7 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
   const maxQtyBtn = byId('calc-max-qty');
   const saveStopBtn = byId('calc-save-stop');
   const stopLossPctEl = byId('calc-stop-loss-pct');
+  const stopDeltaPctEl = byId('calc-stop-delta-pct');
   const avgRrEl = byId('calc-avg-rr');
   const noteEl = byId('calc-note');
 
@@ -205,10 +256,12 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
     tp3Price: byId('calc-tp3-price'),
   };
   const tpRrEls = [byId('calc-tp1-rr'), byId('calc-tp2-rr'), byId('calc-tp3-rr')];
+  const tpDeltaEls = [byId('calc-tp1-delta-pct'), byId('calc-tp2-delta-pct'), byId('calc-tp3-delta-pct')];
 
   let open = false;
   let currentItem = null;
   let currentPayload = null;
+  let savedPlan = null;
   let dirty = false;
   let settings = null;
   let settingsLoading = false;
@@ -280,10 +333,27 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
     recalculate();
   }
 
+  function formatDeltaCell(element, pct) {
+    if (!element) return;
+    if (pct == null || !Number.isFinite(pct)) {
+      element.textContent = '—';
+      element.dataset.state = 'neutral';
+      return;
+    }
+    const clean = Math.abs(pct) < 0.05 ? 0 : pct;
+    element.textContent = `${deltaPercentFormat.format(clean)}%`;
+    element.dataset.state = clean > 0 ? 'ok' : clean < 0 ? 'bad' : 'neutral';
+  }
+
+  function plansEqual(a, b) {
+    return JSON.stringify(serializeCalculatorPlan(a)) === JSON.stringify(serializeCalculatorPlan(b));
+  }
+
   function recalculate() {
     const plan = readPlan();
     const metrics = computeCalculatorMetrics(plan, settings || {}, currentItem?.currency);
 
+    formatDeltaCell(stopDeltaPctEl, metrics.stopDeltaPct);
     if (metrics.lossFraction != null) {
       stopLossPctEl.textContent = `−${percentFormat.format(metrics.lossFraction * 100)}%`;
       stopLossPctEl.title = metrics.maxRiskFraction != null
@@ -296,6 +366,7 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
     setBadgeState(stopLossPctEl, metrics.riskWithinLimit);
 
     for (let i = 0; i < 3; i += 1) {
+      formatDeltaCell(tpDeltaEls[i], metrics.targetDeltaPcts[i]);
       const rr = metrics.targetRrs[i];
       tpRrEls[i].textContent = rr != null ? rrFormat.format(rr) : '—';
       setBadgeState(tpRrEls[i], metrics.targetMeets[i]);
@@ -321,16 +392,23 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
       ? currentPayload.position
       : null;
     const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
-    const hasStopChange = positive(plan.stopPrice) && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
-    saveStopBtn.disabled = savingStop || !activePos?.account || !activePos?.conid || !hasStopChange;
-    saveStopBtn.textContent = savingStop ? '…' : 'Salva';
-    saveStopBtn.title = !activePos?.account || !activePos?.conid
-      ? 'Disponibile solo per posizioni aperte in Market Position'
-      : !positive(plan.stopPrice)
-        ? 'Inserisci un prezzo di stop positivo per salvarlo in Market Position'
-        : !hasStopChange
-          ? 'Stop già allineato con Market Position'
-          : 'Salva o aggiorna lo stop loss in Market Position';
+    const hasStopChange = Boolean(activePos?.account && activePos?.conid)
+      && positive(plan.stopPrice)
+      && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    const hasAnyValue = plan.entryPrice !== null || plan.entryQty !== null || plan.stopPrice !== null
+      || plan.tps.some(tp => tp.price !== null || tp.qty !== null);
+    const hasPlanChange = hasAnyValue && (!savedPlan || !plansEqual(plan, savedPlan));
+    const canSave = Boolean(currentItem?.exchange) && (hasPlanChange || hasStopChange);
+    saveStopBtn.disabled = savingStop || !canSave;
+    saveStopBtn.classList.toggle('is-saving', savingStop);
+    saveStopBtn.setAttribute('aria-busy', String(savingStop));
+    saveStopBtn.title = savingStop
+      ? 'Salvataggio in corso…'
+      : hasStopChange
+        ? 'Salva simulazione per il ticker e aggiorna stop loss in Market Position'
+        : hasPlanChange
+          ? 'Salva valori calcolatrice per questo ticker'
+          : 'Valori calcolatrice già salvati';
 
     if (feedback) {
       noteEl.textContent = feedback.text;
@@ -361,7 +439,13 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
 
   function applyPosition(force = false) {
     if (!force && dirty) return;
-    const plan = extractPositionPlan(currentPayload, currentItem?.currency);
+    const basePlan = extractPositionPlan(currentPayload, currentItem?.currency);
+    const plan = savedPlan
+      ? {
+          ...savedPlan,
+          entryPrice: savedPlan.entryPrice ?? basePlan.entryPrice,
+        }
+      : basePlan;
     writePlan(plan);
     dirty = false;
     recalculate();
@@ -412,15 +496,27 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
 
   toggleBtn.addEventListener('click', () => setOpen(!open));
   closeBtn.addEventListener('click', () => setOpen(false));
-  resetBtn.addEventListener('click', () => {
-    const hasPos = Boolean(currentPayload?.position && currentPayload.position.currency === currentItem?.currency);
-    if (hasPos && dirty) {
-      applyPosition(true);
-    } else {
-      writePlan(extractPositionPlan(null));
-      dirty = true;
-      recalculate();
+  resetBtn.addEventListener('click', async () => {
+    const hadSaved = Boolean(savedPlan);
+    if (hadSaved && onSavePlan && currentItem?.exchange) {
+      try {
+        await onSavePlan({ clear_calculator: true });
+      } catch {
+        // Continue local reset even if clearing remote draft fails.
+      }
+      savedPlan = null;
     }
+    const basePlan = extractPositionPlan(currentPayload, currentItem?.currency);
+    const hasPos = Boolean(currentPayload?.position && currentPayload.position.currency === currentItem?.currency);
+    if (hadSaved || (hasPos && dirty)) {
+      writePlan(basePlan);
+      dirty = false;
+    } else {
+      writePlan({ ...extractPositionPlan(null), entryPrice: basePlan.entryPrice });
+      dirty = true;
+    }
+    feedback = null;
+    recalculate();
   });
   maxQtyBtn.addEventListener('click', () => {
     const metrics = computeCalculatorMetrics(readPlan(), settings || {}, currentItem?.currency);
@@ -432,33 +528,47 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
   });
 
   saveStopBtn.addEventListener('click', async () => {
+    const plan = readPlan();
     const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
       ? currentPayload.position
       : null;
-    const price = parsePositiveNumber(inputs.stopPrice.value);
-    if (savingStop || !activePos?.account || !activePos?.conid || !positive(price)) return;
+    const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
+    const shouldSaveStop = Boolean(activePos?.account && activePos?.conid)
+      && positive(plan.stopPrice)
+      && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    if (savingStop || !currentItem?.exchange) return;
     savingStop = true;
     feedback = null;
     recalculate();
     try {
-      const response = await fetch('/api/position-stop', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ account: activePos.account, conid: Number(activePos.conid), price }),
-      });
-      if (!response.ok) {
-        let detail = 'Salvataggio stop non riuscito.';
-        try {
-          const body = await response.json();
-          if (typeof body?.detail === 'string') detail = body.detail;
-        } catch {}
-        throw new Error(detail);
+      const serialized = serializeCalculatorPlan(plan);
+      if (onSavePlan) {
+        await onSavePlan({ calculator: serialized });
       }
-      activePos.stop = String(price);
-      feedback = { text: 'Stop loss salvato in Market Position.', state: 'ok' };
-      onStopSaved?.();
+      savedPlan = deserializeCalculatorPlan(serialized);
+      dirty = false;
+      if (shouldSaveStop) {
+        const response = await fetch('/api/position-stop', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ account: activePos.account, conid: Number(activePos.conid), price: plan.stopPrice }),
+        });
+        if (!response.ok) {
+          let detail = 'Salvataggio stop non riuscito.';
+          try {
+            const body = await response.json();
+            if (typeof body?.detail === 'string') detail = body.detail;
+          } catch {}
+          throw new Error(detail);
+        }
+        activePos.stop = String(plan.stopPrice);
+        feedback = { text: 'Valori salvati e stop aggiornato.', state: 'ok' };
+        onStopSaved?.();
+      } else {
+        feedback = { text: 'Valori calcolatrice salvati.', state: 'ok' };
+      }
     } catch (error) {
-      feedback = { text: error instanceof Error ? error.message : 'Salvataggio stop non riuscito.', state: 'bad' };
+      feedback = { text: error instanceof Error ? error.message : 'Salvataggio non riuscito.', state: 'bad' };
     } finally {
       savingStop = false;
       recalculate();
@@ -508,6 +618,7 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
       toggleBtn.disabled = !currentItem && !open;
       if (!changed) return;
       currentPayload = null;
+      savedPlan = null;
       dirty = false;
       feedback = null;
       updateHeading();
@@ -516,6 +627,11 @@ export function setupCalculator(chart, { onStopSaved } = {}) {
         return;
       }
       if (open) applyPosition(true);
+    },
+    setSavedPlan(raw, item) {
+      if (!item || listingKey(item) !== listingKey(currentItem)) return;
+      savedPlan = deserializeCalculatorPlan(raw);
+      if (open && !dirty) applyPosition(true);
     },
     updatePosition(payload, item) {
       if (!item || listingKey(item) !== listingKey(currentItem)) return;

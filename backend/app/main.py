@@ -1086,9 +1086,23 @@ class DrawingObject(LineStylePayload):
         return self
 
 
+class CalculatorTargetPayload(BaseModel):
+    price: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+    qty: Annotated[int | None, Field(gt=0)] = None
+
+
+class CalculatorPlanPayload(BaseModel):
+    entry_price: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+    entry_qty: Annotated[int | None, Field(gt=0)] = None
+    stop_price: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+    tps: Annotated[list[CalculatorTargetPayload], Field(max_length=3)] = Field(default_factory=list)
+
+
 class ChartConfigPatch(BaseModel):
     poc_all: bool | None = None
     poc_high: bool | None = None
+    calculator: CalculatorPlanPayload | None = None
+    clear_calculator: bool = False
     custom_poc: CustomPoc | None = None
     remove_custom_poc: PocId | None = None
     drawing: DrawingObject | None = None
@@ -1276,6 +1290,10 @@ async def patch_chart_config(
     if not symbol or not venue:
         raise HTTPException(422, "Indica ticker e borsa.")
     options = payload.model_dump(include={"poc_all", "poc_high"}, exclude_none=True)
+    if payload.clear_calculator:
+        options["calculator"] = None
+    elif payload.calculator is not None:
+        options["calculator"] = payload.calculator.model_dump()
     drawing = payload.custom_poc or payload.drawing
     target_type = drawing.type if drawing else "custom_poc" if payload.remove_custom_poc else None
     try:

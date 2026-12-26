@@ -86,6 +86,8 @@ def normalize_options(raw: dict[str, Any] | None) -> dict[str, Any]:
         merged.update(raw)
     merged["poc_all"] = bool(merged.get("poc_all", False))
     merged["poc_high"] = bool(merged.get("poc_high", False))
+    if "calculator" in merged and merged["calculator"] is None:
+        merged.pop("calculator", None)
     return merged
 
 
@@ -105,7 +107,10 @@ class ChartConfigStore:
         exchange: str = "",
     ) -> dict[str, Any]:
         def apply(record):
-            record["options"] = {**normalize_options(record["options"]), **options}
+            merged_options = {**normalize_options(record["options"]), **options}
+            if "calculator" in merged_options and merged_options["calculator"] is None:
+                merged_options.pop("calculator", None)
+            record["options"] = merged_options
             if drawing_id is not None:
                 drawings = list(record["drawings"])
                 index = next((
