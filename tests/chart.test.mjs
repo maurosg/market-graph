@@ -643,6 +643,44 @@ test('native POCC supports single-click placement, handle drag and selection/del
   assert.equal(deleted, false);
 });
 
+test('native POCC draws volume profile and horizontal line from start date toward the right', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.customPocs = [];
+  chart.colors = { overlay: '#fff' };
+  chart.range = { min: 0, max: 100 };
+  const moves = [];
+  const lines = [];
+  chart.ctx = {
+    save() {}, restore() {}, beginPath() {}, closePath() {}, fill() {}, stroke() {},
+    setLineDash() {}, fillRect() {}, fillText() {},
+    measureText() { return { width: 60 }; },
+    moveTo(x, y) { moves.push([x, y]); },
+    lineTo(x, y) { lines.push([x, y]); },
+  };
+  const startBar = chart.bars[chart.bars.length - 20];
+  const startDate = new Date(startBar.time).toISOString().slice(0, 10);
+  chart.setVolumeProfile({
+    volume_profile: [],
+    volume_high_profile: [],
+    custom_volume_profile: [[40, 50], [50, 100], [60, 25]],
+    custom_poc_price: 50,
+    custom_poc_date: startDate,
+  }, { poc_all: false, poc_high: false, poc_custom: true });
+
+  const startX = chart.poccStartX();
+  assert.ok(startX > 0 && startX < chart.plotWidth);
+  chart.drawVolumeProfiles();
+
+  // Volume profile starts at startX and extends strictly to the right
+  assert.equal(moves[0][0], startX);
+  assert.ok(lines.some(([x]) => x > startX));
+  assert.ok(lines.every(([x]) => x >= startX));
+  // Horizontal POCC line starts at startX and ends at plotWidth
+  assert.equal(moves.at(-1)[0], startX);
+  assert.equal(lines.at(-1)[0], chart.plotWidth);
+});
+
 test('POC/POCH/POCC default to solid lines and custom line styles override color, width and dash', () => {
   const defaults = resolveLineStyles({}, 'light');
   assert.equal(defaults.poc_all.dash, 'solid');

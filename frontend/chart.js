@@ -850,8 +850,10 @@ export class CandleChart {
     if (!this.pocOptions?.poc_custom || !this.volumeProfile?.custom_poc_date || !this.range) return false;
     const marker = this.poccDateMarker();
     if (marker && Math.abs(x - marker.x) <= 6) return true;
+    const startX = this.poccStartX();
+    if (startX === null || startX >= this.plotWidth) return false;
     const price = Number(this.volumeProfile?.custom_poc_price);
-    if (Number.isFinite(price) && price > 0 && Math.abs(y - this.yAt(price)) <= 6) return true;
+    if (Number.isFinite(price) && price > 0 && x >= Math.max(0, startX) && Math.abs(y - this.yAt(price)) <= 6) return true;
     return false;
   }
 
@@ -1557,7 +1559,12 @@ export class CandleChart {
     const maxWidth = plotWidth * 0.18;
     drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume, fillAlpha);
     drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume, fillAlpha);
-    drawArea(customRows, plotWidth, -1, maxWidth, poccStyle.color, maxVolume, fillAlpha);
+    const poccStartX = opts.poc_custom ? this.poccStartX() : null;
+    if (customRows.length && poccStartX !== null && poccStartX >= 0 && poccStartX < plotWidth) {
+      const customMaxVolume = volumeExtent(customRows).maxVolume;
+      const customWidth = Math.min(maxWidth, plotWidth - poccStartX);
+      drawArea(customRows, poccStartX, 1, customWidth, poccStyle.color, customMaxVolume, fillAlpha);
+    }
     for (const poc of custom) {
       const geometry = this.customVolumeGeometry(poc);
       if (!geometry) continue;
@@ -1565,16 +1572,17 @@ export class CandleChart {
       drawArea(rows, originX, direction, width, poc.color, maxVolume, opacity, poc.show_volume_profile_outline);
     }
 
-    const drawPocLine = (price, label, style, alignRight) => {
-      if (!Number.isFinite(price) || price <= 0) return;
+    const drawPocLine = (price, label, style, alignRight, startX = 0) => {
+      if (!Number.isFinite(price) || price <= 0 || startX >= plotWidth) return;
       const y = Math.round(this.yAt(price)) + 0.5;
       if (y < 0 || y > plotHeight) return;
+      const lineStart = Math.max(0, startX);
       ctx.save();
       ctx.setLineDash(DASH_PATTERNS[style.dash] ?? []);
       ctx.strokeStyle = style.color;
       ctx.lineWidth = style.width;
       ctx.beginPath();
-      ctx.moveTo(0, y);
+      ctx.moveTo(lineStart, y);
       ctx.lineTo(plotWidth, y);
       ctx.stroke();
       ctx.setLineDash([]);
@@ -1582,7 +1590,7 @@ export class CandleChart {
       const text = `${label} ${formatPrice(price, digits)}`;
       ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
       const tw = ctx.measureText(text).width;
-      const boxX = alignRight ? plotWidth - tw - 14 : 6;
+      const boxX = alignRight ? plotWidth - tw - 14 : Math.max(6, lineStart + 6);
       const boxY = Math.max(2, Math.min(plotHeight - 18, y - 16));
       ctx.fillStyle = this.colors.overlay;
       ctx.fillRect(boxX, boxY, tw + 8, 15);
@@ -1595,9 +1603,9 @@ export class CandleChart {
 
     if (opts.poc_all) drawPocLine(Number(profile?.poc_price), 'POC', pocStyle, false);
     if (opts.poc_high) drawPocLine(Number(profile?.poch_price), 'POCH', pochStyle, true);
-    if (opts.poc_custom) {
+    if (opts.poc_custom && poccStartX !== null && poccStartX < plotWidth) {
       const style = this.poccSelected ? { ...poccStyle, width: poccStyle.width + 1 } : poccStyle;
-      drawPocLine(Number(profile?.custom_poc_price), 'POCC', style, true);
+      drawPocLine(Number(profile?.custom_poc_price), 'POCC', style, true, poccStartX);
     }
   }
 
@@ -1607,6 +1615,23 @@ export class CandleChart {
 
   poccDateMarker() {
     if (this.pocOptions?.poc_custom) return this.dateMarker(this.volumeProfile?.custom_poc_date, true);
+  }
+
+  poccStartX() {
+    const date = this.volumeProfile?.custom_poc_date;
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !this.bars.length) return null;
+    const key = this.timeframe === 'W'
+      ? weeklyBusinessDate(date)
+      : this.timeframe === 'M'
+        ? monthlyBusinessDate(date)
+        : date;
+    const time = key && candleTime(key);
+    if (!Number.isFinite(time)) return null;
+    const index = lowerBound(this.bars, time);
+    const bar = this.bars[index];
+    if (!bar) return null;
+    if (!index && this.hasOlderBars && bar.time > time) return -1;
+    return Math.round(this.xAt(index)) + 0.5;
   }
 
   dateMarker(date, snapForward = false) {
