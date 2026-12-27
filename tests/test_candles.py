@@ -91,6 +91,22 @@ class CandlesProvisionalTest(unittest.TestCase):
                 graph.app.state.client = original
                 client.portal.call(mock.aclose)
 
+    def test_optional_history_preserves_exchange_limits_and_tolerates_outage(self):
+        for timeframe, limit in [("W", "7"), ("M", "35")]:
+            calls = []
+
+            def handler(request):
+                params = request.url.params
+                if request.url.path == "/market-data/prices/history":
+                    if params["timeframe"] == timeframe:
+                        return httpx.Response(200, json={"rows": []})
+                    calls.append((params["timeframe"], params["limit"], params["exchange"], params["sort_dir"]))
+                return httpx.Response(503)
+
+            response = self.get_candles(handler, timeframe=timeframe, exchange="NMS")
+            self.assertEqual(response.status_code, 200)
+            self.assertCountEqual(calls, [("H", "48", "NASDAQ", "desc"), ("D", limit, "NASDAQ", "desc")])
+
     def test_daily_provisional_aggregates_exchange_session_hours_and_live(self):
         def handler(request):
             if request.url.path == "/market-data/prices/history":

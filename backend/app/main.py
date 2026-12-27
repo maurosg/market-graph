@@ -1,5 +1,4 @@
 import asyncio
-import calendar
 import importlib.util
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -11,6 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from market_instruments import listing_pair, normalize_exchange
+from market_periods import monthly_business_date, weekly_business_date
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -227,17 +227,6 @@ def valid_ohlc(row: dict[str, Any]) -> tuple[float, float, float, float] | None:
     return o, max(o, h, l, c), min(o, h, l, c), c
 
 
-def weekly_business_date(day: date) -> date:
-    """Return the Friday of the ISO week containing `day` (matches market-data weekly labels)."""
-    return day + timedelta(days=(4 - day.weekday()) % 7)
-
-
-def monthly_business_date(day: date) -> date:
-    """Return the calendar month-end date containing `day` (matches market-data monthly labels)."""
-    last_day = calendar.monthrange(day.year, day.month)[1]
-    return date(day.year, day.month, last_day)
-
-
 PRE_MARKET_PHASES = {"pre_market", "early", "overnight"}
 PHASE_LABELS = {
     "pre_market": "Pre-market",
@@ -427,24 +416,12 @@ def build_provisional_monthly(
     return _build_provisional_period(last_monthly_date, daily_rows, hourly_rows, quote, monthly_business_date)
 
 
-async def fetch_optional_hourly(request: Request, ticker: str, limit: int = 48, exchange: str = "") -> list[dict[str, Any]]:
+async def fetch_optional_history(
+    request: Request, ticker: str, timeframe: Literal["H", "D"], *, limit: int, exchange: str = "",
+) -> list[dict[str, Any]]:
+    """Read supporting bars without blocking a chart on a failed optional request."""
     try:
-        params: dict[str, Any] = {"ticker": ticker, "timeframe": "H", "limit": limit, "sort_dir": "desc"}
-        if exchange:
-            params["exchange"] = exchange
-        response = await request.app.state.client.get(
-            f"{MARKET_DATA_URL}/market-data/prices/history",
-            params=params,
-        )
-        response.raise_for_status()
-        return list(response.json().get("rows") or [])
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        return []
-
-
-async def fetch_optional_daily(request: Request, ticker: str, limit: int = 7, exchange: str = "") -> list[dict[str, Any]]:
-    try:
-        params: dict[str, Any] = {"ticker": ticker, "timeframe": "D", "limit": limit, "sort_dir": "desc"}
+        params: dict[str, Any] = {"ticker": ticker, "timeframe": timeframe, "limit": limit, "sort_dir": "desc"}
         if exchange:
             params["exchange"] = exchange
         response = await request.app.state.client.get(
@@ -592,13 +569,13 @@ async def candles(
         hourly_rows, daily_rows = [], []
     elif not boundary and include_provisional and timeframe in ("D", "W", "M"):
         extra_tasks = [
-            fetch_optional_hourly(request, ticker, exchange=norm_exchange),
+            fetch_optional_history(request, ticker, "H", limit=48, exchange=norm_exchange),
             fetch_optional_quote(request, ticker, norm_exchange),
         ]
         if timeframe == "W":
-            extra_tasks.append(fetch_optional_daily(request, ticker, limit=7, exchange=norm_exchange))
+            extra_tasks.append(fetch_optional_history(request, ticker, "D", limit=7, exchange=norm_exchange))
         elif timeframe == "M":
-            extra_tasks.append(fetch_optional_daily(request, ticker, limit=35, exchange=norm_exchange))
+            extra_tasks.append(fetch_optional_history(request, ticker, "D", limit=35, exchange=norm_exchange))
         results = await asyncio.gather(history_task, *extra_tasks)
         history = results[0]
         hourly_rows = results[1]
