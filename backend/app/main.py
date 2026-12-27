@@ -112,10 +112,11 @@ async def active_market_positions(request: Request) -> tuple[set[tuple[str, str]
 async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
     """Read latest-note status and POC alert selector per listing from Notes Service."""
     try:
-        response = await request.app.state.client.get(f"{NOTES_URL}/notes/summary")
+        response = await request.app.state.client.get(f"{NOTES_URL}/notes/summary/by-ticker")
         response.raise_for_status()
         payload = response.json()
-        return payload if isinstance(payload, dict) else {}
+        items = payload.get("items") if isinstance(payload, dict) else None
+        return items if isinstance(items, dict) else {}
     except (httpx.HTTPError, ValueError, TypeError):
         return {}
 
