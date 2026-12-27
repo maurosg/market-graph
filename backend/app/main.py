@@ -10,6 +10,7 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
+from market_instruments import listing_pair, normalize_exchange
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -77,28 +78,6 @@ def health():
 @app.get("/version")
 def version():
     return {"service": SERVICE, "release": os.getenv("RELEASE_ID", "local")}
-
-
-EXCHANGE_ALIASES = {
-    "NMS": "NASDAQ", "NGM": "NASDAQ", "NCM": "NASDAQ", "NAS": "NASDAQ", "NASDAQ": "NASDAQ", "ISLAND": "NASDAQ",
-    "NYQ": "NYSE", "NYS": "NYSE", "NYSE": "NYSE",
-    "PCX": "ARCA", "PSE": "ARCA", "NYSEARCA": "ARCA", "ARCA": "ARCA", "ARCX": "ARCA",
-    "ASE": "AMEX", "AMEX": "AMEX",
-    "BTS": "BATS", "BATS": "BATS", "BZX": "BATS",
-    "LSE": "LSE", "LSEETF": "LSE", "LON": "LSE", "IOB": "LSE",
-    "MIL": "MIL", "BVME": "MIL", "BVME.ETF": "MIL", "BIT": "MIL",
-    "GER": "XETRA", "IBIS": "XETRA", "IBIS2": "XETRA", "XETRA": "XETRA", "FRA": "XETRA",
-    "PAR": "PAR", "SBF": "PAR", "EPA": "PAR",
-    "AMS": "AMS", "AEB": "AMS",
-    "SWX": "SWX", "EBS": "SWX", "VTX": "SWX",
-    "CCY": "CCY", "IDEALPRO": "CCY", "FX": "CCY",
-}
-
-
-def normalize_exchange(exchange: str | None) -> str:
-    """Normalize equivalent IBKR and Registry exchange codes for symbol+exchange matching."""
-    code = str(exchange or "").strip().upper()
-    return EXCHANGE_ALIASES.get(code, code)
 
 
 def market_position_headers() -> dict[str, str]:
@@ -828,7 +807,7 @@ class TickerAlertFilterRequest(BaseModel):
 async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> dict[str, Any]:
     """Read qualified matches from Journal without deriving hits in Graph."""
     symbols = list(dict.fromkeys(ticker.strip().upper() for ticker in payload.tickers if ticker.strip()))
-    listings = {(item.ticker.strip().upper(), normalize_exchange(item.exchange)) for item in payload.listings}
+    listings = {listing_pair(item.ticker, item.exchange) for item in payload.listings}
     body = {"tickers": symbols, "status": payload.status, "mode": payload.mode}
     if listings:
         body["listings"] = [dict(ticker=ticker, exchange=exchange) for ticker, exchange in sorted(listings)]
@@ -917,7 +896,7 @@ async def ticker_prices(request: Request, payload: TickerPricesRequest):
     quotes or writes data. Upstream failure is explicit.
     """
     listings = dict.fromkeys(
-        (item.ticker.strip().upper(), normalize_exchange(item.exchange)) for item in payload.listings
+        listing_pair(item.ticker, item.exchange) for item in payload.listings
     )
     if any(not ticker or not exchange for ticker, exchange in listings):
         raise HTTPException(422, "Indica ticker e borsa.")

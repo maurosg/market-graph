@@ -4,6 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /srv/market-graph
 RUN groupadd --system --gid 10001 app && useradd --system --uid 10001 --gid app app
 COPY --from=busybox:1.37.0-musl@sha256:f6a95d611e0a8780fabdb2aec43e31275b2720dfefa3e41b16835bfc42454478 /bin/busybox /usr/local/bin/busybox
+COPY --chown=app:app vendor/ ./vendor/
 COPY --chown=app:app backend/requirements.txt .
 RUN --mount=type=cache,id=zsolver-pip-py315,target=/root/.cache/pip \
     pip install -r requirements.txt
