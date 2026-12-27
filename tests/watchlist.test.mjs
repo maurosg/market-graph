@@ -6,8 +6,10 @@ import {
   WatchlistPrices,
   brokerMarketKey,
   buildBrokerMarketOptions,
+  computeFullCandleTrafficLight,
   isPurchasedStatus,
   matchesBrokerFilter,
+  matchesTrafficLightAlertFilter,
 } from '../frontend/watchlist.js';
 
 test('isPurchasedStatus matches only Acquistato regardless of case or spaces', () => {
@@ -91,6 +93,7 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     assert.deepEqual(indicators.map(cell => cell.className), [
       'ticker-traffic-light ticker-traffic-light-poc',
       'ticker-traffic-light ticker-traffic-light-threshold',
+      'ticker-traffic-light ticker-traffic-light-candle',
     ]);
     assert.ok(indicators.every(cell => cell['aria-hidden'] === 'true' && cell.hidden));
 
@@ -133,4 +136,39 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     globalThis.fetch = prevFetch;
     globalThis.setInterval = prevSetInterval;
   }
+});
+
+test('computeFullCandleTrafficLight and alert filter handle empty, green and red states for D and W candles', () => {
+  const alertStatuses = new Set(['analisi']);
+
+  const inactive = { latest_note_status: 'Watchlist', latest_note_full_candle: 'D', daily_close_position_pct: 95 };
+  assert.equal(computeFullCandleTrafficLight(inactive, alertStatuses, 90), null);
+
+  const unconfigured = { latest_note_status: 'Analisi', latest_note_full_candle: '' };
+  assert.equal(computeFullCandleTrafficLight(unconfigured, alertStatuses, 90).state, 'empty');
+  assert.equal(matchesTrafficLightAlertFilter(unconfigured, 100, alertStatuses, 'configured', 90), false);
+
+  const dashValue = { latest_note_status: 'Analisi', latest_note_full_candle: '-' };
+  assert.equal(computeFullCandleTrafficLight(dashValue, alertStatuses, 90).state, 'empty');
+
+  const greenDaily = { latest_note_status: 'Analisi', latest_note_full_candle: 'D', daily_close_position_pct: 90 };
+  assert.equal(computeFullCandleTrafficLight(greenDaily, alertStatuses, 90).state, 'green');
+  assert.equal(matchesTrafficLightAlertFilter(greenDaily, 100, alertStatuses, 'configured', 90), true);
+  assert.equal(matchesTrafficLightAlertFilter(greenDaily, 100, alertStatuses, 'active', 90), true);
+
+  const redWeekly = {
+    latest_note_status: 'Analisi',
+    latest_note_poc_level: 'POC',
+    poc: 90,
+    latest_note_full_candle: 'W',
+    weekly_close_position_pct: 89.9,
+  };
+  assert.equal(computeFullCandleTrafficLight(redWeekly, alertStatuses, 90).state, 'red');
+  assert.equal(matchesTrafficLightAlertFilter(redWeekly, 100, alertStatuses, 'configured', 90), true);
+  // Even though POC is green (100 >= 90), a red candle traffic light blocks the active filter.
+  assert.equal(matchesTrafficLightAlertFilter(redWeekly, 100, alertStatuses, 'active', 90), false);
+
+  const greenWeekly = { ...redWeekly, weekly_close_position_pct: 92 };
+  assert.equal(computeFullCandleTrafficLight(greenWeekly, alertStatuses, 90).state, 'green');
+  assert.equal(matchesTrafficLightAlertFilter(greenWeekly, 100, alertStatuses, 'active', 90), true);
 });

@@ -1,8 +1,10 @@
 import { listingKey } from './listing.js';
 
 const TICKER_BATCH_SIZE = 250;
+const DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90;
 
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+const candlePercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
 const collator = new Intl.Collator('it');
 
 export const ALL_BROKERS = '__all__';
@@ -121,7 +123,36 @@ export function computeThresholdTrafficLight(item, price, alertStatusKeys) {
   return { state: 'red', title: `${summary}: soglia non raggiunta` };
 }
 
-export function matchesTrafficLightAlertFilter(item, price, alertStatusKeys, mode) {
+export function computeFullCandleTrafficLight(item, alertStatusKeys, thresholdPct = DEFAULT_FULL_CANDLE_THRESHOLD_PCT) {
+  if (!item || !alertStatusKeys?.size) return null;
+  const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
+  if (!noteStatus || !alertStatusKeys.has(noteStatus)) return null;
+  const mode = String(item.latest_note_full_candle || '').trim().toUpperCase();
+  if (mode !== 'D' && mode !== 'W') {
+    return { state: 'empty', title: 'Allarmi attivi · nessuna candela piena selezionata' };
+  }
+  const pct = mode === 'D' ? item.daily_close_position_pct : item.weekly_close_position_pct;
+  const label = mode === 'D' ? 'Candela D' : 'Candela W';
+  if (typeof pct !== 'number' || !Number.isFinite(pct)) {
+    return { state: 'empty', title: `${label} · dati candela non disponibili` };
+  }
+  const threshold = typeof thresholdPct === 'number' && Number.isFinite(thresholdPct)
+    ? thresholdPct : DEFAULT_FULL_CANDLE_THRESHOLD_PCT;
+  const pctText = `${candlePercent.format(pct)}%`;
+  const thresholdText = `${candlePercent.format(threshold)}%`;
+  if (pct >= threshold) {
+    return { state: 'green', title: `${label} (${pctText}): completamento ≥ ${thresholdText}` };
+  }
+  return { state: 'red', title: `${label} (${pctText}): completamento < ${thresholdText}` };
+}
+
+export function matchesTrafficLightAlertFilter(
+  item,
+  price,
+  alertStatusKeys,
+  mode,
+  thresholdPct = DEFAULT_FULL_CANDLE_THRESHOLD_PCT,
+) {
   if (!item || !alertStatusKeys?.size) return false;
   const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
   if (!noteStatus || !alertStatusKeys.has(noteStatus)) return false;
@@ -130,15 +161,19 @@ export function matchesTrafficLightAlertFilter(item, price, alertStatusKeys, mod
     const hasPoc = ['POC', 'POCC', 'POCH'].includes(levelKey);
     const hasBreakout = typeof item.latest_note_breakout === 'number' && Number.isFinite(item.latest_note_breakout);
     const hasPullBack = typeof item.latest_note_pull_back === 'number' && Number.isFinite(item.latest_note_pull_back);
-    return hasPoc || hasBreakout || hasPullBack;
+    const fullCandle = String(item.latest_note_full_candle || '').trim().toUpperCase();
+    const hasFullCandle = fullCandle === 'D' || fullCandle === 'W';
+    return hasPoc || hasBreakout || hasPullBack || hasFullCandle;
   }
   if (mode === 'active') {
     const poc = computeTrafficLight(item, price, alertStatusKeys);
     const threshold = computeThresholdTrafficLight(item, price, alertStatusKeys);
-    if (!poc || !threshold) return false;
-    return (poc.state === 'green' || threshold.state === 'green')
+    const fullCandle = computeFullCandleTrafficLight(item, alertStatusKeys, thresholdPct);
+    if (!poc || !threshold || !fullCandle) return false;
+    return (poc.state === 'green' || threshold.state === 'green' || fullCandle.state === 'green')
       && poc.state !== 'red'
-      && threshold.state !== 'red';
+      && threshold.state !== 'red'
+      && fullCandle.state !== 'red';
   }
   return true;
 }
@@ -163,6 +198,7 @@ export class WatchlistPrices {
     this.items = [];
     this.itemsByKey = new Map();
     this.alertStatusKeys = new Set();
+    this.fullCandleThresholdPct = DEFAULT_FULL_CANDLE_THRESHOLD_PCT;
     this.cachedValues = new Map();
     this.status = document.getElementById('watchlist-price-status');
     this.retry = document.getElementById('retry-ticker-prices');
@@ -195,12 +231,23 @@ export class WatchlistPrices {
     this.refreshTrafficLights();
   }
 
+  setFullCandleThreshold(value) {
+    const parsed = typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 100
+      ? value : DEFAULT_FULL_CANDLE_THRESHOLD_PCT;
+    this.fullCandleThresholdPct = parsed;
+    this.refreshTrafficLights();
+  }
+
   refreshTrafficLights() {
     for (const [key, pair] of this.cells || []) {
       const item = this.itemsByKey.get(key);
       const cached = this.cachedValues.get(key);
       applyTrafficLight(pair.light, computeTrafficLight(item, cached?.price, this.alertStatusKeys));
       applyTrafficLight(pair.thresholdLight, computeThresholdTrafficLight(item, cached?.price, this.alertStatusKeys));
+      applyTrafficLight(
+        pair.candleLight,
+        computeFullCandleTrafficLight(item, this.alertStatusKeys, this.fullCandleThresholdPct),
+      );
     }
   }
 
@@ -222,6 +269,10 @@ export class WatchlistPrices {
       thresholdLight.className = 'ticker-traffic-light ticker-traffic-light-threshold';
       thresholdLight.setAttribute('aria-hidden', 'true');
       thresholdLight.hidden = true;
+      const candleLight = document.createElement('i');
+      candleLight.className = 'ticker-traffic-light ticker-traffic-light-candle';
+      candleLight.setAttribute('aria-hidden', 'true');
+      candleLight.hidden = true;
       const cached = this.cachedValues.get(key);
       if (cached) {
         applyCellEntry(main, cached.main);
@@ -230,8 +281,9 @@ export class WatchlistPrices {
       const item = this.itemsByKey.get(key);
       applyTrafficLight(light, computeTrafficLight(item, cached?.price, this.alertStatusKeys));
       applyTrafficLight(thresholdLight, computeThresholdTrafficLight(item, cached?.price, this.alertStatusKeys));
-      button.append(main, ext, light, thresholdLight);
-      this.cells.set(key, { main, ext, light, thresholdLight });
+      applyTrafficLight(candleLight, computeFullCandleTrafficLight(item, this.alertStatusKeys, this.fullCandleThresholdPct));
+      button.append(main, ext, light, thresholdLight, candleLight);
+      this.cells.set(key, { main, ext, light, thresholdLight, candleLight });
     }
     this.syncExtColumn();
     this.load();
@@ -311,6 +363,10 @@ export class WatchlistPrices {
           const tickerItem = this.itemsByKey.get(key);
           applyTrafficLight(pair?.light, computeTrafficLight(tickerItem, price, this.alertStatusKeys));
           applyTrafficLight(pair?.thresholdLight, computeThresholdTrafficLight(tickerItem, price, this.alertStatusKeys));
+          applyTrafficLight(
+            pair?.candleLight,
+            computeFullCandleTrafficLight(tickerItem, this.alertStatusKeys, this.fullCandleThresholdPct),
+          );
         }
         this.syncExtColumn();
       }

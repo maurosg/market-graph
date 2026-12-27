@@ -770,7 +770,13 @@ async function applyWatchlistFilters(preferredListing, requested = {
   if (filters.alert !== 'all' && visible.length) {
     if (filters.alert === 'configured') {
       visible = visible.filter(item =>
-        matchesTrafficLightAlertFilter(item, null, watchlistPrices.alertStatusKeys, 'configured'),
+        matchesTrafficLightAlertFilter(
+          item,
+          null,
+          watchlistPrices.alertStatusKeys,
+          'configured',
+          watchlistPrices.fullCandleThresholdPct,
+        ),
       );
     } else {
       const controller = filterRequest = new AbortController();
@@ -784,6 +790,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
             pricesByKey.get(listingKey(item)) ?? null,
             watchlistPrices.alertStatusKeys,
             'active',
+            watchlistPrices.fullCandleThresholdPct,
           ),
         );
       } catch {
@@ -865,6 +872,7 @@ function syncTickersPayload(payload) {
   const statuses = [...payload.statuses];
   alertStatuses = new Set(payload.alert_statuses ?? []);
   watchlistPrices.setAlertStatuses(alertStatuses);
+  watchlistPrices.setFullCandleThreshold(payload.full_candle_threshold_pct);
   portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
   const populated = new Set(tickers.map(item => item.status));
   if (populated.has('')) statuses.push('');

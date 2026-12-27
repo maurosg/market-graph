@@ -110,8 +110,11 @@ async def active_market_positions(request: Request) -> tuple[set[tuple[str, str]
         return set(), set()
 
 
+DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90.0
+
+
 async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
-    """Read latest-note status and POC alert selector per listing from Notes Service."""
+    """Read latest-note status and alert selectors per listing from Notes Service."""
     try:
         response = await request.app.state.client.get(f"{NOTES_URL}/notes/summary/by-ticker")
         response.raise_for_status()
@@ -122,11 +125,76 @@ async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
         return {}
 
 
+async def fetch_full_candle_threshold(request: Request) -> float:
+    """Read market.full_candle_threshold_pct from Config Service with a safe default."""
+    try:
+        response = await request.app.state.client.get(f"{CONFIG_URL}/config/market")
+        response.raise_for_status()
+        payload = response.json().get("payload") or {}
+        value = finite_number(payload.get("full_candle_threshold_pct"))
+        if value is not None and 1.0 <= value <= 100.0:
+            return value
+    except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+        pass
+    return DEFAULT_FULL_CANDLE_THRESHOLD_PCT
+
+
+def candle_close_position_pct(row: dict[str, Any]) -> float | None:
+    """Compute close position within [low, high] as a percentage [0, 100], matching Dashboard."""
+    close = finite_number(row.get("latest_close"))
+    low = finite_number(row.get("latest_low"))
+    high = finite_number(row.get("latest_high"))
+    if close is None or low is None or high is None or high == low:
+        return None
+    return min(1.0, max(0.0, (close - low) / (high - low))) * 100.0
+
+
+async def fetch_candle_close_positions(
+    request: Request,
+    listings: list[tuple[str, str]],
+    timeframe: Literal["D", "W"],
+) -> dict[tuple[str, str], float | None]:
+    """Read D or W close position percentages in bounded batches from Market Data Service."""
+    if not listings:
+        return {}
+    batches: list[dict[str, str]] = []
+    for symbol, exch in dict.fromkeys(listings):
+        for batch in batches:
+            if len(batch) < 250 and symbol not in batch:
+                batch[symbol] = exch
+                break
+        else:
+            batches.append({symbol: exch})
+
+    results: dict[tuple[str, str], float | None] = {}
+    for batch in batches:
+        body: dict[str, Any] = {"tickers": list(batch), "timeframe": timeframe}
+        exchanges = {sym: exch for sym, exch in batch.items() if exch}
+        if exchanges:
+            body["exchanges"] = exchanges
+        try:
+            response = await request.app.state.client.post(
+                f"{MARKET_DATA_URL}/market-data/prices/summary",
+                json=body,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, TypeError):
+            continue
+        for row in payload.get("rows") or []:
+            sym = str(row.get("ticker") or "").strip().upper()
+            if sym not in batch:
+                continue
+            results[(sym, batch[sym])] = candle_close_position_pct(row)
+    return results
+
+
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, (position_keys, unique_symbols), notes_summary = await asyncio.gather(
+    first, config, full_candle_threshold, (position_keys, unique_symbols), notes_summary = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
+        fetch_full_candle_threshold(request),
         active_market_positions(request),
         latest_notes_summary(request),
     )
@@ -139,9 +207,29 @@ async def tickers(request: Request):
         result = await upstream(request, f"{TICKER_URL}/tickers", page=page, page_size=PAGE_SIZE)
         rows.extend(result["rows"])
 
+    daily_listings: list[tuple[str, str]] = []
+    weekly_listings: list[tuple[str, str]] = []
+    resolved_notes: list[dict[str, Any]] = []
+    for row in rows:
+        normalized_symbol = row["ticker"].strip().upper()
+        norm_exchange = normalize_exchange((row.get("exchange") or "").strip())
+        note_key = f"{normalized_symbol}@{norm_exchange}" if norm_exchange else normalized_symbol
+        note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
+        resolved_notes.append(note_info)
+        full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
+        if full_candle == "D":
+            daily_listings.append((normalized_symbol, norm_exchange))
+        elif full_candle == "W":
+            weekly_listings.append((normalized_symbol, norm_exchange))
+
+    daily_positions, weekly_positions = await asyncio.gather(
+        fetch_candle_close_positions(request, daily_listings, "D"),
+        fetch_candle_close_positions(request, weekly_listings, "W"),
+    )
+
     items = []
     extra_states = set()
-    for row in rows:
+    for row, note_info in zip(rows, resolved_notes):
         status = (row.get("status") or "").strip()
         key = status.casefold()
         if status and key not in canonical:
@@ -156,8 +244,9 @@ async def tickers(request: Request):
         )
         market = row.get("market") or "Altro"
         pairs = [{"broker": "IBKR", "market": market}] if in_ibkr else []
-        note_key = f"{normalized_symbol}@{norm_exchange}" if norm_exchange else normalized_symbol
-        note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
+        full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
+        if full_candle not in ("D", "W"):
+            full_candle = ""
         items.append({
             "ticker": symbol,
             "exchange": exchange,
@@ -172,9 +261,12 @@ async def tickers(request: Request):
             "poch": finite_number(row.get("POCH")),
             "latest_note_status": str(note_info.get("status") or "").strip(),
             "latest_note_poc_level": str(note_info.get("alert_poc_level") or "").strip().upper(),
+            "latest_note_full_candle": full_candle,
             "latest_note_breakout": finite_number(note_info.get("alert_breakout")),
             "latest_note_pull_back": finite_number(note_info.get("alert_pull_back")),
             "latest_note_pull_back_hit": bool(note_info.get("alert_pull_back_hit")),
+            "daily_close_position_pct": daily_positions.get((normalized_symbol, norm_exchange)),
+            "weekly_close_position_pct": weekly_positions.get((normalized_symbol, norm_exchange)),
             "brokers": ["IBKR"] if in_ibkr else [],
             "broker_markets": pairs,
         })
@@ -182,6 +274,7 @@ async def tickers(request: Request):
         "statuses": states + sorted(extra_states, key=str.casefold),
         "portfolio_statuses": [state for state in states if definitions[state].get("in_portfolio") is True],
         "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
+        "full_candle_threshold_pct": full_candle_threshold,
         "tickers": items,
     }
 
