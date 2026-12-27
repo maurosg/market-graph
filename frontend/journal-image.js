@@ -69,8 +69,9 @@ function readSize() {
 function isImageSource(src, origin) {
   if (/^data:image\/(?:png|jpeg|webp);base64,/i.test(src)) return true;
   try {
-    const url = new URL(src);
-    return url.origin === origin && /^\/api\/journal\/[^/]+\/image$/.test(url.pathname);
+    const url = new URL(src, location.origin);
+    return (url.origin === origin && /^\/api\/journal\/[^/]+\/image$/.test(url.pathname))
+      || (url.origin === location.origin && /^\/api\/notes\/[^/]+\/image$/.test(url.pathname));
   } catch {
     return false;
   }

@@ -141,6 +141,7 @@
         <div class="watchlist-options">
           <label class="name-option"><input id="show-ticker-names" type="checkbox" checked> Mostra nome ticker</label>
           <label class="name-option"><input id="show-traffic-lights" type="checkbox" checked> Mostra semafori</label>
+          <label class="name-option"><input id="show-latest-note" type="checkbox" checked> Mostra nota</label>
         </div>
         <div class="watchlist-filters">
           <div>
@@ -169,30 +170,23 @@
       </div>
       <div class="watchlist-prices"><span id="watchlist-price-status" role="status"></span><button id="retry-ticker-prices" type="button" hidden>Riprova</button></div>
       <ul id="ticker-list" aria-label="Ticker filtrati"></ul>
+      <section id="watchlist-note" class="watchlist-note" aria-label="Ultima nota" hidden></section>
     </aside>
     <div class="side-panels">
-      <aside id="journal-panel" class="side-panel" aria-labelledby="journal-heading" hidden>
+      <aside id="journal-panel" class="side-panel" aria-label="Diario titoli" hidden>
         <div id="journal-resize" class="side-panel-resize" role="separator" aria-label="Larghezza Diario titoli"
           aria-controls="journal-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
           title="Ridimensiona Diario titoli"></div>
-        <header>
-          <h2 id="journal-heading">Diario titoli</h2>
-          <button id="journal-close" type="button" aria-label="Chiudi Diario titoli" title="Chiudi Diario titoli">✕</button>
-        </header>
         <div class="side-panel-feedback">
           <p id="journal-status" role="status" hidden></p>
           <a id="journal-sign-in" target="_blank" rel="noopener" hidden>Accedi a Diario titoli</a>
           <button id="journal-retry" type="button" hidden>Riprova</button>
         </div>
       </aside>
-      <aside id="ticker-info-panel" class="side-panel" aria-labelledby="ticker-info-heading" hidden>
+      <aside id="ticker-info-panel" class="side-panel" aria-label="Informazioni titolo" hidden>
         <div class="side-panel-resize" role="separator" aria-label="Larghezza Informazioni titolo"
           aria-controls="ticker-info-panel" aria-orientation="vertical" aria-valuenow="440" tabindex="0"
           title="Ridimensiona Informazioni titolo"></div>
-        <header>
-          <h2 id="ticker-info-heading">Informazioni titolo</h2>
-          <button id="ticker-info-close" type="button" aria-label="Chiudi Informazioni titolo" title="Chiudi Informazioni titolo">✕</button>
-        </header>
         <div class="side-panel-feedback">
           <p id="ticker-info-status" role="status" hidden></p>
           <a id="ticker-info-sign-in" target="_blank" rel="noopener" hidden>Accedi a Market Ticker</a>

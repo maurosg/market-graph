@@ -15,8 +15,6 @@ export function marketTickerNewUrl(symbol = '') {
 export function setupTickerPanel(onHistoryUpdated) {
   const button = document.getElementById('ticker-info-toggle');
   const panel = document.getElementById('ticker-info-panel');
-  const heading = document.getElementById('ticker-info-heading');
-  const close = document.getElementById('ticker-info-close');
   const status = document.getElementById('ticker-info-status');
   const retry = document.getElementById('ticker-info-retry');
   const signIn = document.getElementById('ticker-info-sign-in');
@@ -41,18 +39,19 @@ export function setupTickerPanel(onHistoryUpdated) {
     signIn.hidden = !failed;
   }
 
+  const panelTitle = () => (ticker ? 'Informazioni titolo · ' + ticker : 'Informazioni titolo');
+
   function mount() {
     clearFrame();
     showStatus('Caricamento informazioni titolo…');
     timer = setTimeout(() => showStatus('Market Ticker non risponde.', true), 4500);
     frame = document.createElement('iframe');
-    frame.title = heading.textContent;
+    frame.title = panelTitle();
     frame.src = origin + '/embed?' + new URLSearchParams({ ticker, exchange, mode: 'info' });
     panel.append(frame);
   }
 
   function updatePanel() {
-    heading.textContent = ticker ? 'Informazioni titolo · ' + ticker : 'Informazioni titolo';
     if (!ticker) {
       if (frame) frame.hidden = true;
       showStatus('Seleziona un ticker per vedere le informazioni.');
@@ -65,7 +64,7 @@ export function setupTickerPanel(onHistoryUpdated) {
     }
     frame.hidden = false;
     showStatus('');
-    frame.title = heading.textContent;
+    frame.title = panelTitle();
     frame.contentWindow.postMessage({ type: 'market-ticker:select', ticker, exchange }, origin);
   }
 
@@ -83,7 +82,7 @@ export function setupTickerPanel(onHistoryUpdated) {
     applyWidth();
     button.setAttribute('aria-expanded', 'true');
     updatePanel();
-    close.focus();
+    frame?.focus();
   }
 
   window.addEventListener('message', event => {
@@ -101,7 +100,6 @@ export function setupTickerPanel(onHistoryUpdated) {
   });
 
   button.addEventListener('click', toggle);
-  close.addEventListener('click', toggle);
   retry.addEventListener('click', mount);
   panel.addEventListener('keydown', event => {
     if (!event.defaultPrevented && event.key === 'Escape') toggle();

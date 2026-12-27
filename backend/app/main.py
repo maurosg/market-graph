@@ -6,12 +6,13 @@ from math import isfinite
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import httpx
 from market_instruments import listing_pair, normalize_exchange
 from market_periods import monthly_business_date, weekly_business_date
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -827,6 +828,78 @@ async def ticker_alerts(request: Request, payload: TickerAlertFilterRequest) -> 
         return returned
     except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
         raise HTTPException(502, "Allarmi del diario non disponibili.") from exc
+
+
+@app.get("/api/latest-note")
+async def latest_note(
+    request: Request,
+    ticker: str = Query(min_length=1, max_length=120),
+    exchange: str = Query(default="", max_length=40),
+) -> dict[str, Any]:
+    """Return the latest read-only Journal entry and its status color for one listing."""
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(400, "Ticker non valido.")
+    params: dict[str, Any] = {"ticker": symbol, "limit": 1, "offset": 0}
+    norm_exch = normalize_exchange(exchange)
+    if norm_exch:
+        params["exchange"] = norm_exch
+
+    async def read_note() -> dict[str, Any] | None:
+        response = await request.app.state.client.get(f"{NOTES_URL}/journal", params=params)
+        response.raise_for_status()
+        payload = response.json()
+        rows = payload.get("rows")
+        if not isinstance(rows, list):
+            raise ValueError("Invalid Journal rows payload")
+        return rows[0] if rows and isinstance(rows[0], dict) else None
+
+    async def read_status_colors() -> dict[str, str]:
+        try:
+            response = await request.app.state.client.get(f"{CONFIG_URL}/config/note")
+            response.raise_for_status()
+            statuses = (response.json().get("payload") or {}).get("note_statuses") or {}
+            if not isinstance(statuses, dict):
+                return {}
+            return {
+                str(name): str(cfg.get("color") or "")
+                for name, cfg in statuses.items()
+                if isinstance(cfg, dict) and isinstance(cfg.get("color"), str)
+            }
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            return {}
+
+    try:
+        note_row, colors = await asyncio.gather(read_note(), read_status_colors())
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError) as exc:
+        raise HTTPException(502, "Ultima nota non disponibile.") from exc
+
+    status_color = colors.get(str(note_row.get("status") or "")) if note_row else None
+    return {"note": note_row, "status_color": status_color or None}
+
+
+@app.get("/api/notes/{note_id}/image")
+async def latest_note_image(request: Request, note_id: str) -> Response:
+    """Proxy a read-only Journal attachment so Graph can open it in its image dialog."""
+    clean_id = note_id.strip()
+    if not clean_id or clean_id in {".", ".."} or "/" in clean_id or len(clean_id) > 128:
+        raise HTTPException(404, "Immagine non trovata.")
+    try:
+        response = await request.app.state.client.get(
+            f"{NOTES_URL}/journal/{quote(clean_id, safe='')}/image"
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Immagine della nota non disponibile.") from exc
+    if response.status_code == 404:
+        raise HTTPException(404, "Immagine non trovata.")
+    if response.status_code >= 400:
+        raise HTTPException(502, "Immagine della nota non disponibile.")
+    media_type = response.headers.get("content-type", "application/octet-stream").split(";", 1)[0].strip()
+    return Response(
+        content=response.content,
+        media_type=media_type,
+        headers={"Cache-Control": "private, max-age=300"},
+    )
 
 
 class TickerPricesRequest(BaseModel):

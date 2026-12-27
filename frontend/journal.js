@@ -10,8 +10,6 @@ export function setupJournal(onChange) {
   const button = document.getElementById('journal-toggle');
   const panel = document.getElementById('journal-panel');
   const applyWidth = setupPanelWidth(panel, 'market-graph.journal-width');
-  const heading = document.getElementById('journal-heading');
-  const close = document.getElementById('journal-close');
   const status = document.getElementById('journal-status');
   const retry = document.getElementById('journal-retry');
   const signIn = document.getElementById('journal-sign-in');
@@ -86,7 +84,6 @@ export function setupJournal(onChange) {
     ticker = next;
     exchange = cleanExchange;
     if (panel.hidden) return;
-    heading.textContent = ticker ? 'Diario titoli · ' + ticker : 'Diario titoli';
     if (!ticker) {
       clearFrame();
       status.hidden = false;
@@ -121,10 +118,9 @@ export function setupJournal(onChange) {
     panel.hidden = false;
     applyWidth();
     button.setAttribute('aria-expanded', 'true');
-    heading.textContent = 'Diario titoli · ' + ticker;
     signIn.href = url('/');
     mount();
-    close.focus();
+    frame?.focus();
   }
 
   window.addEventListener('message', event => {
@@ -153,11 +149,10 @@ export function setupJournal(onChange) {
   });
 
   button.addEventListener('click', toggle);
-  close.addEventListener('click', toggle);
   retry.addEventListener('click', mount);
   window.addEventListener('keydown', event => {
     if (!event.defaultPrevented && event.key === 'Escape' && panel.contains(document.activeElement)) toggle();
   });
 
-  return { select, canLeave };
+  return { select, canLeave, openImage };
 }

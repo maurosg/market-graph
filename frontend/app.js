@@ -12,6 +12,7 @@ import {
   matchesTrafficLightAlertFilter,
 } from './watchlist.js';
 import { setupJournal } from './journal.js';
+import { setupWatchlistNote } from './watchlist-note.js';
 import { marketTickerNewUrl, setupTickerPanel } from './ticker-panel.js';
 import { setupTickerSearch } from './ticker-search.js';
 import { setupCalculator } from './calculator.js';
@@ -139,10 +140,13 @@ const positionLevels = new PositionLevels(chart, {
 setupPreferences(chart);
 setupLineConfigDialog(chart, defaults => customPocs.setDefaults(defaults));
 const watchlistPrices = new WatchlistPrices(tickerList);
+let watchlistNote;
 const journal = setupJournal(() => {
   positionLevels.load();
+  watchlistNote?.refresh();
   void refreshTickers(true);
 });
+watchlistNote = setupWatchlistNote(journal.openImage);
 
 const tickerPanel = setupTickerPanel(refreshImportedHistory);
 const tickerSearch = setupTickerSearch({
@@ -631,6 +635,7 @@ async function selectSeries(anchor = null, refreshHistory = false) {
   const { signal } = loadController;
   const item = selected;
   journal.select(item?.ticker, item?.exchange || '');
+  watchlistNote.select(item?.ticker, item?.exchange || '');
   tickerPanel.select(item?.ticker, item?.exchange);
   calculator.select(item);
   positionLevels.select(item);
