@@ -18,6 +18,8 @@ button { cursor: pointer; }
 
 .topbar {
   display: flex;
+  justify-content: space-between;
+  gap: 8px;
   align-items: center;
   padding: 0 10px;
   height: 38px;
@@ -25,17 +27,6 @@ button { cursor: pointer; }
   color: #fff;
 }
 .brand { display: flex; align-items: center; gap: 7px; }
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  background: #9ae1ce;
-  color: #123630;
-  font-size: 14px;
-  font-weight: 800;
-}
 h1, h2 { margin: 0; font-weight: 650; }
 h1 { font-size: 15px; }
 h2 { font-size: 14px; }
@@ -298,7 +289,6 @@ button:disabled { opacity: .5; cursor: default; }
 [data-theme="dark"] .levels-actions button, [data-theme="dark"] .chart-message button,
 [data-theme="dark"] .chart-footer button, [data-theme="dark"] .ticker-message button,
 [data-theme="dark"] .watchlist select { background: var(--surface); border-color: var(--border); }
-.topbar { justify-content: space-between; gap: 8px; }
 .topbar-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .topbar-search { position: relative; display: flex; align-items: center; }
 .topbar-search-icon {
@@ -391,6 +381,7 @@ button:disabled { opacity: .5; cursor: default; }
 }
 @media (max-width: 700px) {
   .brand h1 { display: none; }
+  .topbar-search, #ticker-search { min-width: 0; }
   #ticker-search { width: clamp(120px, 40vw, 190px); }
 }
 .brand-icon { border-radius: 6px; }

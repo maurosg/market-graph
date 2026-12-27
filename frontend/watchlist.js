@@ -380,28 +380,3 @@ export class WatchlistPrices {
     }
   }
 }
-
-/** Return the matching subset of this watchlist from Journal in bounded batches. */
-export async function matchTickerAlerts(items, { status, alert }, signal) {
-  const matches = new Set();
-  for (let start = 0; start < items.length; start += TICKER_BATCH_SIZE) {
-    const batch = items.slice(start, start + TICKER_BATCH_SIZE);
-    const listings = batch.filter(item => item.exchange).map(({ ticker, exchange }) => ({ ticker, exchange }));
-    const tickers = batch.filter(item => !item.exchange).map(item => item.ticker);
-    const response = await fetch('/api/ticker-alerts', {
-      method: 'POST',
-      signal,
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tickers, listings, status, mode: alert }),
-    });
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    const payload = await response.json();
-    if (!Array.isArray(payload.tickers)) throw new Error('Invalid alert matches');
-    for (const ticker of payload.tickers) matches.add(ticker);
-    for (const { ticker, exchange } of payload.listings ?? []) matches.add(`${ticker}@${exchange}`);
-  }
-  return items.filter(item => {
-    const ticker = item.ticker.trim().toUpperCase();
-    return matches.has(item.exchange ? `${ticker}@${item.exchange.trim().toUpperCase()}` : ticker);
-  });
-}

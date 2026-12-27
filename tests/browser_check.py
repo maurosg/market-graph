@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-import json
 import threading
 from playwright.sync_api import sync_playwright, expect
 
@@ -38,7 +37,7 @@ with sync_playwright() as pw:
     no_position = False
     watchlist_mode = 'open'
     alert_calls = []
-    active_alerts = ['C']
+    breakout_price = None
     alert_unavailable = False
     last_candle = 31
     candle_requests = []
@@ -62,23 +61,27 @@ with sync_playwright() as pw:
                        'alert_statuses': ['Attenzione'], 'tickers': [
                 {'ticker': 'A', 'exchange': 'NYSE', 'name': 'USD demo', 'currency': 'USD', 'status': 'Acquistato', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
                 {'ticker': 'B', 'exchange': 'MIL', 'name': 'EUR demo', 'currency': 'EUR', 'status': 'Acquistato', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
-                {'ticker': 'C', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
-                {'ticker': 'D', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
+                {'ticker': 'C', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione',
+                 'latest_note_status': 'Attenzione', 'latest_note_full_candle': 'D', 'daily_close_position_pct': 95},
+                {'ticker': 'D', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione',
+                 'latest_note_status': 'Attenzione', 'latest_note_breakout': 100},
                 {'ticker': 'E', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Attenzione'},
                 {'ticker': 'F', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'Da vendere', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]},
                 {'ticker': 'G', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['Directa'], 'broker_markets': [{'broker': 'Directa', 'market': 'EU'}]},
                 {'ticker': 'H', 'exchange': 'NYSE', 'currency': 'USD', 'status': 'In osservazione', 'brokers': ['IBKR'], 'broker_markets': [{'broker': 'IBKR', 'market': 'USA'}]}]}
         elif '/api/ticker-alerts' in path:
             alert_calls.append(route.request.post_data_json)
-            if alert_unavailable:
+            route.fulfill(status=410)
+            return
+        elif '/api/ticker-prices' in path:
+            if watchlist_mode == 'error' or alert_unavailable:
                 route.fulfill(status=503, body='unavailable')
                 return
-            symbols = active_alerts if alert_calls[-1]['mode'] == 'active' else ['C', 'D']
-            payload = {'tickers': [], 'listings': [{'ticker': ticker, 'exchange': 'NYSE'} for ticker in symbols]}
-        elif '/api/ticker-prices' in path:
-            if watchlist_mode == 'error':
-                route.fulfill(status=503, body='unavailable'); return
-            payload = {'rows': [{'ticker': 'A', 'exchange': 'NYSE', 'change_pct': 2.55 if watchlist_mode == 'open' else None}, {'ticker': 'B', 'exchange': 'MIL', 'change_pct': None}]}
+            payload = {'rows': [
+                {'ticker': 'A', 'exchange': 'NYSE', 'change_pct': 2.55 if watchlist_mode == 'open' else None},
+                {'ticker': 'B', 'exchange': 'MIL', 'change_pct': None},
+                {'ticker': 'D', 'exchange': 'NYSE', 'price': breakout_price},
+            ]}
         elif '/api/candles' in path and 'timeframe=H' in path and 'ticker=A&' in path and hourly_phase and 'include_provisional=false' not in path:
             payload = {'before': None, 'hourly_ibkr': True, 'candles': [
                 ['2026-10-30 13:30:00', 100, 103, 99, 102],
@@ -121,12 +124,14 @@ with sync_playwright() as pw:
         else:
             eur = 'ticker=B' in path
             payload = {'position_status': 'ok', 'prices_status': 'ok', 'position': None if no_position else {
-                'currency': 'EUR' if eur else 'USD', 'entry_price': '100', 'entry_quantity': 10,
-                'latest_purchase_date': '2026-10-14',
-                'stop_price': '90', 'stop_quantity': 10, 'stop_reached': True,
-                'profit_1_price': '110', 'profit_1_quantity': 3, 'profit_1_reached': True,
-                'profit_2_price': '120', 'profit_2_quantity': 4,
-                'profit_3_price': '130', 'profit_3_quantity': 3},
+                'currency': 'EUR' if eur else 'USD', 'average_cost': '100', 'quantity': 10,
+                'latest_purchase_date': '2026-10-14', 'stop': '90'},
+                'active_orders': [
+                    {'side': 'BUY', 'type': 'LMT', 'price': '95', 'remaining': 2},
+                    {'side': 'SELL', 'type': 'LMT', 'price': '120', 'remaining': 4},
+                    {'side': 'SELL', 'type': 'LMT', 'price': '130', 'remaining': 3},
+                ],
+                'executed_sells': [{'price': '110', 'quantity': 3}],
                 'quote': {'current_price': 105, 'price_source': 'live', 'price_as_of': '2026-11-30T10:00:00Z'},
                 'fx': {'current_price': 1.25, 'price_source': 'last_known_quote', 'price_as_of': '2026-11-30T10:00:00Z'}}
             if book_enabled and 'ticker=A' in path:
@@ -139,7 +144,7 @@ with sync_playwright() as pw:
     page.route('**/api/**', api)
     page.goto(f'http://127.0.0.1:{server.server_port}')
     expect(page.locator('#levels-summary tbody tr')).to_have_count(7)
-    bid_ask = page.get_by_role('button', name='Bid/Ask', exact=True)
+    bid_ask = page.get_by_role('button', name='Mostra/nascondi Bid/Ask', exact=True)
     expect(bid_ask).to_be_enabled()
     bid_ask.click()
     expect(bid_ask).to_have_attribute('aria-pressed', 'true')
@@ -200,22 +205,21 @@ with sync_playwright() as pw:
     expect(alert_filter).to_be_visible()
     alert_filter.select_option('configured')
     expect(page.locator('#ticker-list button')).to_have_count(2)
-    alert_filter.select_option('active')
-    expect(page.locator('#ticker-list button')).to_have_count(1)
-    expect(page.locator('#ticker-list [data-ticker=C]')).to_be_visible()
-    assert alert_calls[-1] == {'status': 'Attenzione', 'tickers': [], 'listings': [{'ticker': ticker, 'exchange': 'NYSE'} for ticker in 'CDE'], 'mode': 'active'}
-    active_alerts.append('D')
-    page.clock.fast_forward(60_000)
-    expect(page.locator('#ticker-list button')).to_have_count(2)
     alert_unavailable = True
-    alert_filter.select_option('configured')
+    alert_filter.select_option('active')
     expect(page.locator('#ticker-status')).to_contain_text('Allarmi non disponibili')
-    expect(alert_filter).to_have_value('active')
+    expect(alert_filter).to_have_value('configured')
     expect(page.locator('#ticker-list button')).to_have_count(2)
     alert_unavailable = False
     page.locator('#retry-ticker').click()
-    expect(alert_filter).to_have_value('configured')
+    expect(alert_filter).to_have_value('active')
     expect(page.locator('#ticker-status')).to_be_empty()
+    expect(page.locator('#ticker-list button')).to_have_count(1)
+    expect(page.locator('#ticker-list [data-ticker=C]')).to_be_visible()
+    breakout_price = 101
+    page.clock.fast_forward(60_000)
+    expect(page.locator('#ticker-list button')).to_have_count(2)
+    assert not alert_calls
     status_filter.select_option('__all__')
     expect(alert_filter).to_be_hidden()
     expect(broker_filter).to_be_hidden()
@@ -265,19 +269,19 @@ with sync_playwright() as pw:
     journal_panel = page.locator('#journal-panel')
     journal_frame = journal_panel.frame_locator('iframe')
     journal_button.click()
-    expect(journal_panel.get_by_role('heading')).to_have_text('Diario titoli · A')
+    expect(journal_panel.locator('iframe')).to_have_attribute('title', 'Diario titoli di A')
     page.clock.fast_forward(4600)
-    expect(journal_panel.get_by_role('link', name='Accedi a Diario titoli')).to_have_attribute('href', 'http://127.0.0.1:8093/?ticker=A')
+    expect(journal_panel.get_by_role('link', name='Accedi a Diario titoli')).to_have_attribute('href', 'http://127.0.0.1:8093/?ticker=A&exchange=NYSE')
     journal_blocked = False
     journal_panel.get_by_role('button', name='Riprova').click()
     expect(journal_frame.locator('#ticker')).to_have_text('A')
     expect(journal_panel.get_by_role('status')).to_be_hidden()
     page.locator('#ticker-list button[data-ticker=B]').click()
     expect(journal_frame.locator('#ticker')).to_have_text('B')
-    expect(journal_panel.get_by_role('heading')).to_have_text('Diario titoli · B')
+    expect(journal_panel.locator('iframe')).to_have_attribute('title', 'Diario titoli di B')
     assert len(journal_requests) == 2, journal_requests
     assert 'imagePreview=parent' in journal_requests[-1]
-    viewer = page.get_by_role('dialog', name='Nota.png')
+    viewer = page.locator('#journal-image-dialog')
     image_button = journal_frame.get_by_role('button', name='Apri immagine')
     image_button.evaluate("""() => {
         openImage('https://example.test/api/journal/123/image');
@@ -290,11 +294,11 @@ with sync_playwright() as pw:
     expect(viewer).to_be_hidden()
     journal_frame.locator('#ticker').evaluate('() => window.reportEditor(false, false)')
     image_button.click()
-    expect(viewer.get_by_role('img', name='Nota.png')).to_be_visible()
+    expect(viewer.get_by_role('img', name='Nota B Nota.png')).to_be_visible()
     assert viewer.bounding_box()['width'] > journal_panel.bounding_box()['width']
     assert viewer.bounding_box()['width'] == 800
     assert viewer.bounding_box()['height'] == 600
-    resize = viewer.get_by_role('button', name='Ridimensiona immagine con le frecce')
+    resize = viewer.locator('[data-resize="se"]')
     box = resize.bounding_box()
     x, y = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
     page.mouse.move(x, y)
@@ -302,21 +306,24 @@ with sync_playwright() as pw:
     page.mouse.move(x + 40, y + 30, steps=4)
     assert page.evaluate("localStorage.getItem('market-graph.journal-image-size')") is None
     page.mouse.up()
-    assert viewer.bounding_box()['width'] == 880
-    assert viewer.bounding_box()['height'] == 660
-    resize.press('ArrowDown')
+    assert viewer.bounding_box()['width'] == 840
+    assert viewer.bounding_box()['height'] == 630
+    expect(viewer.locator('#journal-image-title')).to_have_text('B')
+    expect(viewer.locator('#journal-image-subtitle')).to_have_text('Nota.png')
     page.keyboard.press('Escape')
     expect(viewer).to_be_hidden()
     expect(image_button).to_be_focused()
     page.set_viewport_size({'width': 390, 'height': 550})
     image_button.click()
-    assert viewer.bounding_box()['width'] == 366
-    assert viewer.bounding_box()['height'] == 526
+    expect(viewer).to_be_visible()
+    assert viewer.bounding_box()['width'] == 358
+    assert viewer.bounding_box()['height'] == 518
     viewer.get_by_role('button', name='Chiudi immagine').click()
     page.set_viewport_size({'width': 1360, 'height': 950})
     image_button.click()
-    assert viewer.bounding_box()['width'] == 880
-    assert viewer.bounding_box()['height'] == 680
+    expect(viewer).to_be_visible()
+    assert viewer.bounding_box()['width'] == 840
+    assert viewer.bounding_box()['height'] == 630
     page.keyboard.press('Escape')
     journal_frame.locator('#ticker').evaluate('() => window.reportEditor(true, true)')
     page.locator('#ticker-list button[data-ticker=A]').click()
@@ -359,9 +366,9 @@ with sync_playwright() as pw:
     expect(ticker_panel).to_be_hidden()
     assert ticker_requests == []
     ticker_button.click()
-    expect(ticker_panel.get_by_role('heading')).to_have_text('Informazioni titolo · A')
+    expect(ticker_panel.locator('iframe')).to_have_attribute('title', 'Informazioni titolo · A')
     expect(ticker_panel.get_by_role('link', name='Accedi a Market Ticker')).to_have_attribute(
-        'href', 'http://127.0.0.1:8094/?ticker=A'
+        'href', 'http://127.0.0.1:8094/?ticker=A&exchange=NYSE'
     )
     ticker_blocked = False
     ticker_panel.get_by_role('button', name='Riprova').click()
@@ -441,7 +448,7 @@ with sync_playwright() as pw:
     page.set_viewport_size({'width': 390, 'height': 850})
     assert journal_panel.bounding_box()['width'] == 380
     expect(grip).to_be_hidden()
-    journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
+    journal_button.click()
     expect(journal_panel).to_be_hidden()
     expect(journal_button).to_be_focused()
     page.set_viewport_size({'width': 1360, 'height': 950})
@@ -457,13 +464,13 @@ with sync_playwright() as pw:
     expect(ticker_grip).to_be_hidden()
     page.set_viewport_size({'width': 1360, 'height': 950})
     expect(ticker_grip).to_have_attribute('aria-valuenow', str(saved_ticker_width))
-    ticker_panel.get_by_role('button', name='Chiudi Informazioni titolo').click()
+    ticker_button.click()
     image_button.click()
-    expect(viewer.get_by_role('img', name='Nota.png')).to_be_visible()
-    assert viewer.bounding_box()['width'] == 880
-    assert viewer.bounding_box()['height'] == 680
+    expect(viewer.get_by_role('img', name='Nota A Nota.png')).to_be_visible()
+    assert viewer.bounding_box()['width'] == 840
+    assert viewer.bounding_box()['height'] == 630
     page.keyboard.press('Escape')
-    journal_panel.get_by_role('button', name='Chiudi Diario titoli').click()
+    journal_button.click()
     expect(page.locator('#manage-custom-pocs')).to_be_enabled()
     page.get_by_role('button', name='Gestisci oggetti').click()
     page.keyboard.press('Escape')
@@ -596,17 +603,15 @@ with sync_playwright() as pw:
     note_text.press('Delete')
     expect(note_text).to_have_value('ota di prova')
     delete = dialog.get_by_role('button', name='Cancella', exact=True)
-    page.once('dialog', lambda confirmation: confirmation.dismiss())
-    delete.click()
     expect(dialog).to_be_visible()
     assert not deleted_ids
     dialog.get_by_role('button', name='Annulla').click()
     expect(dialog).not_to_be_visible()
     expect(page.locator('[data-ticker=\"A\"] .ticker-change')).to_have_text('+2,6%')
     expect(page.locator('[data-ticker=\"B\"] .ticker-change')).to_be_empty()
-    page.locator('#show-ticker-names').uncheck()
+    page.locator('#show-ticker-names').click()
     expect(page.locator('[data-ticker=\"A\"] > span')).not_to_be_visible()
-    page.locator('#show-ticker-names').check()
+    page.locator('#show-ticker-names').click()
     page.get_by_role('button', name='Attiva tema notte', exact=True).click()
     expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
     page.screenshot(path='/tmp/graph-levels-dark.png')
@@ -629,7 +634,6 @@ with sync_playwright() as pw:
     expect(gears).to_have_count(0)
     page.mouse.click(other_x, poc_line_y(other_x, [34, 136, 68]))
     gears.click()
-    page.once('dialog', lambda confirmation: confirmation.accept())
     delete.click()
     expect(dialog).not_to_be_visible()
     expect(gears).to_have_count(0)
@@ -639,19 +643,10 @@ with sync_playwright() as pw:
     note_x, note_y = page.evaluate('window.notePosition')
     page.mouse.click(chart['x'] + note_x + 23, chart['y'] + note_y)
     expect(note_settings).to_be_visible()
-    confirmations = []
-
-    def dismiss_delete(confirmation):
-        confirmations.append(confirmation.message)
-        confirmation.dismiss()
-
-    page.once('dialog', dismiss_delete)
-    page.keyboard.press('Delete')
-    assert confirmations == ['Eliminare questo oggetto dal grafico?']
+    page.keyboard.press('Shift+Delete')
     assert deleted_ids == [other_poc['id']]
     expect(note_settings).to_be_visible()
 
-    page.once('dialog', lambda confirmation: confirmation.accept())
     page.keyboard.press('Delete')
     expect(note_settings).to_have_count(0)
     page.get_by_role('button', name='Gestisci oggetti').click()
@@ -674,9 +669,10 @@ with sync_playwright() as pw:
     expect(page.locator('#fx-status')).to_contain_text('11:00:00 Europe/Rome')
     expect(page.locator('#levels-summary tbody tr').nth(0)).to_contain_text('Live')
     expect(page.locator('#levels-summary tbody tr').nth(0)).to_contain_text('840,00')
-    expect(page.locator('#levels-summary tbody tr').nth(1)).to_contain_text('Live residua')
-    expect(page.locator('#levels-summary tbody tr').nth(1)).to_contain_text('588,00')
-    expect(page.locator('#levels-summary tbody tr').nth(2)).to_contain_text('800,00')
+    expect(page.locator('#levels-summary tbody tr').nth(1)).to_contain_text('Acquisto')
+    expect(page.locator('#levels-summary tbody tr').nth(1)).to_contain_text('800,00')
+    expect(page.locator('#levels-summary tbody tr').nth(2)).to_contain_text('720,00')
+    expect(page.locator('#levels-summary tbody tr').last).to_contain_text('Vendita eseguita')
     page.get_by_role('button', name='Inquadra livelli', exact=True).click()
     page.screenshot(path='/tmp/graph-levels-desktop.png')
     page.get_by_role('button', name='Livelli e prezzo live', exact=True).click()
@@ -733,4 +729,4 @@ with sync_playwright() as pw:
     assert not errors, errors
     browser.close()
 server.shutdown()
-print('Browser workflows passed: drawing, text drag and confirmed deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, provisional hourly replacement, empty/error/recovery, Journal and ticker panel resize and persistence, mobile.')
+print('Browser workflows passed: drawing, text drag and drawing deletion, theme and name preferences, closed-market percentages, minute polling and retry, overlays, USD/EUR, controls, timeframe/ticker changes, provisional hourly replacement, empty/error/recovery, Journal and ticker panel resize and persistence, mobile.')

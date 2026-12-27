@@ -49,17 +49,17 @@ attivo in Market Config. Il valore iniziale è attivo per **Acquistato** e
 **Da vendere**. Scegliendo uno stato con la spunta disattivata si azzera anche
 il filtro broker.
 Quando lo stato ha **Allarmi** abilitato in Market Config, il filtro **Allarmi**
-offre **Tutti**, **Con allarmi** e **Con allarmi attivi**. **Con allarmi** richiede
-una soglia positiva Breakout o Pullback nell’ultima nota del ticker. **Con allarmi
-attivi** richiede anche un massimo successivo sopra il Breakout o un minimo
-successivo sotto il Pullback. Basta un superamento nello storico, anche se il
-prezzo è già rientrato. L’intervallo H/D/W del grafico è indipendente dal filtro.
+offre **Tutti**, **Con allarmi** e **Con allarmi attivi**. Lo stato dell’ultima
+nota deve essere abilitato agli allarmi. **Con allarmi** include i ticker con
+un livello POC, POCC o POCH, una soglia Breakout o Pullback oppure una candela
+piena giornaliera o settimanale. **Con allarmi attivi** richiede almeno un
+semaforo verde e nessun semaforo rosso.
 
-`GET /api/tickers` include `portfolio_statuses` e `alert_statuses`. L’app chiede a Journal i risultati
-per i soli ticker da filtrare, tramite `POST /api/ticker-alerts` in blocchi da
-250. Aggiorna i risultati ogni minuto a pagina visibile e dopo una modifica
-della nota nel diario incorporato. Se il filtro è temporaneamente indisponibile,
-l’elenco precedente resta visibile e si può riprovare.
+La watchlist usa i dati di `GET /api/tickers` e applica il filtro nel browser.
+Per gli allarmi attivi recupera i prezzi mancanti con `POST /api/ticker-prices`
+in gruppi di massimo 250 quotazioni. Ricalcola il filtro ogni minuto a pagina
+visibile. Se i prezzi non sono disponibili, mantiene l’elenco precedente e
+permette di riprovare.
 
 ## Livelli Long Position e prezzo live
 
@@ -219,7 +219,7 @@ per salvare la posizione o premi Esc durante il trascinamento per annullarlo.
 L’ingranaggio in alto apre le proprietà, dove puoi anche modificare le coordinate.
 Per eliminare un disegno o un POC Custom, selezionalo sul grafico e premi
 **Canc**, oppure usa **Cancella** accanto a **Salva** nelle proprietà. Entrambe
-le azioni richiedono conferma.
+le azioni eliminano subito l’oggetto senza chiedere conferma.
 Per estendere un rettangolo man mano che arrivano nuove candele, attiva
 **Estendi all’ultima candela** nelle proprietà del rettangolo.
 
