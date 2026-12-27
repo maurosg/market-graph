@@ -93,6 +93,34 @@ export function computeTrafficLight(item, price, alertStatusKeys) {
   return { state: 'green', title: `${levelKey} (${target}): prezzo sopra o uguale al livello` };
 }
 
+export function computeThresholdTrafficLight(item, price, alertStatusKeys) {
+  if (!item || !alertStatusKeys?.size) return null;
+  const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
+  if (!noteStatus || !alertStatusKeys.has(noteStatus)) return null;
+  const breakout = typeof item.latest_note_breakout === 'number' && Number.isFinite(item.latest_note_breakout)
+    ? item.latest_note_breakout : null;
+  const pullBack = typeof item.latest_note_pull_back === 'number' && Number.isFinite(item.latest_note_pull_back)
+    ? item.latest_note_pull_back : null;
+  if (breakout === null && pullBack === null) {
+    return { state: 'empty', title: 'Allarmi attivi · nessun Breakout o Pull back' };
+  }
+  const parts = [];
+  if (breakout !== null) parts.push(`Breakout ${breakout}`);
+  if (pullBack !== null) parts.push(`Pull back ${pullBack}`);
+  const summary = parts.join(' / ');
+  const hasPrice = typeof price === 'number' && Number.isFinite(price);
+  const breakoutHit = breakout !== null && hasPrice && price > breakout;
+  const historicalPullBackHit = pullBack !== null && Boolean(item.latest_note_pull_back_hit);
+  const pullBackHit = historicalPullBackHit || (pullBack !== null && hasPrice && price < pullBack);
+  if (breakoutHit || pullBackHit) {
+    return { state: 'green', title: `${summary}: soglia raggiunta` };
+  }
+  if (!hasPrice) {
+    return { state: 'empty', title: `${summary} · prezzo non disponibile` };
+  }
+  return { state: 'red', title: `${summary}: soglia non raggiunta` };
+}
+
 function applyTrafficLight(cell, light) {
   if (!cell) return;
   if (!light) {
@@ -150,6 +178,7 @@ export class WatchlistPrices {
       const item = this.itemsByKey.get(key);
       const cached = this.cachedValues.get(key);
       applyTrafficLight(pair.light, computeTrafficLight(item, cached?.price, this.alertStatusKeys));
+      applyTrafficLight(pair.thresholdLight, computeThresholdTrafficLight(item, cached?.price, this.alertStatusKeys));
     }
   }
 
@@ -164,17 +193,23 @@ export class WatchlistPrices {
       const ext = document.createElement('em');
       ext.className = 'ticker-ext-change';
       const light = document.createElement('i');
-      light.className = 'ticker-traffic-light';
+      light.className = 'ticker-traffic-light ticker-traffic-light-poc';
       light.setAttribute('aria-hidden', 'true');
       light.hidden = true;
+      const thresholdLight = document.createElement('i');
+      thresholdLight.className = 'ticker-traffic-light ticker-traffic-light-threshold';
+      thresholdLight.setAttribute('aria-hidden', 'true');
+      thresholdLight.hidden = true;
       const cached = this.cachedValues.get(key);
       if (cached) {
         applyCellEntry(main, cached.main);
         applyCellEntry(ext, cached.ext);
       }
-      applyTrafficLight(light, computeTrafficLight(this.itemsByKey.get(key), cached?.price, this.alertStatusKeys));
-      button.append(main, ext, light);
-      this.cells.set(key, { main, ext, light });
+      const item = this.itemsByKey.get(key);
+      applyTrafficLight(light, computeTrafficLight(item, cached?.price, this.alertStatusKeys));
+      applyTrafficLight(thresholdLight, computeThresholdTrafficLight(item, cached?.price, this.alertStatusKeys));
+      button.append(main, ext, light, thresholdLight);
+      this.cells.set(key, { main, ext, light, thresholdLight });
     }
     this.syncExtColumn();
     this.load();
@@ -216,7 +251,9 @@ export class WatchlistPrices {
           else this.cachedValues.delete(key);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
-          applyTrafficLight(pair?.light, computeTrafficLight(this.itemsByKey.get(key), price, this.alertStatusKeys));
+          const item = this.itemsByKey.get(key);
+          applyTrafficLight(pair?.light, computeTrafficLight(item, price, this.alertStatusKeys));
+          applyTrafficLight(pair?.thresholdLight, computeThresholdTrafficLight(item, price, this.alertStatusKeys));
         }
         this.syncExtColumn();
       }

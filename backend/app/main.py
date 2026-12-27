@@ -171,6 +171,9 @@ async def tickers(request: Request):
             "poch": finite_number(row.get("POCH")),
             "latest_note_status": str(note_info.get("status") or "").strip(),
             "latest_note_poc_level": str(note_info.get("alert_poc_level") or "").strip().upper(),
+            "latest_note_breakout": finite_number(note_info.get("alert_breakout")),
+            "latest_note_pull_back": finite_number(note_info.get("alert_pull_back")),
+            "latest_note_pull_back_hit": bool(note_info.get("alert_pull_back_hit")),
             "brokers": ["IBKR"] if in_ibkr else [],
             "broker_markets": pairs,
         })

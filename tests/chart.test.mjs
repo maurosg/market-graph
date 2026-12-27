@@ -4,7 +4,7 @@ import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.j
 import { computeRegressionTrend, DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
 import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
-import { computeTrafficLight } from '../frontend/watchlist.js';
+import { computeThresholdTrafficLight, computeTrafficLight } from '../frontend/watchlist.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
   time: Date.UTC(2024, 0, index + 1), open: index + 5,
@@ -704,6 +704,39 @@ test('computeTrafficLight shows empty/red/green only for alert-enabled latest no
   // Missing price or missing selected POC level -> empty circle
   assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC', pocc: null }, 115, enabled)?.state, 'empty');
   assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC' }, null, enabled)?.state, 'empty');
+});
+
+test('computeThresholdTrafficLight evaluates breakout, pullback and historical pullback hit', () => {
+  const enabled = new Set(['attenzione']);
+  const base = {
+    latest_note_status: 'Attenzione',
+    latest_note_breakout: null,
+    latest_note_pull_back: null,
+    latest_note_pull_back_hit: false,
+  };
+
+  // Status without alerts_enabled -> hidden
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_status: 'Acquistato' }, 100, enabled), null);
+
+  // No breakout or pullback -> empty
+  assert.equal(computeThresholdTrafficLight(base, 100, enabled)?.state, 'empty');
+
+  // Breakout: green if price > breakout, red if <=
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_breakout: 100 }, 101, enabled)?.state, 'green');
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_breakout: 100 }, 100, enabled)?.state, 'red');
+
+  // Pull back: green if price < pull_back, red if >=
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_pull_back: 90 }, 89.5, enabled)?.state, 'green');
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_pull_back: 90 }, 90, enabled)?.state, 'red');
+
+  // Historical pull back hit keeps it green even if current price is above pull_back (Option 2)
+  assert.equal(
+    computeThresholdTrafficLight({ ...base, latest_note_pull_back: 90, latest_note_pull_back_hit: true }, 95, enabled)?.state,
+    'green',
+  );
+
+  // Missing price without historical hit -> empty
+  assert.equal(computeThresholdTrafficLight({ ...base, latest_note_breakout: 100 }, null, enabled)?.state, 'empty');
 });
 
 test('POC/POCH/POCC default to solid lines and custom line styles override color, width and dash', () => {
