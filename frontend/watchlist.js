@@ -121,6 +121,28 @@ export function computeThresholdTrafficLight(item, price, alertStatusKeys) {
   return { state: 'red', title: `${summary}: soglia non raggiunta` };
 }
 
+export function matchesTrafficLightAlertFilter(item, price, alertStatusKeys, mode) {
+  if (!item || !alertStatusKeys?.size) return false;
+  const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
+  if (!noteStatus || !alertStatusKeys.has(noteStatus)) return false;
+  if (mode === 'configured') {
+    const levelKey = String(item.latest_note_poc_level || '').trim().toUpperCase();
+    const hasPoc = ['POC', 'POCC', 'POCH'].includes(levelKey);
+    const hasBreakout = typeof item.latest_note_breakout === 'number' && Number.isFinite(item.latest_note_breakout);
+    const hasPullBack = typeof item.latest_note_pull_back === 'number' && Number.isFinite(item.latest_note_pull_back);
+    return hasPoc || hasBreakout || hasPullBack;
+  }
+  if (mode === 'active') {
+    const poc = computeTrafficLight(item, price, alertStatusKeys);
+    const threshold = computeThresholdTrafficLight(item, price, alertStatusKeys);
+    if (!poc || !threshold) return false;
+    return (poc.state === 'green' || threshold.state === 'green')
+      && poc.state !== 'red'
+      && threshold.state !== 'red';
+  }
+  return true;
+}
+
 function applyTrafficLight(cell, light) {
   if (!cell) return;
   if (!light) {
@@ -213,6 +235,41 @@ export class WatchlistPrices {
     }
     this.syncExtColumn();
     this.load();
+  }
+
+  async ensurePrices(items, signal) {
+    const missing = items.filter(item => {
+      if (!item.exchange) return false;
+      const cached = this.cachedValues.get(listingKey(item));
+      return !(cached && typeof cached.price === 'number' && Number.isFinite(cached.price));
+    });
+    for (let offset = 0; offset < missing.length; offset += TICKER_BATCH_SIZE) {
+      const listings = missing.slice(offset, offset + TICKER_BATCH_SIZE)
+        .map(({ ticker, exchange }) => ({ ticker, exchange }));
+      const response = await fetch('/api/ticker-prices', {
+        method: 'POST', signal,
+        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ listings }),
+      });
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const payload = await response.json();
+      if (signal?.aborted) return new Map();
+      const prices = new Map(payload.rows.map(row => [listingKey(row), row]));
+      for (const item of listings) {
+        const key = listingKey(item);
+        const row = prices.get(key);
+        const mainTitle = row?.change_mode === 'close'
+          ? 'Variazione di chiusura dell’ultima seduta regolare'
+          : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
+        const extLabel = EXT_SESSION_LABELS[row?.ext_session] || 'Fuori mercato';
+        const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
+        const main = formatChangeEntry(row?.change_pct, mainTitle);
+        const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
+        const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
+        if (main || ext || price !== null) this.cachedValues.set(key, { main, ext, price });
+      }
+    }
+    return new Map(items.map(item => [listingKey(item), this.cachedValues.get(listingKey(item))?.price ?? null]));
   }
 
   async load() {

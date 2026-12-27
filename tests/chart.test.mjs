@@ -4,7 +4,7 @@ import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.j
 import { computeRegressionTrend, DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
 import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
-import { computeThresholdTrafficLight, computeTrafficLight } from '../frontend/watchlist.js';
+import { computeThresholdTrafficLight, computeTrafficLight, matchesTrafficLightAlertFilter } from '../frontend/watchlist.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
   time: Date.UTC(2024, 0, index + 1), open: index + 5,
@@ -737,6 +737,49 @@ test('computeThresholdTrafficLight evaluates breakout, pullback and historical p
 
   // Missing price without historical hit -> empty
   assert.equal(computeThresholdTrafficLight({ ...base, latest_note_breakout: 100 }, null, enabled)?.state, 'empty');
+});
+
+test('matchesTrafficLightAlertFilter aligns active and configured modes with traffic lights', () => {
+  const enabled = new Set(['attenzione']);
+  const base = {
+    latest_note_status: 'Attenzione',
+    latest_note_poc_level: '',
+    poc: 100,
+    pocc: 110,
+    poch: 120,
+    latest_note_breakout: null,
+    latest_note_pull_back: null,
+    latest_note_pull_back_hit: false,
+  };
+
+  // Both empty -> neither configured nor active
+  assert.equal(matchesTrafficLightAlertFilter(base, 105, enabled, 'configured'), false);
+  assert.equal(matchesTrafficLightAlertFilter(base, 105, enabled, 'active'), false);
+
+  // Two greens -> configured & active
+  const twoGreens = { ...base, latest_note_poc_level: 'POC', latest_note_breakout: 102 };
+  assert.equal(matchesTrafficLightAlertFilter(twoGreens, 105, enabled, 'configured'), true);
+  assert.equal(matchesTrafficLightAlertFilter(twoGreens, 105, enabled, 'active'), true);
+
+  // One green (POC) + one empty (no threshold) -> configured & active
+  const pocGreenOnly = { ...base, latest_note_poc_level: 'POC' };
+  assert.equal(matchesTrafficLightAlertFilter(pocGreenOnly, 105, enabled, 'configured'), true);
+  assert.equal(matchesTrafficLightAlertFilter(pocGreenOnly, 105, enabled, 'active'), true);
+
+  // One empty (no POC) + one green (breakout) -> configured & active
+  const thresholdGreenOnly = { ...base, latest_note_breakout: 102 };
+  assert.equal(matchesTrafficLightAlertFilter(thresholdGreenOnly, 105, enabled, 'configured'), true);
+  assert.equal(matchesTrafficLightAlertFilter(thresholdGreenOnly, 105, enabled, 'active'), true);
+
+  // One green + one red -> configured, NOT active
+  const greenAndRed = { ...base, latest_note_poc_level: 'POC', latest_note_breakout: 110 };
+  assert.equal(matchesTrafficLightAlertFilter(greenAndRed, 105, enabled, 'configured'), true);
+  assert.equal(matchesTrafficLightAlertFilter(greenAndRed, 105, enabled, 'active'), false);
+
+  // One red + one empty -> configured, NOT active
+  const redAndEmpty = { ...base, latest_note_poc_level: 'POCH' };
+  assert.equal(matchesTrafficLightAlertFilter(redAndEmpty, 105, enabled, 'configured'), true);
+  assert.equal(matchesTrafficLightAlertFilter(redAndEmpty, 105, enabled, 'active'), false);
 });
 
 test('POC/POCH/POCC default to solid lines and custom line styles override color, width and dash', () => {

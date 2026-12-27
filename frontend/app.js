@@ -8,8 +8,8 @@ import {
   ALL_BROKERS,
   WatchlistPrices,
   buildBrokerMarketOptions,
-  matchTickerAlerts,
   matchesBrokerFilter,
+  matchesTrafficLightAlertFilter,
 } from './watchlist.js';
 import { setupJournal } from './journal.js';
 import { marketTickerNewUrl, setupTickerPanel } from './ticker-panel.js';
@@ -763,20 +763,34 @@ async function applyWatchlistFilters(preferredListing, requested = {
     matchesBrokerFilter(item, filters.broker),
   );
   if (filters.alert !== 'all' && visible.length) {
-    const controller = filterRequest = new AbortController();
-    if (!automatic) showMessage('ticker', 'Caricamento allarmi…');
-    try {
-      visible = await matchTickerAlerts(visible, filters, controller.signal);
-      if (controller.signal.aborted) return;
-    } catch {
-      if (controller.signal.aborted) return;
-      displayWatchlistFilters(appliedFilters);
-      failedFilter = filters;
-      showMessage('ticker', 'Allarmi non disponibili. Elenco ticker non aggiornato.', true);
-      if (!selected) showMessage('chart', 'Seleziona un ticker o riprova il filtro Allarmi.');
-      return;
-    } finally {
-      if (filterRequest === controller) filterRequest = null;
+    if (filters.alert === 'configured') {
+      visible = visible.filter(item =>
+        matchesTrafficLightAlertFilter(item, null, watchlistPrices.alertStatusKeys, 'configured'),
+      );
+    } else {
+      const controller = filterRequest = new AbortController();
+      if (!automatic) showMessage('ticker', 'Caricamento allarmi…');
+      try {
+        const pricesByKey = await watchlistPrices.ensurePrices(visible, controller.signal);
+        if (controller.signal.aborted) return;
+        visible = visible.filter(item =>
+          matchesTrafficLightAlertFilter(
+            item,
+            pricesByKey.get(listingKey(item)) ?? null,
+            watchlistPrices.alertStatusKeys,
+            'active',
+          ),
+        );
+      } catch {
+        if (controller.signal.aborted) return;
+        displayWatchlistFilters(appliedFilters);
+        failedFilter = filters;
+        showMessage('ticker', 'Allarmi non disponibili. Elenco ticker non aggiornato.', true);
+        if (!selected) showMessage('chart', 'Seleziona un ticker o riprova il filtro Allarmi.');
+        return;
+      } finally {
+        if (filterRequest === controller) filterRequest = null;
+      }
     }
   }
 
