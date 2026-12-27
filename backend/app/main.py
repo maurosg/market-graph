@@ -109,12 +109,24 @@ async def active_market_positions(request: Request) -> tuple[set[tuple[str, str]
         return set(), set()
 
 
+async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
+    """Read latest-note status and POC alert selector per listing from Notes Service."""
+    try:
+        response = await request.app.state.client.get(f"{NOTES_URL}/notes/summary")
+        response.raise_for_status()
+        payload = response.json()
+        return payload if isinstance(payload, dict) else {}
+    except (httpx.HTTPError, ValueError, TypeError):
+        return {}
+
+
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, (position_keys, unique_symbols) = await asyncio.gather(
+    first, config, (position_keys, unique_symbols), notes_summary = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
         active_market_positions(request),
+        latest_notes_summary(request),
     )
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
@@ -142,6 +154,8 @@ async def tickers(request: Request):
         )
         market = row.get("market") or "Altro"
         pairs = [{"broker": "IBKR", "market": market}] if in_ibkr else []
+        note_key = f"{normalized_symbol}@{norm_exchange}" if norm_exchange else normalized_symbol
+        note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
         items.append({
             "ticker": symbol,
             "exchange": exchange,
@@ -151,6 +165,11 @@ async def tickers(request: Request):
             "market": market,
             "tick_size": row.get("tick_size"),
             "custom_poc_date": str(row.get("custom_poc_date") or "").strip(),
+            "poc": finite_number(row.get("POC")),
+            "pocc": finite_number(row.get("POCC")),
+            "poch": finite_number(row.get("POCH")),
+            "latest_note_status": str(note_info.get("status") or "").strip(),
+            "latest_note_poc_level": str(note_info.get("alert_poc_level") or "").strip().upper(),
             "brokers": ["IBKR"] if in_ibkr else [],
             "broker_markets": pairs,
         })
@@ -880,8 +899,12 @@ def watchlist_price_row(symbol: str, row: dict) -> dict:
         and row.get("price_source") == "live"
     )
     change_mode = "live" if (regular is not None and is_regular_live) else ("close" if regular is not None else None)
+    best_price = finite_number(row.get("current_price"))
+    if best_price is None:
+        best_price = finite_number(row.get("last_close"))
     return {
         "ticker": symbol,
+        "price": best_price,
         "change_pct": regular,
         "change_mode": change_mode,
         "ext_change_pct": extended,

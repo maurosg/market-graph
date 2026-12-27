@@ -557,10 +557,16 @@ async function savePoccDate(dateStr) {
     }
     const result = await response.json();
     const savedDate = String(result.custom_poc_date || '').trim();
+    const savedPocc = typeof result.profile?.custom_poc_price === 'number' ? result.profile.custom_poc_price : null;
     item.custom_poc_date = savedDate;
+    item.pocc = savedDate ? savedPocc : null;
     for (const row of tickers) {
-      if (listingKey(row) === targetKey) row.custom_poc_date = savedDate;
+      if (listingKey(row) === targetKey) {
+        row.custom_poc_date = savedDate;
+        row.pocc = savedDate ? savedPocc : null;
+      }
     }
+    watchlistPrices.refreshTrafficLights();
     profileCache.set(targetKey, { data: result.profile, loadedAt: Date.now(), customPocDate: savedDate });
     if (listingKey(selected) === targetKey) {
       const wantVisible = Boolean(savedDate);
@@ -788,6 +794,10 @@ async function applyWatchlistFilters(preferredListing, requested = {
     listingKey(item) === listingKey(visibleTickers[index])
     && item.status === visibleTickers[index].status
     && item.name === visibleTickers[index].name)) {
+    visibleTickers = visible;
+    watchlistPrices.items = visible;
+    watchlistPrices.itemsByKey = new Map(visible.map(item => [listingKey(item), item]));
+    watchlistPrices.refreshTrafficLights();
     if (next) selected = next;
     return;
   }
@@ -835,6 +845,7 @@ function syncTickersPayload(payload) {
     collator.compare(a.ticker, b.ticker) || collator.compare(a.exchange, b.exchange));
   const statuses = [...payload.statuses];
   alertStatuses = new Set(payload.alert_statuses ?? []);
+  watchlistPrices.setAlertStatuses(alertStatuses);
   portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
   const populated = new Set(tickers.map(item => item.status));
   if (populated.has('')) statuses.push('');

@@ -75,11 +75,44 @@ function applyCellEntry(cell, entry) {
   cell.title = entry.title;
 }
 
+export function computeTrafficLight(item, price, alertStatusKeys) {
+  if (!item || !alertStatusKeys?.size) return null;
+  const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
+  if (!noteStatus || !alertStatusKeys.has(noteStatus)) return null;
+  const levelKey = String(item.latest_note_poc_level || '').trim().toUpperCase();
+  if (!levelKey || !['POC', 'POCC', 'POCH'].includes(levelKey)) {
+    return { state: 'empty', title: 'Allarmi attivi · nessun POC selezionato' };
+  }
+  const target = levelKey === 'POC' ? item.poc : levelKey === 'POCC' ? item.pocc : item.poch;
+  if (typeof price !== 'number' || !Number.isFinite(price) || typeof target !== 'number' || !Number.isFinite(target)) {
+    return { state: 'empty', title: `Allarmi attivi · ${levelKey} o prezzo non disponibile` };
+  }
+  if (price < target) {
+    return { state: 'red', title: `${levelKey} (${target}): prezzo sotto il livello` };
+  }
+  return { state: 'green', title: `${levelKey} (${target}): prezzo sopra o uguale al livello` };
+}
+
+function applyTrafficLight(cell, light) {
+  if (!cell) return;
+  if (!light) {
+    cell.hidden = true;
+    delete cell.dataset.state;
+    cell.removeAttribute('title');
+    return;
+  }
+  cell.hidden = false;
+  cell.dataset.state = light.state;
+  cell.title = light.title;
+}
+
 /** Refresh visible ticker changes in bounded batches, preserving values while loading. */
 export class WatchlistPrices {
   constructor(list) {
     this.list = list;
     this.items = [];
+    this.itemsByKey = new Map();
+    this.alertStatusKeys = new Set();
     this.cachedValues = new Map();
     this.status = document.getElementById('watchlist-price-status');
     this.retry = document.getElementById('retry-ticker-prices');
@@ -105,21 +138,43 @@ export class WatchlistPrices {
     else delete this.list.dataset.hasExt;
   }
 
+  setAlertStatuses(statuses) {
+    this.alertStatusKeys = new Set(
+      [...(statuses || [])].map(status => String(status || '').trim().toLowerCase()).filter(Boolean),
+    );
+    this.refreshTrafficLights();
+  }
+
+  refreshTrafficLights() {
+    for (const [key, pair] of this.cells || []) {
+      const item = this.itemsByKey.get(key);
+      const cached = this.cachedValues.get(key);
+      applyTrafficLight(pair.light, computeTrafficLight(item, cached?.price, this.alertStatusKeys));
+    }
+  }
+
   select(items) {
     this.items = items;
+    this.itemsByKey = new Map(items.map(item => [listingKey(item), item]));
     this.cells = new Map();
     for (const button of this.list.querySelectorAll('button[data-listing]')) {
+      const key = button.dataset.listing;
       const main = document.createElement('em');
       main.className = 'ticker-change';
       const ext = document.createElement('em');
       ext.className = 'ticker-ext-change';
-      const cached = this.cachedValues.get(button.dataset.listing);
+      const light = document.createElement('i');
+      light.className = 'ticker-traffic-light';
+      light.setAttribute('aria-hidden', 'true');
+      light.hidden = true;
+      const cached = this.cachedValues.get(key);
       if (cached) {
         applyCellEntry(main, cached.main);
         applyCellEntry(ext, cached.ext);
       }
-      button.append(main, ext);
-      this.cells.set(button.dataset.listing, { main, ext });
+      applyTrafficLight(light, computeTrafficLight(this.itemsByKey.get(key), cached?.price, this.alertStatusKeys));
+      button.append(main, ext, light);
+      this.cells.set(key, { main, ext, light });
     }
     this.syncExtColumn();
     this.load();
@@ -156,10 +211,12 @@ export class WatchlistPrices {
           const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
           const main = formatChangeEntry(row?.change_pct, mainTitle);
           const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
-          if (main || ext) this.cachedValues.set(key, { main, ext });
+          const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
+          if (main || ext || price !== null) this.cachedValues.set(key, { main, ext, price });
           else this.cachedValues.delete(key);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
+          applyTrafficLight(pair?.light, computeTrafficLight(this.itemsByKey.get(key), price, this.alertStatusKeys));
         }
         this.syncExtColumn();
       }

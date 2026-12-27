@@ -3,12 +3,16 @@ export function setupPreferences(chart) {
   const root = document.documentElement;
   const button = document.getElementById('theme-toggle');
   const names = document.getElementById('show-ticker-names');
+  const trafficLights = document.getElementById('show-traffic-lights');
   const summary = document.getElementById('toggle-summary');
   const panel = document.getElementById('levels-panel');
   const watchlistToggle = document.getElementById('watchlist-toggle');
   const watchlistPanel = document.getElementById('watchlist-panel');
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
   try { names.checked = localStorage.getItem('market-graph.show-names') !== 'false'; } catch {}
+  if (trafficLights) {
+    try { trafficLights.checked = localStorage.getItem('market-graph.show-traffic-lights') !== 'false'; } catch {}
+  }
   const applyTheme = () => {
     const label = root.dataset.theme === 'dark' ? 'Attiva tema giorno' : 'Attiva tema notte';
     button.setAttribute('aria-label', label);
@@ -24,6 +28,13 @@ export function setupPreferences(chart) {
   names.addEventListener('change', () => {
     applyNames();
     store('market-graph.show-names', String(names.checked));
+  });
+  const applyTrafficLights = () => {
+    if (trafficLights) root.dataset.showTrafficLights = String(trafficLights.checked);
+  };
+  trafficLights?.addEventListener('change', () => {
+    applyTrafficLights();
+    store('market-graph.show-traffic-lights', String(trafficLights.checked));
   });
   try { panel.hidden = localStorage.getItem('market-graph.show-summary') === 'false'; } catch {}
   const applySummary = () => {
@@ -52,5 +63,6 @@ export function setupPreferences(chart) {
   }
   applySummary();
   applyNames();
+  applyTrafficLights();
   applyTheme();
 }

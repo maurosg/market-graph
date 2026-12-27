@@ -4,6 +4,7 @@ import { CandleChart, candleTime, weeklyBusinessDate } from '../frontend/chart.j
 import { computeRegressionTrend, DrawingTools, formatDrawingPrice, formatMeasureLabel } from '../frontend/drawingTools.js';
 import { noteAlertLevels } from '../frontend/levels.js';
 import { DASH_PATTERNS, resolveLineStyles } from '../frontend/lineConfig.js';
+import { computeTrafficLight } from '../frontend/watchlist.js';
 
 const bars = Array.from({ length: 600 }, (_, index) => ({
   time: Date.UTC(2024, 0, index + 1), open: index + 5,
@@ -679,6 +680,30 @@ test('native POCC draws volume profile and horizontal line from start date towar
   // Horizontal POCC line starts at startX and ends at plotWidth
   assert.equal(moves.at(-1)[0], startX);
   assert.equal(lines.at(-1)[0], chart.plotWidth);
+});
+
+test('computeTrafficLight shows empty/red/green only for alert-enabled latest note statuses', () => {
+  const enabled = new Set(['analisi']);
+  const base = { latest_note_status: 'Analisi', latest_note_poc_level: '', poc: 100, pocc: 110, poch: 120 };
+
+  // Status without alerts_enabled -> no circle
+  assert.equal(computeTrafficLight({ ...base, latest_note_status: 'Acquistato' }, 115, enabled), null);
+  assert.equal(computeTrafficLight({ ...base, latest_note_status: '' }, 115, enabled), null);
+
+  // Alert-enabled status with "-" -> empty circle
+  assert.equal(computeTrafficLight(base, 115, enabled)?.state, 'empty');
+
+  // Alert-enabled status with POC/POCC/POCH -> red if price < level, green if >= level
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POC' }, 99.5, enabled)?.state, 'red');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POC' }, 100, enabled)?.state, 'green');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC' }, 109.9, enabled)?.state, 'red');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC' }, 112, enabled)?.state, 'green');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCH' }, 119, enabled)?.state, 'red');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCH' }, 125, enabled)?.state, 'green');
+
+  // Missing price or missing selected POC level -> empty circle
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC', pocc: null }, 115, enabled)?.state, 'empty');
+  assert.equal(computeTrafficLight({ ...base, latest_note_poc_level: 'POCC' }, null, enabled)?.state, 'empty');
 });
 
 test('POC/POCH/POCC default to solid lines and custom line styles override color, width and dash', () => {
