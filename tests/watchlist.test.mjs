@@ -55,6 +55,7 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     textContent: '',
     dataset: {},
     title: '',
+    setAttribute(name, value) { this[name] = String(value); },
     removeAttribute(name) { if (name === 'title') this.title = ''; },
   });
   const makeButton = listing => ({
@@ -86,6 +87,12 @@ test('WatchlistPrices keeps previous changes visible while refreshing, omits loa
     const prices = new WatchlistPrices(list);
     prices.select([{ ticker: 'DAN', exchange: 'MIL' }, { ticker: 'DAN', exchange: 'NYSE' }]);
     assert.equal(status.textContent, '');
+    const indicators = buttons[0].children.slice(2);
+    assert.deepEqual(indicators.map(cell => cell.className), [
+      'ticker-traffic-light ticker-traffic-light-poc',
+      'ticker-traffic-light ticker-traffic-light-threshold',
+    ]);
+    assert.ok(indicators.every(cell => cell['aria-hidden'] === 'true' && cell.hidden));
 
     resolvers.shift()([
       { ticker: 'DAN', exchange: 'MIL', change_pct: 1.5, change_mode: 'close' },
