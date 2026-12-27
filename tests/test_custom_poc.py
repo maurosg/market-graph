@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -174,6 +175,82 @@ class CustomPocTest(unittest.TestCase):
                 self.assertEqual(response.json()["end"], "2026-11-30")
                 # Non-month-end date is rejected with 422
                 self.assertEqual(client.post("/api/custom-poc?ticker=abc", json={**payload, "start": "2026-10-15"}).status_code, 422)
+            finally:
+                graph.app.state.client = original
+                client.portal.call(mock.aclose)
+
+    def test_native_pocc_updates_ticker_recalculates_and_clears(self):
+        calls = []
+
+        def handler(request):
+            calls.append((request.method, request.url.path, dict(request.url.params), request.content.decode()))
+            if request.url.path == "/config/market":
+                return httpx.Response(200, json={"payload": {"volume_profile_distribution": "min-max"}})
+            if request.method == "PUT" and request.url.path == "/tickers/ABC":
+                return httpx.Response(200, json={"ticker": "ABC", "exchange": "NASDAQ"})
+            if request.method == "GET" and request.url.path == "/market-data/weekly-volume-profile":
+                custom_date = request.url.params.get("custom_poc_date", "")
+                return httpx.Response(200, json={
+                    "ticker": "ABC",
+                    "volume_profile": [[10.0, 100.0]],
+                    "volume_high_profile": [[11.0, 80.0]],
+                    "custom_volume_profile": [[12.0, 60.0]] if custom_date else [],
+                    "poc_price": 10.0,
+                    "poch_price": 11.0,
+                    "poch_peak_date": "2026-01-05",
+                    "custom_poc_price": 12.0 if custom_date else None,
+                    "custom_poc_date": custom_date,
+                })
+            if request.method == "PATCH" and request.url.path == "/tickers/ABC/poc-levels":
+                return httpx.Response(200, json={"ticker": "ABC", "exchange": "NASDAQ"})
+            return httpx.Response(404)
+
+        with TestClient(graph.app) as client:
+            original = graph.app.state.client
+            mock = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+            graph.app.state.client = mock
+            try:
+                # Set POCC date
+                resp = client.put("/api/pocc", json={
+                    "ticker": "abc", "exchange": "NASDAQ", "custom_poc_date": "2026-06-01", "tick_size": 0.01,
+                })
+                self.assertEqual(resp.status_code, 200)
+                body = resp.json()
+                self.assertEqual(body["custom_poc_date"], "2026-06-01")
+                self.assertEqual(body["profile"]["custom_poc_price"], 12.0)
+                self.assertEqual(body["profile"]["custom_volume_profile"], [[12.0, 60.0]])
+
+                # Verify poc-levels sync happened with POCC=12.0
+                patch_calls = [c for c in calls if c[0] == "PATCH" and c[1] == "/tickers/ABC/poc-levels"]
+                self.assertEqual(len(patch_calls), 1)
+                self.assertEqual(json.loads(patch_calls[0][3])["POCC"], 12.0)
+
+                # Clear POCC date
+                clear = client.put("/api/pocc", json={
+                    "ticker": "abc", "exchange": "NASDAQ", "custom_poc_date": "",
+                })
+                self.assertEqual(clear.status_code, 200)
+                self.assertEqual(clear.json()["custom_poc_date"], "")
+                self.assertIsNone(clear.json()["profile"]["custom_poc_price"])
+                patch_calls = [c for c in calls if c[0] == "PATCH" and c[1] == "/tickers/ABC/poc-levels"]
+                self.assertEqual(len(patch_calls), 2)
+                self.assertIsNone(json.loads(patch_calls[1][3])["POCC"])
+
+                # Invalid date rejected
+                invalid = client.put("/api/pocc", json={
+                    "ticker": "abc", "exchange": "NASDAQ", "custom_poc_date": "2026-99-99",
+                })
+                self.assertEqual(invalid.status_code, 422)
+
+                # poc_custom option persists in chart-config and line style is allowed
+                cfg = client.patch("/api/chart-config?ticker=ABC&exchange=NASDAQ", json={"poc_custom": True})
+                self.assertEqual(cfg.status_code, 200)
+                self.assertTrue(cfg.json()["options"]["poc_custom"])
+                style = client.put("/api/global-config", json={
+                    "line_styles": {"poc_custom": {"color": "#7e22ce", "width": 2.0, "dash": "dashed"}},
+                })
+                self.assertEqual(style.status_code, 200)
+                self.assertEqual(style.json()["line_styles"]["poc_custom"]["color"], "#7e22ce")
             finally:
                 graph.app.state.client = original
                 client.portal.call(mock.aclose)

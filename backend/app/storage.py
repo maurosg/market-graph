@@ -4,7 +4,7 @@ import json
 from threading import Lock
 from typing import Any
 
-DEFAULT_OPTIONS = {"poc_all": False, "poc_high": False}
+DEFAULT_OPTIONS = {"poc_all": False, "poc_high": False, "poc_custom": False}
 DRAWING_TYPES = ("measure", "segment", "horizontal", "rectangle", "regression", "arc", "text")
 STORED_OBJECT_TYPES = ("custom_poc", *DRAWING_TYPES)
 
@@ -86,6 +86,7 @@ def normalize_options(raw: dict[str, Any] | None) -> dict[str, Any]:
         merged.update(raw)
     merged["poc_all"] = bool(merged.get("poc_all", False))
     merged["poc_high"] = bool(merged.get("poc_high", False))
+    merged["poc_custom"] = bool(merged.get("poc_custom", False))
     if "calculator" in merged and merged["calculator"] is None:
         merged.pop("calculator", None)
     return merged

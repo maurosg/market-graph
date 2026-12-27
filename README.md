@@ -257,6 +257,27 @@ la data al passaggio del mouse. In W è ancorata alla relativa settimana, in H
 alla prima candela della data. Il backend inoltra la data `poch_peak_date`
 restituita da Market Data insieme al profilo.
 
+## Livello POCC nativo
+
+Il pulsante **POCC** accanto a **POC** e **POCH** gestisce il livello `POCC`
+anagrafico letto da Ticker Service (`custom_poc_date`), senza form parametri
+dedicata e con uno stile globale unico configurabile in **Configurazione**
+(`POCC (custom)`).
+
+- Se `custom_poc_date` è già impostata, il pulsante mostra o nasconde il livello
+  sul grafico senza rimuovere la data.
+- Se `custom_poc_date` è vuota, attivare **POCC** entra in modalità
+  posizionamento: cliccando una candela imposta la data di inizio (`Esc` per
+  annullare).
+- La data di inizio è modificabile graficamente trascinando la linea verticale o
+  la sua maniglia in basso (normalizzata a `YYYY-MM-DD`: lunedì in W, primo del
+  mese in M, data UTC in D/H/4H).
+- Ogni modifica aggiorna `custom_poc_date` via `PUT /api/pocc`, ricalcola subito
+  il profilo sul grafico e sincronizza il livello `POCC` su Ticker Service.
+- Per eliminare il POCC e cancellare `custom_poc_date`, seleziona la linea o la
+  maniglia sul grafico e premi **Canc**/`Backspace` oppure il pulsante **✕** in
+  alto sulla linea.
+
 ## Diario titoli
 
 Il pulsante **Diario titoli** fra Configurazione e Giorno/Notte apre a destra le

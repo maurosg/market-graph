@@ -568,26 +568,86 @@ test('disabling auto scale locks range and allows free 2D mouse panning', () => 
   assert.deepEqual(states, [false, true]);
 });
 
-test('volume profile state updates POC all and high toggles independently', () => {
+test('volume profile state updates POC all, high and custom toggles independently', () => {
   const chart = atLatest();
   const profile = {
     volume_profile: [[10, 100], [20, 250]],
     volume_high_profile: [[15, 80], [25, 190]],
+    custom_volume_profile: [[12, 60], [22, 180]],
     poc_price: 20,
     poch_price: 25,
+    custom_poc_price: 22,
+    custom_poc_date: '2026-01-15',
   };
   chart.setVolumeProfile(profile, { poc_all: true, poc_high: false });
-  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: false });
+  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: false, poc_custom: false });
   assert.equal(chart.volumeProfile.poc_price, 20);
-  chart.setVolumeProfile(undefined, { poc_all: true, poc_high: true });
-  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: true });
+  chart.setVolumeProfile(undefined, { poc_all: true, poc_high: true, poc_custom: true });
+  assert.deepEqual(chart.pocOptions, { poc_all: true, poc_high: true, poc_custom: true });
   assert.equal(chart.volumeProfile.poch_price, 25);
+  assert.equal(chart.volumeProfile.custom_poc_price, 22);
 });
 
-test('POC/POCH default to solid lines and custom line styles override color, width and dash', () => {
+test('native POCC supports single-click placement, handle drag and selection/deletion', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {} };
+  chart.point = event => event;
+  const bars = chart.bars;
+  const startBar = bars[bars.length - 10];
+  const targetBar = bars[bars.length - 5];
+  const startDate = new Date(startBar.time).toISOString().slice(0, 10);
+
+  let placedTime = null;
+  chart.selectPoccDate(time => { placedTime = time; });
+  const placeX = chart.xAt(bars.length - 10);
+  chart.pointerDown({ button: 0, isPrimary: true, pointerId: 1, x: placeX, y: 120, type: 'pointerdown' });
+  chart.pointerUp({ type: 'pointerup', button: 0, isPrimary: true, pointerId: 1, x: placeX, y: 120 });
+  assert.equal(placedTime, startBar.time);
+  assert.equal(chart.poccPlacement, null);
+
+  let movedTime = null;
+  let deleted = false;
+  chart.setPoccHandlers({
+    onMove: time => { movedTime = time; },
+    onDelete: () => { deleted = true; },
+  });
+  chart.setVolumeProfile({
+    volume_profile: [],
+    volume_high_profile: [],
+    custom_volume_profile: [[10, 100]],
+    custom_poc_price: 10,
+    custom_poc_date: startDate,
+  }, { poc_all: false, poc_high: false, poc_custom: true });
+
+  const handle = chart.poccHandle();
+  assert.ok(handle);
+  assert.equal(handle.date, startDate);
+
+  // Clicking the handle selects POCC without moving
+  chart.pointerDown({ button: 0, isPrimary: true, pointerId: 2, x: handle.x, y: handle.y, type: 'pointerdown' });
+  chart.pointerUp({ type: 'pointerup', button: 0, isPrimary: true, pointerId: 2, x: handle.x, y: handle.y });
+  assert.equal(chart.poccSelected, true);
+  assert.equal(movedTime, null);
+
+  // Dragging the handle moves POCC start date
+  const targetX = chart.xAt(bars.length - 5);
+  chart.pointerDown({ button: 0, isPrimary: true, pointerId: 3, x: handle.x, y: handle.y, type: 'pointerdown' });
+  chart.pointerMove({ isPrimary: true, pointerId: 3, x: targetX, y: handle.y, type: 'pointermove' });
+  chart.pointerUp({ type: 'pointerup', button: 0, isPrimary: true, pointerId: 3, x: targetX, y: handle.y });
+  assert.equal(movedTime, targetBar.time);
+
+  // Clearing custom_poc_date deselects POCC
+  chart.setVolumeProfile({ custom_volume_profile: [], custom_poc_price: null, custom_poc_date: '' }, { poc_custom: false });
+  assert.equal(chart.poccSelected, false);
+  assert.equal(deleted, false);
+});
+
+test('POC/POCH/POCC default to solid lines and custom line styles override color, width and dash', () => {
   const defaults = resolveLineStyles({}, 'light');
   assert.equal(defaults.poc_all.dash, 'solid');
   assert.equal(defaults.poc_high.dash, 'solid');
+  assert.equal(defaults.poc_custom.dash, 'solid');
   assert.deepEqual(DASH_PATTERNS[defaults.poc_all.dash], []);
   assert.equal(defaults.stop.dash, 'dashed');
   assert.equal(defaults.live.dash, 'dotted');

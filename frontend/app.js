@@ -23,6 +23,7 @@ const brokerFilter = byId('broker-filter');
 const alertFilter = byId('alert-filter');
 const pocAllButton = byId('toggle-poc-all');
 const pocHighButton = byId('toggle-poc-high');
+const pocCustomButton = byId('toggle-poc-custom');
 const autoScaleButton = byId('toggle-auto-scale');
 const timeframeButtons = document.querySelectorAll('[data-timeframe]');
 const dateFormats = {
@@ -44,7 +45,7 @@ const sessionTimeZones = new WeakMap();
 const STORAGE_KEY = 'market-graph.selection';
 const ALL_STATUSES = '__all__';
 
-const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false }, drawings: [] });
+const emptyChartConfig = () => ({ schema_version: 1, options: { poc_all: false, poc_high: false, poc_custom: false }, drawings: [] });
 
 let saved = {};
 try {
@@ -69,8 +70,35 @@ let configController;
 let loadedConfigListing = null;
 let chartConfig = emptyChartConfig();
 const chartWrites = new Map();
+let poccPlacing = false;
+let poccSaving = false;
 let requestedAnchor;
 let hoverBar;
+
+function poccIsoDateFromBarTime(time, tf) {
+  if (tf === 'W') return new Date(time - 4 * 86_400_000).toISOString().slice(0, 10);
+  const d = new Date(time);
+  if (tf === 'M') return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString().slice(0, 10);
+  return d.toISOString().slice(0, 10);
+}
+
+function setPoccFeedback(message) {
+  const feedback = byId('custom-poc-feedback');
+  const status = byId('custom-poc-status');
+  const retry = byId('retry-custom-poc');
+  if (!feedback || !status) return;
+  feedback.hidden = !message;
+  status.textContent = message;
+  if (retry) retry.hidden = true;
+}
+
+function cancelPoccPlacement() {
+  if (!poccPlacing) return;
+  poccPlacing = false;
+  chart.selectPoccDate(null);
+  setPoccFeedback('');
+  syncPocButtons();
+}
 
 function syncAutoScale(enabled) {
   autoScaleButton.setAttribute('aria-pressed', String(enabled));
@@ -360,19 +388,37 @@ function syncPocButtons() {
   const disabled = !selected || loadedConfigListing !== listingKey(selected) || chartWrites.has(listingKey(selected));
   pocAllButton.disabled = disabled;
   pocHighButton.disabled = disabled;
+  pocCustomButton.disabled = disabled || poccSaving;
   const allOn = Boolean(chartConfig.options?.poc_all);
   const highOn = Boolean(chartConfig.options?.poc_high);
+  const customOn = Boolean(chartConfig.options?.poc_custom) || poccPlacing;
+  const hasCustomDate = Boolean(selected?.custom_poc_date);
   pocAllButton.setAttribute('aria-pressed', String(allOn));
   pocAllButton.setAttribute('aria-label', (allOn ? 'Disattiva' : 'Attiva') + " Volume Profile e POC su tutto l'orizzonte");
   pocHighButton.setAttribute('aria-pressed', String(highOn));
   pocHighButton.setAttribute('aria-label', (highOn ? 'Disattiva' : 'Attiva') + ' Volume Profile e POC dal massimo ad oggi');
+  pocCustomButton.setAttribute('aria-pressed', String(customOn));
+  pocCustomButton.setAttribute(
+    'aria-label',
+    poccPlacing
+      ? 'Annulla posizionamento POCC'
+      : customOn
+        ? 'Disattiva Volume Profile e POCC da data custom'
+        : hasCustomDate
+          ? 'Attiva Volume Profile e POCC da data custom'
+          : 'Imposta data di inizio POCC sul grafico',
+  );
+  pocCustomButton.title = hasCustomDate
+    ? `Volume Profile e POCC dal ${selected.custom_poc_date}`
+    : 'Imposta data di inizio POCC sul grafico';
 }
 
 async function ensureVolumeProfile(item) {
   if (!item) return;
   const signal = loadController?.signal;
+  const customDate = String(item.custom_poc_date || '').trim();
   const cached = profileCache.get(listingKey(item));
-  if (cached && Date.now() - cached.loadedAt <= CACHE_AGE) {
+  if (cached && cached.customPocDate === customDate && Date.now() - cached.loadedAt <= CACHE_AGE) {
     chart.setVolumeProfile(cached.data, chartConfig.options);
     return;
   }
@@ -381,10 +427,11 @@ async function ensureVolumeProfile(item) {
   if (Number.isFinite(Number(item.tick_size)) && Number(item.tick_size) > 0) {
     params.set('tick_size', String(item.tick_size));
   }
+  if (customDate) params.set('custom_poc_date', customDate);
   try {
     const data = await getJson('/api/volume-profile?' + params, signal);
     if (signal?.aborted || listingKey(selected) !== listingKey(item)) return;
-    profileCache.set(listingKey(item), { data, loadedAt: Date.now() });
+    profileCache.set(listingKey(item), { data, loadedAt: Date.now(), customPocDate: customDate });
     chart.setVolumeProfile(data, chartConfig.options);
   } catch {
     // Profile overlay is optional and must not block candles.
@@ -394,7 +441,7 @@ async function ensureVolumeProfile(item) {
 function applyChartConfig(remote) {
   chartConfig = {
     schema_version: remote.schema_version || 1,
-    options: { poc_all: false, poc_high: false, ...(remote.options || {}) },
+    options: { poc_all: false, poc_high: false, poc_custom: false, ...(remote.options || {}) },
     drawings: Array.isArray(remote.drawings) ? remote.drawings : [],
   };
   syncPocButtons();
@@ -405,11 +452,12 @@ function applyChartConfig(remote) {
 
 async function loadChartConfig(item, retry = false) {
   if (!retry && item && loadedConfigListing === listingKey(item)) {
-    if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
+    if (chartConfig.options.poc_all || chartConfig.options.poc_high || chartConfig.options.poc_custom) {
       ensureVolumeProfile(item);
     }
     return;
   }
+  cancelPoccPlacement();
   configController?.abort();
   loadedConfigListing = null;
   chartConfig = emptyChartConfig();
@@ -427,7 +475,7 @@ async function loadChartConfig(item, retry = false) {
     if (controller.signal.aborted || listingKey(selected) !== listingKey(item)) return;
     loadedConfigListing = listingKey(item);
     applyChartConfig(remote);
-    if (chartConfig.options.poc_all || chartConfig.options.poc_high) {
+    if (chartConfig.options.poc_all || chartConfig.options.poc_high || chartConfig.options.poc_custom) {
       await ensureVolumeProfile(item);
     }
   } catch {
@@ -470,12 +518,93 @@ async function togglePoc(key) {
   if (!item) return;
   try {
     await saveChartPatch({ [key]: !chartConfig.options[key] });
-    if (selected === item && (chartConfig.options.poc_all || chartConfig.options.poc_high)) {
+    if (selected === item && (chartConfig.options.poc_all || chartConfig.options.poc_high || chartConfig.options.poc_custom)) {
       ensureVolumeProfile(item);
     }
   } catch {
     if (selected === item) customPocs.reportSaveFailure();
   }
+}
+
+async function savePoccDate(dateStr) {
+  const item = selected;
+  if (!item || !item.exchange || poccSaving) return;
+  const targetKey = listingKey(item);
+  poccSaving = true;
+  syncPocButtons();
+  setPoccFeedback(dateStr ? 'Salvataggio e calcolo POCC…' : 'Cancellazione POCC…');
+  try {
+    const tickSize = Number(item.tick_size);
+    const response = await fetch('/api/pocc', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        ticker: item.ticker,
+        exchange: item.exchange,
+        custom_poc_date: dateStr,
+        tick_size: Number.isFinite(tickSize) && tickSize > 0 ? tickSize : null,
+      }),
+    });
+    if (!response.ok) {
+      let detail = 'Salvataggio POCC non riuscito.';
+      try {
+        const body = await response.json();
+        if (typeof body?.detail === 'string') detail = body.detail;
+      } catch {
+        // Keep fallback error message.
+      }
+      throw new Error(detail);
+    }
+    const result = await response.json();
+    const savedDate = String(result.custom_poc_date || '').trim();
+    item.custom_poc_date = savedDate;
+    for (const row of tickers) {
+      if (listingKey(row) === targetKey) row.custom_poc_date = savedDate;
+    }
+    profileCache.set(targetKey, { data: result.profile, loadedAt: Date.now(), customPocDate: savedDate });
+    if (listingKey(selected) === targetKey) {
+      const wantVisible = Boolean(savedDate);
+      if (Boolean(chartConfig.options.poc_custom) !== wantVisible) {
+        await saveChartPatch({ poc_custom: wantVisible });
+      }
+      if (!wantVisible) chart.setPoccSelected(false);
+      chart.setVolumeProfile(result.profile, chartConfig.options);
+      setPoccFeedback('');
+    }
+  } catch (error) {
+    if (listingKey(selected) === targetKey) {
+      setPoccFeedback(error instanceof Error ? error.message : 'Errore salvataggio POCC.');
+    }
+  } finally {
+    poccSaving = false;
+    syncPocButtons();
+  }
+}
+
+async function togglePocCustom() {
+  const item = selected;
+  if (!item || poccSaving) return;
+  if (poccPlacing) {
+    cancelPoccPlacement();
+    return;
+  }
+  if (chartConfig.options.poc_custom) {
+    chart.setPoccSelected(false);
+    await togglePoc('poc_custom');
+    return;
+  }
+  if (String(item.custom_poc_date || '').trim()) {
+    await togglePoc('poc_custom');
+    return;
+  }
+  poccPlacing = true;
+  syncPocButtons();
+  setPoccFeedback('Clicca una candela sul grafico per impostare la data di inizio del POCC (Esc per annullare).');
+  chart.selectPoccDate(time => {
+    poccPlacing = false;
+    syncPocButtons();
+    void savePoccDate(poccIsoDateFromBarTime(time, timeframe));
+  });
 }
 
 function refreshImportedHistory(ticker, exchange) {
@@ -824,6 +953,27 @@ setInterval(refreshHourlyCandles, 60_000);
 document.addEventListener('visibilitychange', refreshHourlyCandles);
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
 pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
+pocCustomButton.addEventListener('click', () => void togglePocCustom());
+chart.setPoccHandlers({
+  onMove: time => void savePoccDate(poccIsoDateFromBarTime(time, timeframe)),
+  onDelete: () => void savePoccDate(''),
+});
+window.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && poccPlacing) {
+    event.preventDefault();
+    cancelPoccPlacement();
+    return;
+  }
+  if ((event.key !== 'Delete' && event.key !== 'Backspace') || !chart.poccSelected || poccSaving
+      || event.defaultPrevented || event.repeat || event.isComposing
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey
+      || event.target.isContentEditable || event.target.closest?.('input, textarea, select, [role="textbox"]')
+      || document.querySelector('dialog[open]')) {
+    return;
+  }
+  event.preventDefault();
+  void savePoccDate('');
+});
 autoScaleButton.addEventListener('click', () => chart.setAutoScale(!chart.isAutoScale()));
 timeframeButtons.forEach(button => button.addEventListener('click', () => {
   if (timeframe === button.dataset.timeframe) return;

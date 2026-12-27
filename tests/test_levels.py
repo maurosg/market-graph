@@ -316,7 +316,7 @@ class WatchlistTest(GraphTestCase):
             initial = client.get('/api/chart-config', params={'ticker': 'aapl', 'exchange': 'NASDAQ'})
             self.assertEqual(initial.status_code, 200)
             self.assertEqual(initial.json()['ticker'], 'AAPL')
-            self.assertEqual(initial.json()['options'], {'poc_all': False, 'poc_high': False})
+            self.assertEqual(initial.json()['options'], {'poc_all': False, 'poc_high': False, 'poc_custom': False})
             self.assertEqual(initial.json()['drawings'], [])
 
             saved = client.put('/api/chart-config', params={'ticker': 'AAPL', 'exchange': 'NASDAQ'}, json={

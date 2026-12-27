@@ -208,7 +208,12 @@ export class CandleChart {
     this.levelsVisible = true;
     this.volumeProfile = null;
     this.customPocs = [];
-    this.pocOptions = { poc_all: false, poc_high: false };
+    this.pocOptions = { poc_all: false, poc_high: false, poc_custom: false };
+    this.poccSelected = false;
+    this.poccPlacement = null;
+    this.onPoccMove = null;
+    this.onPoccDelete = null;
+    this.onPoccSelect = null;
     this.lineStyles = {};
     this.spacing = DEFAULT_SPACING;
     this.right = 0;
@@ -358,8 +363,36 @@ export class CandleChart {
   setVolumeProfile(profile, options) {
     if (profile !== undefined) this.volumeProfile = profile;
     if (options !== undefined) {
-      this.pocOptions = { poc_all: Boolean(options.poc_all), poc_high: Boolean(options.poc_high) };
+      this.pocOptions = {
+        poc_all: Boolean(options.poc_all),
+        poc_high: Boolean(options.poc_high),
+        poc_custom: Boolean(options.poc_custom),
+      };
     }
+    if (!this.pocOptions.poc_custom || !this.volumeProfile?.custom_poc_date) {
+      this.poccSelected = false;
+    }
+    this.schedule(true);
+  }
+
+  setPoccHandlers({ onMove = null, onDelete = null, onSelect = null } = {}) {
+    this.onPoccMove = onMove;
+    this.onPoccDelete = onDelete;
+    this.onPoccSelect = onSelect;
+  }
+
+  selectPoccDate(onSelect) {
+    if (onSelect) this.rangeSelection = null;
+    this.poccPlacement = onSelect ? { onSelect } : null;
+    if (this.pocSettingsLayer) this.pocSettingsLayer.hidden = Boolean(onSelect || this.rangeSelection);
+    this.schedule();
+  }
+
+  setPoccSelected(selected) {
+    const next = Boolean(selected) && this.pocOptions.poc_custom && Boolean(this.volumeProfile?.custom_poc_date);
+    if (this.poccSelected === next) return;
+    this.poccSelected = next;
+    this.onPoccSelect?.(next);
     this.schedule(true);
   }
 
@@ -381,8 +414,9 @@ export class CandleChart {
   }
 
   selectPocRange(onSelect) {
+    if (onSelect) this.poccPlacement = null;
     this.rangeSelection = onSelect ? { onSelect } : null;
-    if (this.pocSettingsLayer) this.pocSettingsLayer.hidden = Boolean(onSelect);
+    if (this.pocSettingsLayer) this.pocSettingsLayer.hidden = Boolean(onSelect || this.poccPlacement);
     this.schedule();
   }
 
@@ -790,8 +824,46 @@ export class CandleChart {
     return this.bars[bounded].time;
   }
 
+  poccHandle() {
+    const marker = this.poccDateMarker();
+    if (!marker || !this.bars.length) return null;
+    const inset = POC_HANDLE_SIZE / 2 + 1;
+    return {
+      x: clamp(marker.x, inset, this.plotWidth - inset),
+      y: this.plotHeight - POC_HANDLE_SIZE / 2 - 2,
+      lineX: marker.x,
+      time: this.bars[marker.index].time,
+      date: marker.date,
+      color: this.resolvedLineStyles().poc_custom.color,
+    };
+  }
+
+  poccHandleAt({ x, y }) {
+    const handle = this.poccHandle();
+    if (!handle) return null;
+    if ((handle.x - x) ** 2 + (handle.y - y) ** 2 <= POC_HANDLE_SIZE ** 2) return handle;
+    if (Math.abs(x - handle.lineX) <= 5 && y >= 0 && y < this.plotHeight) return handle;
+    return null;
+  }
+
+  poccHitAt({ x, y }) {
+    if (!this.pocOptions?.poc_custom || !this.volumeProfile?.custom_poc_date || !this.range) return false;
+    const marker = this.poccDateMarker();
+    if (marker && Math.abs(x - marker.x) <= 6) return true;
+    const price = Number(this.volumeProfile?.custom_poc_price);
+    if (Number.isFinite(price) && price > 0 && Math.abs(y - this.yAt(price)) <= 6) return true;
+    return false;
+  }
+
+  poccMoveTime(drag, x) {
+    const { originTime } = drag.poccMove;
+    const origin = this.xAt(lowerBound(this.bars, originTime));
+    const target = this.barAt(clamp(origin + x - drag.x, 0, this.plotWidth - 1));
+    return this.bars[target].time;
+  }
+
   cancelPocResize() {
-    if (!this.drag?.resize) return false;
+    if (!this.drag?.resize && !this.drag?.poccMove) return false;
     this.drag = null;
     this.container.style.cursor = '';
     this.schedule();
@@ -802,6 +874,11 @@ export class CandleChart {
     const { x, y } = this.point(event);
     if (event.target?.closest?.('form') || !this.bars.length || event.button !== 0 || !event.isPrimary
         || x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
+    if (this.poccPlacement) {
+      this.drag = { id: event.pointerId, x, y, poccPlacement: this.poccPlacement };
+      this.container.setPointerCapture(event.pointerId);
+      return;
+    }
     if (this.range && this.drawingTools?.pointerDown(event, { x, y })) return;
     const calcLine = !this.rangeSelection && !this.drawingTools?.activeTool ? this.calculatorLineAt({ x, y }) : null;
     if (calcLine) {
@@ -814,10 +891,12 @@ export class CandleChart {
     }
     const resize = this.pocHandleAt({ x, y });
     if (resize) resize.originTime = resize.time;
-    const canClick = Boolean(this.drawingTools && this.range && !resize);
-    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection, resize, canClick };
+    const poccMove = !resize && !this.rangeSelection && !this.drawingTools?.activeTool ? this.poccHandleAt({ x, y }) : null;
+    if (poccMove) poccMove.originTime = poccMove.time;
+    const canClick = Boolean(this.drawingTools && this.range && !resize && !poccMove);
+    this.drag = { id: event.pointerId, x, y, selection: this.rangeSelection, resize, poccMove, canClick };
     this.container.setPointerCapture(event.pointerId);
-    if (this.drag.selection || canClick) return;
+    if (this.drag.selection || poccMove || canClick) return;
     this.container.style.cursor = resize ? 'ew-resize' : 'grabbing';
     this.hover = null;
     this.schedule();
@@ -843,11 +922,26 @@ export class CandleChart {
         }
         return;
       }
+      if (this.drag.poccMove) {
+        if (!this.drag.moved) {
+          if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
+          this.drag.moved = true;
+          this.container.style.cursor = 'ew-resize';
+          this.hover = null;
+        }
+        const time = this.poccMoveTime(this.drag, point.x);
+        if (time !== this.drag.poccMove.time) {
+          this.drag.poccMove.time = time;
+          this.schedule();
+        }
+        return;
+      }
       const previousHover = this.hover;
       if (!this.drag.moved) {
         if (Math.hypot(this.drag.x - point.x, this.drag.y - point.y) < 4) return;
         this.drag.moved = true;
         this.drag.selection = null;
+        this.drag.poccPlacement = null;
         this.container.style.cursor = 'grabbing';
         this.hover = null;
       }
@@ -870,8 +964,8 @@ export class CandleChart {
       return;
     }
     const inPlot = point.x >= 0 && point.x < this.plotWidth && point.y >= 0 && point.y < this.plotHeight;
-    const handle = inPlot && this.pocHandleAt(point);
-    const calcHover = inPlot && !handle && !this.rangeSelection && !this.drawingTools?.activeTool
+    const handle = inPlot && (this.pocHandleAt(point) || (!this.rangeSelection && !this.poccPlacement && !this.drawingTools?.activeTool && this.poccHandleAt(point)));
+    const calcHover = inPlot && !handle && !this.rangeSelection && !this.poccPlacement && !this.drawingTools?.activeTool
       && this.calculatorLineAt(point);
     this.hover = inPlot && !handle ? point : null;
     this.container.style.cursor = handle ? 'ew-resize'
@@ -898,15 +992,45 @@ export class CandleChart {
       if (time !== originTime) this.onPocResize(range.id, edge, time);
       return;
     }
-    const { selection, canClick, moved, x: startX, y: startY } = this.drag;
+    if (this.drag.poccMove) {
+      const { originTime } = this.drag.poccMove;
+      const moved = Boolean(this.drag.moved);
+      const time = event.type === 'pointerup' && moved ? this.poccMoveTime(this.drag, this.point(event).x) : originTime;
+      this.cancelPocResize();
+      if (event.type !== 'pointerup') return;
+      if (!moved) {
+        this.drawingTools?.select(null);
+        this.setPoccSelected(true);
+      } else if (time !== originTime) {
+        this.onPoccMove?.(time);
+      }
+      return;
+    }
+    const { selection, poccPlacement, canClick, moved, x: startX, y: startY } = this.drag;
     this.drag = null;
     this.container.style.cursor = '';
-    if (event.type !== 'pointerup' || moved || (selection && selection !== this.rangeSelection)) return;
+    if (event.type !== 'pointerup' || moved || (selection && selection !== this.rangeSelection)
+        || (poccPlacement && poccPlacement !== this.poccPlacement)) return;
     const { x, y } = this.point(event);
     if (x < 0 || y < 0 || x >= this.plotWidth || y >= this.plotHeight) return;
     if (Math.hypot(startX - x, startY - y) >= 4) return;
+    if (poccPlacement) {
+      const bar = this.bars[Math.round(this.indexAt(x))];
+      if (!bar) return;
+      this.selectPoccDate(null);
+      poccPlacement.onSelect(bar.time);
+      this.schedule();
+      return;
+    }
     if (!selection) {
-      if (canClick) this.drawingTools.click({ x, y });
+      if (canClick) {
+        this.drawingTools.click({ x, y });
+        if (!this.drawingTools.selected && this.poccHitAt({ x, y })) {
+          this.setPoccSelected(true);
+        } else {
+          this.setPoccSelected(false);
+        }
+      }
       return;
     }
     const bar = this.bars[Math.round(this.indexAt(x))];
@@ -949,7 +1073,15 @@ export class CandleChart {
     const edge = this.xAt(end) + this.spacing / 2;
     const poc = end >= 0 && this.bars[end].time >= range.start && edge >= 0 && edge < this.plotWidth
       ? { ...range, x: edge } : null;
-    const selected = poc ?? this.drawingTools?.settings();
+    const poccSelected = this.poccSelected && this.pocOptions?.poc_custom && this.volumeProfile?.custom_poc_date
+      ? {
+          isPoccDelete: true,
+          x: this.poccDateMarker()?.x ?? (this.plotWidth - POC_SETTINGS_SIZE),
+          color: this.resolvedLineStyles().poc_custom.color,
+          label: 'Elimina POCC e cancella la data',
+        }
+      : null;
+    const selected = poc ?? this.drawingTools?.settings() ?? poccSelected;
     if (!selected || POC_SETTINGS_GAP + POC_SETTINGS_SIZE + POC_HANDLE_STEP > this.plotHeight) {
       this.pocSettingsButton?.remove();
       this.pocSettingsButton = null;
@@ -959,17 +1091,24 @@ export class CandleChart {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'poc-settings-button';
-      button.setAttribute('aria-haspopup', 'dialog');
       const icon = document.createElement('span');
       icon.setAttribute('aria-hidden', 'true');
-      icon.textContent = '⚙︎';
       button.append(icon);
-      button.addEventListener('click', () => this.onPocSettings(this.drawingTools.selected));
+      button.addEventListener('click', () => {
+        if (this.poccSelected && !this.drawingTools?.selected) {
+          this.onPoccDelete?.();
+        } else {
+          this.onPocSettings(this.drawingTools.selected);
+        }
+      });
       this.pocSettingsButton = button;
       this.pocSettingsLayer.append(button);
     }
     const button = this.pocSettingsButton;
     const left = clamp(selected.x - POC_SETTINGS_SIZE / 2, 0, this.plotWidth - POC_SETTINGS_SIZE);
+    button.firstChild.textContent = selected.isPoccDelete ? '✕' : '⚙︎';
+    if (selected.isPoccDelete) button.removeAttribute('aria-haspopup');
+    else button.setAttribute('aria-haspopup', 'dialog');
     button.setAttribute('aria-label', selected.label);
     button.title = selected.label;
     button.style.left = `${left}px`;
@@ -1361,18 +1500,21 @@ export class CandleChart {
     const profile = this.volumeProfile;
     const opts = this.pocOptions || {};
     const custom = this.customPocs.filter(poc => poc.show_volume_profile && poc.volumeRows?.length);
-    if (!custom.length && (!profile || (!opts.poc_all && !opts.poc_high))) return;
+    if (!custom.length && (!profile || (!opts.poc_all && !opts.poc_high && !opts.poc_custom))) return;
     const allRows = opts.poc_all && Array.isArray(profile?.volume_profile) ? profile.volume_profile : [];
     const highRows = opts.poc_high && Array.isArray(profile?.volume_high_profile) ? profile.volume_high_profile : [];
+    const customRows = opts.poc_custom && Array.isArray(profile?.custom_volume_profile) ? profile.custom_volume_profile : [];
     const maxVolume = Math.max(
       allRows.length ? volumeExtent(allRows).maxVolume : 0,
       highRows.length ? volumeExtent(highRows).maxVolume : 0,
+      customRows.length ? volumeExtent(customRows).maxVolume : 0,
     );
     const { ctx, plotWidth, plotHeight, range } = this;
     const priceMargin = (range.max - range.min) * 2 / plotHeight;
     const styles = this.resolvedLineStyles();
     const pocStyle = styles.poc_all;
     const pochStyle = styles.poc_high;
+    const poccStyle = styles.poc_custom;
     const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
     const fillAlpha = dark ? 0.22 : 0.18;
 
@@ -1415,6 +1557,7 @@ export class CandleChart {
     const maxWidth = plotWidth * 0.18;
     drawArea(allRows, 0, 1, maxWidth, pocStyle.color, maxVolume, fillAlpha);
     drawArea(highRows, plotWidth, -1, maxWidth, pochStyle.color, maxVolume, fillAlpha);
+    drawArea(customRows, plotWidth, -1, maxWidth, poccStyle.color, maxVolume, fillAlpha);
     for (const poc of custom) {
       const geometry = this.customVolumeGeometry(poc);
       if (!geometry) continue;
@@ -1452,13 +1595,21 @@ export class CandleChart {
 
     if (opts.poc_all) drawPocLine(Number(profile?.poc_price), 'POC', pocStyle, false);
     if (opts.poc_high) drawPocLine(Number(profile?.poch_price), 'POCH', pochStyle, true);
+    if (opts.poc_custom) {
+      const style = this.poccSelected ? { ...poccStyle, width: poccStyle.width + 1 } : poccStyle;
+      drawPocLine(Number(profile?.custom_poc_price), 'POCC', style, true);
+    }
   }
 
   pochPeakMarker() {
     if (this.pocOptions?.poc_high) return this.dateMarker(this.volumeProfile?.poch_peak_date);
   }
 
-  dateMarker(date) {
+  poccDateMarker() {
+    if (this.pocOptions?.poc_custom) return this.dateMarker(this.volumeProfile?.custom_poc_date, true);
+  }
+
+  dateMarker(date, snapForward = false) {
     if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
     const key = this.timeframe === 'W'
       ? weeklyBusinessDate(date)
@@ -1472,16 +1623,24 @@ export class CandleChart {
     if (!bar) return;
     if (this.timeframe === 'H' || this.timeframe === '4H') {
       // Market Data groups intraday rows by their stored UTC date.
-      if (bar.time >= time + 86_400_000 || (!index && this.hasOlderBars && bar.time > time)) return;
-    } else if (bar.time !== time) return;
+      if (!snapForward && (bar.time >= time + 86_400_000 || (!index && this.hasOlderBars && bar.time > time))) return;
+      if (snapForward && !index && this.hasOlderBars && bar.time > time) return;
+    } else if (bar.time !== time) {
+      if (!snapForward || (!index && this.hasOlderBars && bar.time > time)) return;
+    }
     const x = Math.round(this.xAt(index)) + 0.5;
-    if (x >= 0 && x < this.plotWidth) return { x, date };
+    if (x >= 0 && x < this.plotWidth) return { x, date, index };
   }
 
   drawPochPeak() {
+    const styles = this.resolvedLineStyles();
     const marker = this.pochPeakMarker();
-    if (!marker) return;
-    this.drawDateMarker(marker, this.resolvedLineStyles().poc_high);
+    if (marker) this.drawDateMarker(marker, styles.poc_high);
+    const pocc = this.poccDateMarker();
+    if (pocc) {
+      const style = this.poccSelected ? { ...styles.poc_custom, width: styles.poc_custom.width + 1 } : styles.poc_custom;
+      this.drawDateMarker(pocc, style);
+    }
   }
 
   drawDateMarker(marker, style) {
@@ -1553,11 +1712,26 @@ export class CandleChart {
     const { cursorCtx: ctx, plotWidth, plotHeight, hover, bars } = this;
     ctx.clearRect(0, 0, this.width, this.height);
     const resize = this.drag?.resize;
+    const poccMove = this.drag?.moved ? this.drag?.poccMove : null;
     const index = hover && bars.length && this.range ? Math.round(this.indexAt(hover.x)) : -1;
     const start = this.rangeSelection?.start;
     if (resize) {
       const { range, edge, time } = resize;
       this.drawPocRangePreview(edge === 'start' ? time : range.start, edge === 'end' ? time : range.end);
+    } else if (poccMove) {
+      const moveIndex = lowerBound(bars, poccMove.time);
+      const x = Math.round(this.xAt(moveIndex)) + 0.5;
+      if (x >= 0 && x < plotWidth) {
+        ctx.save();
+        ctx.strokeStyle = this.resolvedLineStyles().poc_custom.color;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, plotHeight);
+        ctx.stroke();
+        ctx.restore();
+      }
     } else if (start !== undefined && bars.length) {
       this.drawPocRangePreview(start, bars[index]?.time ?? start);
     }
@@ -1576,8 +1750,20 @@ export class CandleChart {
       }
       ctx.fillRect(left, y - POC_HANDLE_SIZE / 2, POC_HANDLE_SIZE, POC_HANDLE_SIZE);
     }
+    const poccHandle = this.poccHandle();
+    if (poccHandle) {
+      const left = Math.round(poccHandle.x - POC_HANDLE_SIZE / 2);
+      ctx.fillStyle = this.colors.surface;
+      ctx.fillRect(left - 1, poccHandle.y - POC_HANDLE_SIZE / 2 - 1, POC_HANDLE_SIZE + 2, POC_HANDLE_SIZE + 2);
+      ctx.fillStyle = poccHandle.color;
+      ctx.fillRect(left, poccHandle.y - POC_HANDLE_SIZE / 2, POC_HANDLE_SIZE, POC_HANDLE_SIZE);
+    }
     if (resize) {
       this.drawCandleCursor(lowerBound(bars, resize.time));
+      return;
+    }
+    if (poccMove) {
+      this.drawCandleCursor(lowerBound(bars, poccMove.time));
       return;
     }
     this.drawingTools?.drawOverlay(ctx, hover);
@@ -1586,15 +1772,18 @@ export class CandleChart {
       return;
     }
     this.onHover(bars[index]);
-    const peak = this.rangeSelection ? null : this.pochPeakMarker();
-    const nearPeak = peak && Math.abs(hover.x - peak.x) <= 5;
-    this.drawCandleCursor(index, Math.round(hover.y), !nearPeak);
-    if (nearPeak) this.drawPochPeakTooltip(peak, hover.y);
+    const peak = this.rangeSelection || this.poccPlacement ? null : this.pochPeakMarker();
+    const pocc = this.rangeSelection || this.poccPlacement ? null : this.poccDateMarker();
+    const nearPocc = pocc && Math.abs(hover.x - pocc.x) <= 5;
+    const nearPeak = !nearPocc && peak && Math.abs(hover.x - peak.x) <= 5;
+    this.drawCandleCursor(index, Math.round(hover.y), !nearPeak && !nearPocc);
+    if (nearPocc) this.drawDateMarkerTooltip(pocc, hover.y, 'POCC');
+    else if (nearPeak) this.drawDateMarkerTooltip(peak, hover.y, 'Massimo di chiusura');
   }
 
-  drawPochPeakTooltip({ x, date }, cursorY) {
+  drawDateMarkerTooltip({ x, date }, cursorY, prefix) {
     const ctx = this.cursorCtx;
-    const label = 'Massimo di chiusura · ' + formatters.date.format(candleTime(date));
+    const label = `${prefix} · ${formatters.date.format(candleTime(date))}`;
     const width = ctx.measureText(label).width + 16;
     const left = clamp(x + 10, 0, Math.max(0, this.plotWidth - width));
     const top = clamp(cursorY - 30, 0, Math.max(0, this.plotHeight - 22));

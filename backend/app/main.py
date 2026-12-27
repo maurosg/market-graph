@@ -150,6 +150,7 @@ async def tickers(request: Request):
             "currency": row.get("currency") or "",
             "market": market,
             "tick_size": row.get("tick_size"),
+            "custom_poc_date": str(row.get("custom_poc_date") or "").strip(),
             "brokers": ["IBKR"] if in_ibkr else [],
             "broker_markets": pairs,
         })
@@ -937,6 +938,7 @@ class ChartOptionsPayload(BaseModel):
 
     poc_all: bool = False
     poc_high: bool = False
+    poc_custom: bool = False
 
 
 class ChartConfigPayload(BaseModel):
@@ -1080,6 +1082,7 @@ class CalculatorPlanPayload(BaseModel):
 class ChartConfigPatch(BaseModel):
     poc_all: bool | None = None
     poc_high: bool | None = None
+    poc_custom: bool | None = None
     calculator: CalculatorPlanPayload | None = None
     clear_calculator: bool = False
     custom_poc: CustomPoc | None = None
@@ -1095,7 +1098,7 @@ class ChartConfigPatch(BaseModel):
 
 
 ALLOWED_LINE_KEYS = {
-    "entry", "stop", "target", "buy_order", "reached", "live", "poc_all", "poc_high",
+    "entry", "stop", "target", "buy_order", "reached", "live", "poc_all", "poc_high", "poc_custom",
     "alert_pull_back", "alert_breakout", "bid", "ask",
     "calc_entry", "calc_stop", "calc_target",
 }
@@ -1175,36 +1178,55 @@ async def custom_poc_profile(
     return {**result, "start": bounds[0], "end": bounds[1]}
 
 
-@app.get("/api/volume-profile")
-async def volume_profile(
+def _empty_volume_profile(symbol: str, custom_poc_date: str = "") -> dict[str, Any]:
+    return {
+        "ticker": symbol,
+        "volume_profile": [],
+        "volume_high_profile": [],
+        "custom_volume_profile": [],
+        "poc_price": None,
+        "poch_price": None,
+        "poch_peak_date": None,
+        "custom_poc_price": None,
+        "custom_poc_date": custom_poc_date,
+    }
+
+
+def _normalize_iso_date(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        return ""
+    try:
+        parsed = date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise ValueError("Data non valida (atteso YYYY-MM-DD).") from exc
+    if parsed.isoformat() != cleaned:
+        raise ValueError("Data non valida (atteso YYYY-MM-DD).")
+    return cleaned
+
+
+async def _fetch_weekly_volume_profile(
     request: Request,
-    ticker: Annotated[str, Query(min_length=1, max_length=120)],
-    tick_size: Annotated[float | None, Query(gt=0)] = None,
-    exchange: Annotated[str, Query(max_length=40)] = "",
-):
-    """Read server-calculated all-horizon (POC) and from-max (POCH) volume profiles."""
-    symbol = ticker.strip().upper()
-    if not symbol:
-        raise HTTPException(422, "Ticker obbligatorio.")
+    symbol: str,
+    exchange: str = "",
+    tick_size: float | None = None,
+    custom_poc_date: str = "",
+) -> tuple[dict[str, Any], bool]:
+    """Fetch authoritative POC, POCH and POCC volume profiles from Market Data Service."""
     params: dict[str, Any] = {"ticker": symbol, "volume_distribution": await poc_distribution(request)}
     if tick_size is not None and isfinite(tick_size) and tick_size > 0:
         params["tick_size"] = tick_size
     norm_exch = normalize_exchange(exchange)
     if norm_exch:
         params["exchange"] = norm_exch
+    if custom_poc_date:
+        params["custom_poc_date"] = custom_poc_date
     try:
         response = await request.app.state.client.get(
             f"{MARKET_DATA_URL}/market-data/weekly-volume-profile", params=params
         )
         if response.status_code == 404:
-            return {
-                "ticker": symbol,
-                "volume_profile": [],
-                "volume_high_profile": [],
-                "poc_price": None,
-                "poch_price": None,
-                "poch_peak_date": None,
-            }
+            return _empty_volume_profile(symbol, custom_poc_date), False
         response.raise_for_status()
         payload = response.json()
     except (httpx.HTTPError, ValueError) as exc:
@@ -1213,9 +1235,100 @@ async def volume_profile(
         "ticker": symbol,
         "volume_profile": payload.get("volume_profile") or [],
         "volume_high_profile": payload.get("volume_high_profile") or [],
+        "custom_volume_profile": payload.get("custom_volume_profile") or [],
         "poc_price": payload.get("poc_price"),
         "poch_price": payload.get("poch_price"),
         "poch_peak_date": payload.get("poch_peak_date"),
+        "custom_poc_price": payload.get("custom_poc_price"),
+        "custom_poc_date": str(payload.get("custom_poc_date") or custom_poc_date).strip(),
+    }, True
+
+
+@app.get("/api/volume-profile")
+async def volume_profile(
+    request: Request,
+    ticker: Annotated[str, Query(min_length=1, max_length=120)],
+    tick_size: Annotated[float | None, Query(gt=0)] = None,
+    exchange: Annotated[str, Query(max_length=40)] = "",
+    custom_poc_date: Annotated[str, Query(max_length=10)] = "",
+):
+    """Read server-calculated POC, POCH and POCC volume profiles."""
+    symbol = ticker.strip().upper()
+    if not symbol:
+        raise HTTPException(422, "Ticker obbligatorio.")
+    try:
+        normalized_date = _normalize_iso_date(custom_poc_date)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    profile, _ = await _fetch_weekly_volume_profile(
+        request, symbol, exchange=exchange, tick_size=tick_size, custom_poc_date=normalized_date
+    )
+    return profile
+
+
+class PoccUpdatePayload(BaseModel):
+    ticker: Annotated[str, Field(min_length=1, max_length=120)]
+    exchange: Annotated[str, Field(min_length=1, max_length=40)]
+    custom_poc_date: Annotated[str, Field(max_length=10)] = ""
+    tick_size: Annotated[float | None, Field(gt=0, allow_inf_nan=False)] = None
+
+    @model_validator(mode="after")
+    def validate_date(self):
+        self.custom_poc_date = _normalize_iso_date(self.custom_poc_date)
+        return self
+
+
+@app.put("/api/pocc")
+async def put_pocc(request: Request, payload: PoccUpdatePayload):
+    """Save or clear a ticker's custom_poc_date in Ticker Service and immediately recalculate POCC."""
+    symbol = payload.ticker.strip().upper()
+    venue = normalize_exchange(payload.exchange)
+    if not symbol or not venue:
+        raise HTTPException(422, "Indica ticker e borsa.")
+    try:
+        update_resp = await request.app.state.client.put(
+            f"{TICKER_URL}/tickers/{symbol}",
+            params={"exchange": venue},
+            json={"custom_poc_date": payload.custom_poc_date},
+            timeout=10,
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, "Servizio Ticker temporaneamente non disponibile.") from exc
+    if update_resp.status_code >= 400:
+        detail = "Impossibile aggiornare la data POCC nell'anagrafica ticker."
+        try:
+            body = update_resp.json()
+            if isinstance(body, dict) and isinstance(body.get("detail"), str):
+                detail = body["detail"]
+        except ValueError:
+            pass
+        raise HTTPException(update_resp.status_code if update_resp.status_code < 500 else 502, detail)
+
+    profile, found = await _fetch_weekly_volume_profile(
+        request, symbol, exchange=venue, tick_size=payload.tick_size, custom_poc_date=payload.custom_poc_date
+    )
+    if found:
+        poc_levels = {
+            "POC": profile["poc_price"],
+            "POCH": profile["poch_price"],
+            "POCC": profile["custom_poc_price"] if payload.custom_poc_date else None,
+        }
+        try:
+            sync_resp = await request.app.state.client.patch(
+                f"{TICKER_URL}/tickers/{symbol}/poc-levels",
+                params={"exchange": venue},
+                json=poc_levels,
+                timeout=10,
+            )
+            sync_resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "Data salvata, ma sincronizzazione livello POCC non riuscita.") from exc
+
+    return {
+        "ticker": symbol,
+        "exchange": venue,
+        "custom_poc_date": payload.custom_poc_date,
+        "profile": profile,
     }
 
 
@@ -1268,7 +1381,7 @@ async def patch_chart_config(
     venue = normalize_exchange(exchange)
     if not symbol or not venue:
         raise HTTPException(422, "Indica ticker e borsa.")
-    options = payload.model_dump(include={"poc_all", "poc_high"}, exclude_none=True)
+    options = payload.model_dump(include={"poc_all", "poc_high", "poc_custom"}, exclude_none=True)
     if payload.clear_calculator:
         options["calculator"] = None
     elif payload.calculator is not None:

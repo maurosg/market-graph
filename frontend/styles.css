@@ -413,6 +413,7 @@ button:disabled { opacity: .5; cursor: default; }
 .regression-row input[type="number"] { width: 4.5rem; }
 .poc-toggle[data-poc="all"][aria-pressed="true"] { background: #e2e8f0; color: #334155; border-color: #94a3b8; }
 .poc-toggle[data-poc="high"][aria-pressed="true"] { background: #ffedd5; color: #9a3412; border-color: #fb923c; }
+.poc-toggle[data-poc="custom"][aria-pressed="true"] { background: #f3e8ff; color: #6b21a8; border-color: #a855f7; }
 #toggle-bid-ask[aria-pressed="true"] { background: #e0f2fe; color: #075985; border-color: #38bdf8; }
 [data-theme="dark"] #toggle-bid-ask[aria-pressed="true"] { background: #082f49; color: #bae6fd; border-color: #0ea5e9; }
 #add-custom-poc[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
@@ -450,6 +451,7 @@ button:disabled { opacity: .5; cursor: default; }
 .auto-scale-toggle[aria-pressed="true"] { background: #d8eee7; color: #00584d; border-color: transparent; }
 [data-theme="dark"] .poc-toggle[data-poc="all"][aria-pressed="true"] { color: #e2e8f0; background: #334155; border-color: #64748b; }
 [data-theme="dark"] .poc-toggle[data-poc="high"][aria-pressed="true"] { color: #fed7aa; background: #5a2a14; border-color: #c2410c; }
+[data-theme="dark"] .poc-toggle[data-poc="custom"][aria-pressed="true"] { color: #e9d5ff; background: #3b175c; border-color: #a855f7; }
 [data-theme="dark"] .auto-scale-toggle[aria-pressed="true"] { color: #a7efdf; background: #23443f; }
 .summary-toggle { display: grid; place-items: center; width: 30px; height: 30px; padding: 5px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--muted); }
 .summary-toggle svg { width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.7; }
