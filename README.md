@@ -311,5 +311,10 @@ Misura zoom, trascinamento e movimento del cursore su serie lunghe. Raggruppa i
 ridisegni con requestAnimationFrame e verifica che una risposta tardiva non
 ripristini il titolo precedente.
 
+All’apertura misura il tempo fino alla prima ricerca utilizzabile e conta le
+pagine richieste a Ticker. Ripeti con un’anagrafica più grande. Durante lo
+zoom registra la durata dei fotogrammi e controlla se il grafico ricarica dati
+già disponibili.
+
 Consulta le [regole di sviluppo](AGENTS.md) e gli
 [obiettivi indicativi](https://github.com/maurosg/market-docs/blob/main/README.md#performance-targets).
