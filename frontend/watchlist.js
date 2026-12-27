@@ -251,9 +251,9 @@ export class WatchlistPrices {
           else this.cachedValues.delete(key);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
-          const item = this.itemsByKey.get(key);
-          applyTrafficLight(pair?.light, computeTrafficLight(item, price, this.alertStatusKeys));
-          applyTrafficLight(pair?.thresholdLight, computeThresholdTrafficLight(item, price, this.alertStatusKeys));
+          const tickerItem = this.itemsByKey.get(key);
+          applyTrafficLight(pair?.light, computeTrafficLight(tickerItem, price, this.alertStatusKeys));
+          applyTrafficLight(pair?.thresholdLight, computeThresholdTrafficLight(tickerItem, price, this.alertStatusKeys));
         }
         this.syncExtColumn();
       }
