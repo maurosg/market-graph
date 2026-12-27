@@ -211,11 +211,9 @@ h2 { font-size: 14px; }
   background: white;
   font-size: 13px;
 }
-.watchlist ul { flex: 1 1 auto; margin: 0; padding: 5px 0; min-height: 0; overflow: auto; list-style: none; }
+.watchlist ul { flex: 1 1 0; margin: 0; padding: 5px 0; min-height: 0; overflow: auto; list-style: none; }
 .watchlist-note {
-  flex: 0 1 auto;
-  max-height: 48%;
-  overflow: auto;
+  flex: 0 0 auto;
   padding: 8px 10px;
   border-top: 1px solid var(--border);
   background: var(--surface);
@@ -402,8 +400,39 @@ button:disabled { opacity: .5; cursor: default; }
 .theme-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .theme-toggle .sun, [data-theme="dark"] .theme-toggle .moon { display: none; }
 [data-theme="dark"] .theme-toggle .sun { display: block; }
-.watchlist .watchlist-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-bottom: 6px; }
-.watchlist .name-option { display: flex; align-items: center; gap: 6px; margin-bottom: 0; }
+.watchlist-title-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; }
+.watchlist-title-row h2 { margin: 0; }
+.watchlist .watchlist-options { display: flex; align-items: center; gap: 4px; margin: 0; }
+.watchlist-icon-toggle {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+}
+.watchlist-icon-toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.watchlist-icon-toggle[aria-pressed="true"] {
+  background: #d8eee7;
+  color: #00584d;
+  border-color: var(--accent);
+}
+[data-theme="dark"] .watchlist-icon-toggle[aria-pressed="true"] {
+  background: #23443f;
+  color: #a7efdf;
+  border-color: var(--accent);
+}
 [data-show-ticker-names="false"] #ticker-list button > span { display: none; }
 .watchlist li button { position: relative; padding-right: 110px; min-height: 35px; }
 #ticker-list[data-has-ext="true"] li button { padding-right: 164px; }

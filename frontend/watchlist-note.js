@@ -20,15 +20,17 @@ function addDetail(dl, label, valueNodeOrText, valueClass = '') {
 
 /** Display the latest Journal note in read-only mode below the watchlist when enabled. */
 export function setupWatchlistNote(openImage) {
-  const checkbox = document.getElementById('show-latest-note');
+  const toggleButton = document.getElementById('show-latest-note');
   const container = document.getElementById('watchlist-note');
-  if (!checkbox || !container) return { select() {}, refresh() {} };
+  if (!toggleButton || !container) return { select() {}, refresh() {} };
 
+  let enabled = true;
   try {
-    checkbox.checked = localStorage.getItem(SHOW_NOTE_KEY) !== 'false';
+    enabled = localStorage.getItem(SHOW_NOTE_KEY) !== 'false';
   } catch {
-    checkbox.checked = true;
+    enabled = true;
   }
+  toggleButton.setAttribute('aria-pressed', String(enabled));
 
   let ticker = '';
   let exchange = '';
@@ -124,7 +126,7 @@ export function setupWatchlistNote(openImage) {
   async function load() {
     controller?.abort();
     controller = null;
-    if (!checkbox.checked || !ticker) {
+    if (!enabled || !ticker) {
       container.hidden = true;
       container.replaceChildren();
       return;
@@ -138,17 +140,19 @@ export function setupWatchlistNote(openImage) {
       const response = await fetch(`/api/latest-note?${params}`, { signal: controller.signal });
       if (!response.ok) throw new Error('HTTP ' + response.status);
       const data = await response.json();
-      if (seq !== requestSeq || !checkbox.checked) return;
+      if (seq !== requestSeq || !enabled) return;
       renderNote(data.note ?? null, data.status_color ?? null);
     } catch (error) {
-      if (error?.name === 'AbortError' || seq !== requestSeq || !checkbox.checked) return;
+      if (error?.name === 'AbortError' || seq !== requestSeq || !enabled) return;
       renderStatus('Ultima nota non disponibile.');
     }
   }
 
-  checkbox.addEventListener('change', () => {
+  toggleButton.addEventListener('click', () => {
+    enabled = !enabled;
+    toggleButton.setAttribute('aria-pressed', String(enabled));
     try {
-      localStorage.setItem(SHOW_NOTE_KEY, String(checkbox.checked));
+      localStorage.setItem(SHOW_NOTE_KEY, String(enabled));
     } catch {
       // Storage is optional.
     }
@@ -159,7 +163,7 @@ export function setupWatchlistNote(openImage) {
     select(nextTicker = '', nextExchange = '') {
       const cleanTicker = String(nextTicker || '').trim().toUpperCase();
       const cleanExchange = String(nextExchange || '').trim().toUpperCase();
-      if (cleanTicker === ticker && cleanExchange === exchange && !container.hidden === checkbox.checked) {
+      if (cleanTicker === ticker && cleanExchange === exchange && !container.hidden === enabled) {
         return;
       }
       ticker = cleanTicker;
@@ -167,7 +171,7 @@ export function setupWatchlistNote(openImage) {
       void load();
     },
     refresh() {
-      if (checkbox.checked && ticker) void load();
+      if (enabled && ticker) void load();
     },
   };
 }

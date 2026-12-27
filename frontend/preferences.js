@@ -9,10 +9,10 @@ export function setupPreferences(chart) {
   const watchlistToggle = document.getElementById('watchlist-toggle');
   const watchlistPanel = document.getElementById('watchlist-panel');
   const store = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
-  try { names.checked = localStorage.getItem('market-graph.show-names') !== 'false'; } catch {}
-  if (trafficLights) {
-    try { trafficLights.checked = localStorage.getItem('market-graph.show-traffic-lights') !== 'false'; } catch {}
-  }
+  let showNames = true;
+  let showTrafficLights = true;
+  try { showNames = localStorage.getItem('market-graph.show-names') !== 'false'; } catch {}
+  try { showTrafficLights = localStorage.getItem('market-graph.show-traffic-lights') !== 'false'; } catch {}
   const applyTheme = () => {
     const label = root.dataset.theme === 'dark' ? 'Attiva tema giorno' : 'Attiva tema notte';
     button.setAttribute('aria-label', label);
@@ -24,17 +24,23 @@ export function setupPreferences(chart) {
     store('market-graph.theme', root.dataset.theme);
     applyTheme();
   });
-  const applyNames = () => { root.dataset.showTickerNames = String(names.checked); };
-  names.addEventListener('change', () => {
+  const applyNames = () => {
+    root.dataset.showTickerNames = String(showNames);
+    names?.setAttribute('aria-pressed', String(showNames));
+  };
+  names?.addEventListener('click', () => {
+    showNames = !showNames;
     applyNames();
-    store('market-graph.show-names', String(names.checked));
+    store('market-graph.show-names', String(showNames));
   });
   const applyTrafficLights = () => {
-    if (trafficLights) root.dataset.showTrafficLights = String(trafficLights.checked);
+    root.dataset.showTrafficLights = String(showTrafficLights);
+    trafficLights?.setAttribute('aria-pressed', String(showTrafficLights));
   };
-  trafficLights?.addEventListener('change', () => {
+  trafficLights?.addEventListener('click', () => {
+    showTrafficLights = !showTrafficLights;
     applyTrafficLights();
-    store('market-graph.show-traffic-lights', String(trafficLights.checked));
+    store('market-graph.show-traffic-lights', String(showTrafficLights));
   });
   try { panel.hidden = localStorage.getItem('market-graph.show-summary') === 'false'; } catch {}
   const applySummary = () => {
