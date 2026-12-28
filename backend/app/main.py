@@ -52,13 +52,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
 access_mode = os.getenv("ACCESS_MODE", "local")
 if access_mode != "local":
-    from app.access import AccessMiddleware
+    from market_access import AccessMiddleware
 
     app.add_middleware(
         AccessMiddleware,
         mode=access_mode,
         team_domain=os.getenv("CF_ACCESS_TEAM_DOMAIN", ""),
         audience=os.getenv("CF_ACCESS_AUD", ""),
+        browser_origin="https://market-graph.zsolver.it",
     )
 
 

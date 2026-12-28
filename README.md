@@ -31,6 +31,11 @@ e gli intervalli tra frame. Confronta le misure sullo stesso dispositivo.
 
 ## Produzione
 
+In modalità Cloudflare le richieste di modifica dal browser devono provenire da
+`https://market-graph.zsolver.it`. Il backend risponde con HTTP 403 se riceve
+un'origine diversa, più intestazioni `Origin` o `Sec-Fetch-Site: cross-site`.
+I client autenticati senza intestazioni del browser restano compatibili.
+
 L’host previsto è `market-graph.zsolver.it`, con backend su `127.0.0.1:18140`. Registra DNS e applicazione Cloudflare Access, quindi imposta hostname del team e audience in un file `.env` dal modello `production/production.env.example`.
 
 Dalla directory della release su server, avvia `docker compose -f compose.prod.yaml up --build -d --wait`. Il solo NGINX comune inoltra HTTPS al backend, che serve direttamente pagina e API e verifica il token Cloudflare Access. Installa il virtual host con `sudo /usr/local/sbin/zsolver-nginx install-sites market-graph.zsolver.it=/var/www/market-graph/production/nginx/market-graph.zsolver.it.conf`, adattando il percorso alla directory della release.
