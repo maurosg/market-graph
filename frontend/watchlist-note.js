@@ -19,7 +19,7 @@ function addDetail(dl, label, valueNodeOrText, valueClass = '') {
 }
 
 /** Display the latest Journal note in read-only mode below the watchlist when enabled. */
-export function setupWatchlistNote(openImage) {
+export function setupWatchlistNote(openImage, openNewNote) {
   const toggleButton = document.getElementById('show-latest-note');
   const container = document.getElementById('watchlist-note');
   if (!toggleButton || !container) return { select() {}, refresh() {} };
@@ -37,8 +37,29 @@ export function setupWatchlistNote(openImage) {
   let controller = null;
   let requestSeq = 0;
 
-  function renderStatus(message) {
+  function createAddButton() {
+    const addButton = document.createElement('button');
+    addButton.type = 'button';
+    addButton.className = 'watchlist-note-add';
+    addButton.textContent = '+';
+    addButton.title = 'Nuova nota';
+    addButton.setAttribute('aria-label', 'Nuova nota');
+    addButton.addEventListener('click', () => openNewNote?.());
+    return addButton;
+  }
+
+  function renderStatus(message, showAdd = false) {
     container.replaceChildren();
+    if (showAdd) {
+      const header = document.createElement('div');
+      header.className = 'watchlist-note-header';
+      const p = document.createElement('p');
+      p.className = 'watchlist-note-empty';
+      p.textContent = message;
+      header.append(p, createAddButton());
+      container.append(header);
+      return;
+    }
     const p = document.createElement('p');
     p.className = 'watchlist-note-empty';
     p.textContent = message;
@@ -48,18 +69,19 @@ export function setupWatchlistNote(openImage) {
   function renderNote(note, statusColor) {
     container.replaceChildren();
     if (!note) {
-      renderStatus('Nessuna nota per questo titolo.');
+      renderStatus('Nessuna nota per questo titolo.', true);
       return;
     }
 
     const article = document.createElement('article');
     article.className = 'watchlist-note-entry';
 
-    if (note.date) {
-      const time = document.createElement('time');
-      time.textContent = String(note.date);
-      article.append(time);
-    }
+    const header = document.createElement('div');
+    header.className = 'watchlist-note-header';
+    const time = document.createElement('time');
+    time.textContent = note.date ? String(note.date) : '';
+    header.append(time, createAddButton());
+    article.append(header);
 
     if (note.note) {
       const text = document.createElement('p');

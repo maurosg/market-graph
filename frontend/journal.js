@@ -19,6 +19,7 @@ export function setupJournal(onChange) {
   let canSelect = false;
   let editorOpen = false;
   let busy = false;
+  let pendingNewNote = false;
   let timer;
   const openImage = setupJournalImage(origin, () => {
     frame?.focus();
@@ -39,6 +40,7 @@ export function setupJournal(onChange) {
     canSelect = false;
     editorOpen = false;
     busy = false;
+    pendingNewNote = false;
   }
 
   function waitForJournal() {
@@ -54,13 +56,15 @@ export function setupJournal(onChange) {
     }, 4500);
   }
 
-  function mount() {
+  function mount(composeNew = false) {
     clearFrame();
+    pendingNewNote = composeNew;
     waitForJournal();
     frame = document.createElement('iframe');
     frame.title = 'Diario titoli di ' + ticker;
     const target = url('/embed');
     target.searchParams.set('imagePreview', 'parent');
+    if (composeNew) target.searchParams.set('compose', 'new');
     frame.src = target;
     panel.append(frame);
   }
@@ -123,16 +127,50 @@ export function setupJournal(onChange) {
     frame?.focus();
   }
 
+  function openNewNote() {
+    if (!ticker) return;
+    if (panel.hidden) {
+      panel.hidden = false;
+      applyWidth();
+      button.setAttribute('aria-expanded', 'true');
+      signIn.href = url('/');
+      mount(true);
+      frame?.focus();
+      return;
+    }
+    if (canSelect && frame) {
+      frame.contentWindow.postMessage({ type: 'market-journal:new-note', ticker, exchange }, origin);
+      frame.focus();
+      return;
+    }
+    if (frame) {
+      pendingNewNote = true;
+      frame.focus();
+      return;
+    }
+    signIn.href = url('/');
+    mount(true);
+    frame?.focus();
+  }
+
   window.addEventListener('message', event => {
     if (!frame || event.origin !== origin || event.source !== frame.contentWindow) return;
     const message = event.data;
     if (message?.type === 'market-journal:selection-ready') {
       canSelect = true;
-      frame.contentWindow.postMessage({ type: 'market-journal:select', ticker, exchange }, origin);
+      const compose = pendingNewNote ? 'new' : undefined;
+      pendingNewNote = false;
+      frame.contentWindow.postMessage({ type: 'market-journal:select', ticker, exchange, compose }, origin);
     }
     if (message?.ticker !== ticker || (typeof message.exchange === 'string' && message.exchange !== exchange)) return;
     if (message.type === 'market-journal:open-image') openImage(message);
     if (message.type === 'market-journal:changed') onChange?.();
+    if (message.type === 'market-journal:close' && !panel.hidden) {
+      clearFrame();
+      panel.hidden = true;
+      button.setAttribute('aria-expanded', 'false');
+      button.disabled = !ticker;
+    }
     if (message.type === 'market-journal:ready') {
       clearTimeout(timer);
       status.hidden = true;
@@ -149,10 +187,10 @@ export function setupJournal(onChange) {
   });
 
   button.addEventListener('click', toggle);
-  retry.addEventListener('click', mount);
+  retry.addEventListener('click', () => mount(pendingNewNote));
   window.addEventListener('keydown', event => {
     if (!event.defaultPrevented && event.key === 'Escape' && panel.contains(document.activeElement)) toggle();
   });
 
-  return { select, canLeave, openImage };
+  return { select, canLeave, openImage, openNewNote };
 }
