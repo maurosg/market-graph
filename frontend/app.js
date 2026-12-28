@@ -838,7 +838,8 @@ async function applyWatchlistFilters(preferredListing, requested = {
     button.dataset.ticker = item.ticker;
     button.setAttribute('aria-pressed', String(item === next));
     const symbol = document.createElement('strong');
-    symbol.textContent = item.exchange ? `${item.ticker} · ${item.exchange}` : item.ticker;
+    symbol.textContent = item.ticker;
+    if (item.exchange) symbol.title = `${item.ticker} · ${item.exchange}`;
     button.append(symbol);
     if (item.name) {
       const name = document.createElement('span');
