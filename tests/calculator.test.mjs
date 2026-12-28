@@ -9,6 +9,7 @@ import {
   extractPositionPlan,
   roundPriceForTick,
   serializeCalculatorPlan,
+  setupCalculator,
 } from '../frontend/calculator.js';
 
 const SETTINGS = {
@@ -146,4 +147,157 @@ test('serializeCalculatorPlan and deserializeCalculatorPlan round-trip server ch
   });
   assert.deepEqual(deserializeCalculatorPlan(wire), plan);
   assert.equal(deserializeCalculatorPlan(serializeCalculatorPlan({ tps: [] })), null);
+});
+
+function createCalculatorDom() {
+  const makeEl = (id) => {
+    const listeners = new Map();
+    const classes = new Set();
+    return {
+      id,
+      value: '',
+      textContent: '',
+      title: '',
+      hidden: id === 'calculator-panel' || id === 'calc-note',
+      disabled: false,
+      dataset: {},
+      style: {},
+      offsetWidth: 284,
+      offsetHeight: 240,
+      attrs: {},
+      classList: {
+        toggle(name, force) {
+          if (force) classes.add(name);
+          else classes.delete(name);
+        },
+        contains(name) { return classes.has(name); },
+      },
+      setAttribute(name, value) { this.attrs[name] = String(value); },
+      removeAttribute(name) { delete this.attrs[name]; },
+      focus() {},
+      getBoundingClientRect() { return { left: 10, top: 80, width: 600, height: 400 }; },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatch(type, event = {}) {
+        const results = [];
+        for (const fn of listeners.get(type) || []) results.push(fn(event));
+        return Promise.all(results);
+      },
+    };
+  };
+
+  const ids = [
+    'calculator-toggle', 'calculator-panel', 'calculator-header', 'calculator-title',
+    'calculator-close', 'calculator-reset', 'calc-max-qty', 'calc-save-stop',
+    'calc-stop-delta-pct', 'calc-stop-loss-pct', 'calc-avg-rr', 'calc-note',
+    'calc-entry-qty', 'calc-entry-price', 'calc-stop-price',
+    'calc-tp1-qty', 'calc-tp1-price', 'calc-tp2-qty', 'calc-tp2-price',
+    'calc-tp3-qty', 'calc-tp3-price',
+    'calc-tp1-rr', 'calc-tp2-rr', 'calc-tp3-rr',
+    'calc-tp1-delta-pct', 'calc-tp2-delta-pct', 'calc-tp3-delta-pct',
+    'chart',
+  ];
+  const elements = new Map(ids.map(id => [id, makeEl(id)]));
+  return {
+    elements,
+    document: {
+      documentElement: { clientWidth: 1200, clientHeight: 800 },
+      getElementById: id => elements.get(id) ?? null,
+    },
+    window: {
+      addEventListener() {},
+      removeEventListener() {},
+    },
+  };
+}
+
+test('setupCalculator binds save results to the originating ticker and preserves concurrent edits', async () => {
+  const dom = createCalculatorDom();
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const prevFetch = globalThis.fetch;
+
+  const planResolvers = [];
+  const stopResolvers = [];
+  let stopSavedCalls = 0;
+
+  globalThis.document = dom.document;
+  globalThis.window = dom.window;
+  globalThis.fetch = (url) => {
+    if (url === '/api/calculator-settings') {
+      return Promise.resolve({ ok: true, json: async () => ({ status: 'ok', ...SETTINGS }) });
+    }
+    if (url === '/api/position-stop') {
+      return new Promise(resolve => {
+        stopResolvers.push(() => resolve({ ok: true, json: async () => ({ status: 'ok' }) }));
+      });
+    }
+    throw new Error('Unexpected fetch: ' + url);
+  };
+
+  try {
+    const chart = { setCalculatorLevels() {} };
+    const calc = setupCalculator(chart, {
+      onSavePlan: () => new Promise(resolve => { planResolvers.push(resolve); }),
+      onStopSaved: () => { stopSavedCalls += 1; },
+    });
+
+    const itemA = { ticker: 'AAA', exchange: 'NASDAQ', currency: 'USD', tick_size: 0.01 };
+    const itemB = { ticker: 'BBB', exchange: 'NYSE', currency: 'USD', tick_size: 0.01 };
+    const payloadA = { position: { account: 'U1', conid: 101, currency: 'USD', quantity: 50, average_cost: 100, stop: 90 }, active_orders: [] };
+    const payloadB = { position: { account: 'U1', conid: 202, currency: 'USD', quantity: 40, average_cost: 80, stop: 75 }, active_orders: [] };
+
+    calc.select(itemA);
+    calc.updatePosition(payloadA, itemA);
+    await dom.elements.get('calculator-toggle').dispatch('click');
+    assert.equal(dom.elements.get('calc-stop-price').value, '90');
+
+    // Edit stop on A to 91 and start saving.
+    dom.elements.get('calc-stop-price').value = '91';
+    await dom.elements.get('calc-stop-price').dispatch('input');
+    const savePromiseA = dom.elements.get('calc-save-stop').dispatch('click');
+    assert.equal(planResolvers.length, 1);
+
+    // Switch to B before A's save resolves.
+    calc.select(itemB);
+    calc.updatePosition(payloadB, itemB);
+    assert.equal(dom.elements.get('calc-stop-price').value, '75');
+
+    // Resolve A's save while B is active.
+    planResolvers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(stopResolvers.length, 1);
+    stopResolvers.shift()();
+    await savePromiseA;
+
+    // Close and reopen calculator on B: B must keep stop 75.00, never A's 91.
+    await dom.elements.get('calculator-close').dispatch('click');
+    await dom.elements.get('calculator-toggle').dispatch('click');
+    assert.equal(dom.elements.get('calc-stop-price').value, '75');
+    assert.equal(dom.elements.get('calc-note').textContent, '');
+    assert.equal(stopSavedCalls, 0);
+
+    // Concurrent edit on the same ticker (B): edit 76 -> save -> edit 77 before save resolves.
+    dom.elements.get('calc-stop-price').value = '76';
+    await dom.elements.get('calc-stop-price').dispatch('input');
+    const savePromiseB = dom.elements.get('calc-save-stop').dispatch('click');
+    dom.elements.get('calc-stop-price').value = '77';
+    await dom.elements.get('calc-stop-price').dispatch('input');
+
+    planResolvers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    stopResolvers.shift()();
+    await savePromiseB;
+
+    // A late position reload for B must not clobber the user's in-progress edit (77).
+    calc.updatePosition(payloadB, itemB);
+    assert.equal(dom.elements.get('calc-stop-price').value, '77');
+    assert.equal(stopSavedCalls, 1);
+  } finally {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+    globalThis.fetch = prevFetch;
+  }
 });

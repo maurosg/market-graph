@@ -263,12 +263,15 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
   let currentPayload = null;
   let savedPlan = null;
   let dirty = false;
+  let editSeq = 0;
   let settings = null;
   let settingsLoading = false;
-  let savingStop = false;
+  const savingListings = new Set();
   let feedback = null;
   let positioned = false;
   let pos = { x: 16, y: 88 };
+
+  const isSavingCurrent = () => Boolean(currentItem && savingListings.has(listingKey(currentItem)));
 
   async function ensureSettings() {
     if (settings?.status === 'ok' || settingsLoading) return;
@@ -329,6 +332,7 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
     if (!input) return;
     input.value = formatted;
     dirty = true;
+    editSeq += 1;
     feedback = null;
     recalculate();
   }
@@ -404,10 +408,11 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
       || plan.tps.some(tp => tp.price !== null || tp.qty !== null);
     const hasPlanChange = hasAnyValue && (!savedPlan || !plansEqual(plan, savedPlan));
     const canSave = Boolean(currentItem?.exchange) && (hasPlanChange || hasStopChange);
-    saveStopBtn.disabled = savingStop || !canSave;
-    saveStopBtn.classList.toggle('is-saving', savingStop);
-    saveStopBtn.setAttribute('aria-busy', String(savingStop));
-    saveStopBtn.title = savingStop
+    const saving = isSavingCurrent();
+    saveStopBtn.disabled = saving || !canSave;
+    saveStopBtn.classList.toggle('is-saving', saving);
+    saveStopBtn.setAttribute('aria-busy', String(saving));
+    saveStopBtn.title = saving
       ? 'Salvataggio in corso…'
       : hasStopChange
         ? 'Salva simulazione per il ticker e aggiorna stop loss in Market Position'
@@ -502,14 +507,22 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
   toggleBtn.addEventListener('click', () => setOpen(!open));
   closeBtn.addEventListener('click', () => setOpen(false));
   resetBtn.addEventListener('click', async () => {
+    const resetKey = listingKey(currentItem);
+    if (!resetKey) return;
     const hadSaved = Boolean(savedPlan);
+    const resetEditSeq = ++editSeq;
     if (hadSaved && onSavePlan && currentItem?.exchange) {
       try {
         await onSavePlan({ clear_calculator: true });
       } catch {
         // Continue local reset even if clearing remote draft fails.
       }
+      if (listingKey(currentItem) !== resetKey) return;
       savedPlan = null;
+      if (editSeq !== resetEditSeq) {
+        recalculate();
+        return;
+      }
     }
     const basePlan = extractPositionPlan(currentPayload, currentItem?.currency);
     const hasPos = Boolean(currentPayload?.position && currentPayload.position.currency === currentItem?.currency);
@@ -528,15 +541,18 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
     if (!(metrics.recommendedQty > 0)) return;
     inputs.entryQty.value = String(metrics.recommendedQty);
     dirty = true;
+    editSeq += 1;
     feedback = null;
     recalculate();
   });
 
   saveStopBtn.addEventListener('click', async () => {
+    const saveKey = listingKey(currentItem);
+    if (!saveKey || savingListings.has(saveKey) || !currentItem?.exchange) return;
     const plan = readPlan();
     const activePos = positionWithChangedStop(plan);
-    if (savingStop || !currentItem?.exchange) return;
-    savingStop = true;
+    const saveEditSeq = editSeq;
+    savingListings.add(saveKey);
     feedback = null;
     recalculate();
     try {
@@ -544,8 +560,10 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
       if (onSavePlan) {
         await onSavePlan({ calculator: serialized });
       }
-      savedPlan = deserializeCalculatorPlan(serialized);
-      dirty = false;
+      if (listingKey(currentItem) === saveKey) {
+        savedPlan = deserializeCalculatorPlan(serialized);
+        if (editSeq === saveEditSeq) dirty = false;
+      }
       if (activePos) {
         const response = await fetch('/api/position-stop', {
           method: 'PUT',
@@ -561,22 +579,27 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
           throw new Error(detail);
         }
         activePos.stop = String(plan.stopPrice);
-        feedback = { text: 'Valori salvati e stop aggiornato.', state: 'ok' };
-        onStopSaved?.();
-      } else {
+        if (listingKey(currentItem) === saveKey) {
+          feedback = { text: 'Valori salvati e stop aggiornato.', state: 'ok' };
+          onStopSaved?.();
+        }
+      } else if (listingKey(currentItem) === saveKey) {
         feedback = { text: 'Valori calcolatrice salvati.', state: 'ok' };
       }
     } catch (error) {
-      feedback = { text: error instanceof Error ? error.message : 'Salvataggio non riuscito.', state: 'bad' };
+      if (listingKey(currentItem) === saveKey) {
+        feedback = { text: error instanceof Error ? error.message : 'Salvataggio non riuscito.', state: 'bad' };
+      }
     } finally {
-      savingStop = false;
-      recalculate();
+      savingListings.delete(saveKey);
+      if (listingKey(currentItem) === saveKey) recalculate();
     }
   });
 
   for (const input of Object.values(inputs)) {
     input.addEventListener('input', () => {
       dirty = true;
+      editSeq += 1;
       feedback = null;
       recalculate();
     });
@@ -616,6 +639,7 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
       currentItem = item || null;
       toggleBtn.disabled = !currentItem && !open;
       if (!changed) return;
+      editSeq += 1;
       currentPayload = null;
       savedPlan = null;
       dirty = false;
