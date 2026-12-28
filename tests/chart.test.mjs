@@ -1347,3 +1347,56 @@ test('drawing points extend into the future for lines and arcs while regression 
   tools.click({ x: futureX, y: 250 });
   assert.equal(regInserted[1].time, bars.at(-1).time);
 });
+
+test('selected rectangle resizes from edges and moves from interior without changing dimensions', () => {
+  const chart = atLatest();
+  chart.timeframe = 'D';
+  chart.container = { style: {}, setPointerCapture() {} };
+  const tools = new DrawingTools(chart, { enabled: () => true });
+  const rectangle = {
+    id: 'rect-move', type: 'rectangle', visible: true, fill: true,
+    points: [{ time: bars[550].time, price: 80 }, { time: bars[560].time, price: 40 }],
+  };
+  tools.setItems([rectangle]);
+
+  const midX = (chart.xAt(550) + chart.xAt(560)) / 2;
+  const midY = (chart.yAt(80) + chart.yAt(40)) / 2;
+
+  // Unselected rectangle does not intercept drag so chart panning keeps working.
+  assert.equal(tools.handleAt({ x: midX, y: midY }), null);
+
+  tools.select(rectangle.id);
+
+  // Dragging top edge resizes only the top price.
+  const topEdge = { x: midX, y: chart.yAt(80) };
+  assert.equal(tools.handleAt(topEdge)?.cursor, 'ns-resize');
+  assert.ok(tools.pointerDown({ pointerId: 1 }, topEdge));
+  tools.pointerMove({ pointerId: 1 }, { x: midX + 20, y: chart.yAt(90) });
+  assert.deepEqual(tools.drag.draft.points, [
+    { time: bars[550].time, price: 90 },
+    { time: bars[560].time, price: 40 },
+  ]);
+  tools.drag = null;
+
+  // Dragging right edge resizes only the right time.
+  const rightEdge = { x: chart.xAt(560), y: midY };
+  assert.equal(tools.handleAt(rightEdge)?.cursor, 'ew-resize');
+  assert.ok(tools.pointerDown({ pointerId: 2 }, rightEdge));
+  tools.pointerMove({ pointerId: 2 }, { x: chart.xAt(565), y: midY + 25 });
+  assert.deepEqual(tools.drag.draft.points, [
+    { time: bars[550].time, price: 80 },
+    { time: bars[565].time, price: 40 },
+  ]);
+  tools.drag = null;
+
+  // Dragging interior moves both endpoints keeping width (10 bars) and height (40) constant.
+  assert.equal(tools.handleAt({ x: midX, y: midY })?.cursor, 'grab');
+  assert.ok(tools.pointerDown({ pointerId: 3 }, { x: midX, y: midY }));
+  const dx = chart.xAt(555) - chart.xAt(550);
+  const dy = chart.yAt(70) - chart.yAt(80);
+  tools.pointerMove({ pointerId: 3 }, { x: midX + dx, y: midY + dy });
+  assert.deepEqual(tools.drag.draft.points, [
+    { time: bars[555].time, price: 70 },
+    { time: bars[565].time, price: 30 },
+  ]);
+});

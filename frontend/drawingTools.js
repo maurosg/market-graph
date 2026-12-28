@@ -252,6 +252,44 @@ export class DrawingTools {
     }
     if (closest) return closest;
 
+    if (selected?.type === 'rectangle') {
+      const [a, b] = this.handles(selected);
+      const leftIndex = a.x <= b.x ? 0 : 1;
+      const rightIndex = 1 - leftIndex;
+      const topIndex = a.y <= b.y ? 0 : 1;
+      const bottomIndex = 1 - topIndex;
+      const left = Math.min(a.x, b.x);
+      const right = Math.max(a.x, b.x);
+      const top = Math.min(a.y, b.y);
+      const bottom = Math.max(a.y, b.y);
+      const edgeTolerance = 6;
+      if (point.x >= left - edgeTolerance && point.x <= right + edgeTolerance
+          && point.y >= top - edgeTolerance && point.y <= bottom + edgeTolerance) {
+        const edges = [];
+        if (point.x >= left && point.x <= right) {
+          const dt = Math.abs(point.y - top);
+          if (dt <= edgeTolerance) edges.push({ dist: dt, handle: { item: selected, mode: 'edge-y', yIndex: topIndex, anchor: { x: point.x, y: top }, cursor: 'ns-resize' } });
+          const db = Math.abs(point.y - bottom);
+          if (db <= edgeTolerance) edges.push({ dist: db, handle: { item: selected, mode: 'edge-y', yIndex: bottomIndex, anchor: { x: point.x, y: bottom }, cursor: 'ns-resize' } });
+        }
+        if (point.y >= top && point.y <= bottom) {
+          const dl = Math.abs(point.x - left);
+          if (dl <= edgeTolerance) edges.push({ dist: dl, handle: { item: selected, mode: 'edge-x', xIndex: leftIndex, anchor: { x: left, y: point.y }, cursor: 'ew-resize' } });
+          const dr = Math.abs(point.x - right);
+          if (!selected.extend_right && dr <= edgeTolerance) {
+            edges.push({ dist: dr, handle: { item: selected, mode: 'edge-x', xIndex: rightIndex, anchor: { x: right, y: point.y }, cursor: 'ew-resize' } });
+          }
+        }
+        if (edges.length) {
+          edges.sort((first, second) => first.dist - second.dist);
+          return edges[0].handle;
+        }
+        if (point.x > left && point.x < right && point.y > top && point.y < bottom) {
+          return { item: selected, mode: 'move', anchors: [a, b], cursor: 'grab' };
+        }
+      }
+    }
+
     const item = this.hitAt(point);
     if (item?.type !== 'text' && !(item?.type === 'horizontal' && item === selected)) return null;
     return { item, xIndex: 0, yIndex: 0, anchor: this.handles(item)[0] };
@@ -272,40 +310,72 @@ export class DrawingTools {
     const drag = this.drag;
     if (drag?.pointerId !== event.pointerId) return false;
     if (!drag.draft && Math.hypot(point.x - drag.original.x, point.y - drag.original.y) < 3) return true;
-    const { item, xIndex, yIndex, anchor, original } = drag;
+    const { item, mode, xIndex, yIndex, anchor, anchors, original } = drag;
     const deltaX = point.x - original.x;
     const deltaY = point.y - original.y;
-    const next = this.chart.drawingPoint({
-      x: anchor.x + deltaX,
-      y: anchor.y + deltaY,
-    }, { allowFuture: item.type !== 'regression' });
     const points = [...item.points];
-    if (item.type === 'arc') {
-      if (xIndex === 2) {
-        if (deltaY !== 0) {
-          points[2] = { time: Math.round((points[0].time + points[1].time) / 2), price: next.price };
+    if (mode === 'move' && item.type === 'rectangle') {
+      const right = points[0].time > points[1].time ? 0 : 1;
+      const extended = Boolean(item.extend_right);
+      const moved0 = this.chart.drawingPoint({ x: anchors[0].x + deltaX, y: anchors[0].y + deltaY }, { allowFuture: true, clampToPlot: false });
+      const moved1 = this.chart.drawingPoint({ x: anchors[1].x + deltaX, y: anchors[1].y + deltaY }, { allowFuture: true, clampToPlot: false });
+      points[0] = {
+        time: (extended && right === 0) || deltaX === 0 ? points[0].time : moved0.time,
+        price: deltaY === 0 ? points[0].price : moved0.price,
+      };
+      points[1] = {
+        time: (extended && right === 1) || deltaX === 0 ? points[1].time : moved1.time,
+        price: deltaY === 0 ? points[1].price : moved1.price,
+      };
+      if (extended && points[1 - right].time > points[right].time) {
+        points[right] = { ...points[right], time: points[1 - right].time };
+      }
+    } else if (mode === 'edge-y' && item.type === 'rectangle') {
+      const next = this.chart.drawingPoint({ x: anchor.x, y: anchor.y + deltaY }, { allowFuture: true });
+      if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
+    } else if (mode === 'edge-x' && item.type === 'rectangle') {
+      const next = this.chart.drawingPoint({ x: anchor.x + deltaX, y: anchor.y }, { allowFuture: true });
+      const right = points[0].time > points[1].time ? 0 : 1;
+      const extended = Boolean(item.extend_right);
+      if (deltaX !== 0 && !(extended && xIndex === right)) {
+        points[xIndex] = { ...points[xIndex], time: next.time };
+        if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
+          points[right] = { ...points[right], time: points[xIndex].time };
+          if (right === 0) points.reverse();
         }
-      } else {
-        if (deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
-        if (deltaY !== 0) {
-          points[0] = { ...points[0], price: next.price };
-          points[1] = { ...points[1], price: next.price };
-        }
-        points[2] = { ...points[2], time: Math.round((points[0].time + points[1].time) / 2) };
       }
     } else {
-      const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
-      const extended = item.type === 'rectangle' && item.extend_right;
-      const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
-      if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
-      if (!priceOnly && deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
-      if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
-        points[right] = { ...points[right], time: points[xIndex].time };
-        if (right === 0) points.reverse();
+      const next = this.chart.drawingPoint({
+        x: anchor.x + deltaX,
+        y: anchor.y + deltaY,
+      }, { allowFuture: item.type !== 'regression' });
+      if (item.type === 'arc') {
+        if (xIndex === 2) {
+          if (deltaY !== 0) {
+            points[2] = { time: Math.round((points[0].time + points[1].time) / 2), price: next.price };
+          }
+        } else {
+          if (deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
+          if (deltaY !== 0) {
+            points[0] = { ...points[0], price: next.price };
+            points[1] = { ...points[1], price: next.price };
+          }
+          points[2] = { ...points[2], time: Math.round((points[0].time + points[1].time) / 2) };
+        }
+      } else {
+        const right = points[0].time > (points[1]?.time ?? Infinity) ? 0 : 1;
+        const extended = item.type === 'rectangle' && item.extend_right;
+        const priceOnly = item.type === 'horizontal' || (extended && xIndex === right);
+        if (deltaY !== 0) points[yIndex] = { ...points[yIndex], price: next.price };
+        if (!priceOnly && deltaX !== 0) points[xIndex] = { ...points[xIndex], time: next.time };
+        if (extended && xIndex !== right && points[xIndex].time > points[right].time) {
+          points[right] = { ...points[right], time: points[xIndex].time };
+          if (right === 0) points.reverse();
+        }
       }
     }
     drag.draft = { ...item, points };
-    this.chart.container.style.cursor = 'grabbing';
+    this.chart.container.style.cursor = mode === 'edge-y' ? 'ns-resize' : mode === 'edge-x' ? 'ew-resize' : 'grabbing';
     this.chart.schedule(true);
     return true;
   }

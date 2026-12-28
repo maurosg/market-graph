@@ -537,13 +537,7 @@ export class CandleChart {
     const phase = String(quote.live_session || quote.price_phase || '').trim().toLowerCase();
     const sourceTag = phaseLabels[phase] || 'live';
 
-    if (this.timeframe === 'H' || this.timeframe === '4H') {
-      if (!last.provisional) return false;
-      const rawAsOf = typeof quote.price_as_of === 'string' ? quote.price_as_of.trim() : '';
-      if (!/(Z|[+-]\d{2}:\d{2})$/.test(rawAsOf)) return false;
-      const asOf = Date.parse(rawAsOf);
-      const windowMs = this.timeframe === '4H' ? 14_400_000 : 3_600_000;
-      if (!Number.isFinite(asOf) || asOf < last.time || asOf >= last.time + windowMs) return false;
+    const updateProvisional = () => {
       last.close = price;
       last.high = Math.max(last.high, price);
       last.low = Math.min(last.low, price);
@@ -553,6 +547,16 @@ export class CandleChart {
       last.provisionalSource = filtered.join('+');
       this.schedule(true);
       return true;
+    };
+
+    if (this.timeframe === 'H' || this.timeframe === '4H') {
+      if (!last.provisional) return false;
+      const rawAsOf = typeof quote.price_as_of === 'string' ? quote.price_as_of.trim() : '';
+      if (!/(Z|[+-]\d{2}:\d{2})$/.test(rawAsOf)) return false;
+      const asOf = Date.parse(rawAsOf);
+      const windowMs = this.timeframe === '4H' ? 14_400_000 : 3_600_000;
+      if (!Number.isFinite(asOf) || asOf < last.time || asOf >= last.time + windowMs) return false;
+      return updateProvisional();
     }
 
     if (this.timeframe !== 'D' && this.timeframe !== 'W' && this.timeframe !== 'M') return false;
@@ -568,15 +572,7 @@ export class CandleChart {
     if (!Number.isFinite(targetTime)) return false;
 
     if (last.provisional && last.time === targetTime) {
-      last.close = price;
-      last.high = Math.max(last.high, price);
-      last.low = Math.min(last.low, price);
-      const parts = (last.provisionalSource || '').split('+').filter(Boolean);
-      const filtered = parts.filter(part => part !== 'live' && !Object.values(phaseLabels).includes(part));
-      filtered.push(sourceTag);
-      last.provisionalSource = filtered.join('+');
-      this.schedule(true);
-      return true;
+      return updateProvisional();
     }
 
     if (targetTime > last.time) {
@@ -619,9 +615,11 @@ export class CandleChart {
     return (this.timeframe === 'H' ? 1 : this.timeframe === '4H' ? 4 : this.timeframe === 'W' ? 168 : this.timeframe === 'M' ? 720 : 24) * 3600000;
   }
 
-  drawingPoint({ x, y }, { allowFuture = true } = {}) {
+  drawingPoint({ x, y }, { allowFuture = true, clampToPlot = true } = {}) {
     const { min, max } = this.range;
-    const rawIndex = Math.round(this.indexAt(clamp(x, 0, this.plotWidth)));
+    const effectiveX = clampToPlot ? clamp(x, 0, this.plotWidth) : x;
+    const effectiveY = clampToPlot ? clamp(y, 0, this.plotHeight) : y;
+    const rawIndex = Math.round(this.indexAt(effectiveX));
     let time;
     if (allowFuture && rawIndex > this.bars.length - 1) {
       const steps = rawIndex - (this.bars.length - 1);
@@ -632,12 +630,20 @@ export class CandleChart {
       } else {
         time = last + steps * this.drawingPeriodMs();
       }
+    } else if (!clampToPlot && rawIndex < 0) {
+      const first = this.bars[0].time;
+      if (this.timeframe === 'M') {
+        const firstDate = new Date(first);
+        time = Date.UTC(firstDate.getUTCFullYear(), firstDate.getUTCMonth() + rawIndex + 1, 0);
+      } else {
+        time = first + rawIndex * this.drawingPeriodMs();
+      }
     } else {
       time = this.bars[clamp(rawIndex, 0, this.bars.length - 1)].time;
     }
     return {
       time,
-      price: Number(formatDrawingPrice(max - clamp(y, 0, this.plotHeight) / this.plotHeight * (max - min))),
+      price: Number(formatDrawingPrice(max - effectiveY / this.plotHeight * (max - min))),
     };
   }
 
@@ -970,10 +976,11 @@ export class CandleChart {
     const calcHover = inPlot && !handle && !this.rangeSelection && !this.poccPlacement && !this.drawingTools?.activeTool
       && this.calculatorLineAt(point);
     this.hover = inPlot && !handle ? point : null;
+    const drawingHandle = inPlot ? this.drawingTools?.handleAt(point) : null;
     this.container.style.cursor = handle ? 'ew-resize'
       : calcHover ? 'ns-resize'
       : inPlot
-        ? this.drawingTools?.handleAt(point) ? 'grab' : 'crosshair'
+        ? drawingHandle ? (drawingHandle.cursor || 'grab') : 'crosshair'
         : point.y < this.plotHeight ? 'ns-resize' : '';
     this.schedule();
   }
