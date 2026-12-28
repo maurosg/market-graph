@@ -349,6 +349,17 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
     return JSON.stringify(serializeCalculatorPlan(a)) === JSON.stringify(serializeCalculatorPlan(b));
   }
 
+  function positionWithChangedStop(plan) {
+    const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
+      ? currentPayload.position
+      : null;
+    const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
+    const hasStopChange = Boolean(activePos?.account && activePos?.conid)
+      && positive(plan.stopPrice)
+      && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    return hasStopChange ? activePos : null;
+  }
+
   function recalculate() {
     const plan = readPlan();
     const metrics = computeCalculatorMetrics(plan, settings || {}, currentItem?.currency);
@@ -388,13 +399,7 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
       ? `Imposta quantità massima consentita (${metrics.recommendedQty})`
       : 'Inserisci acquisto e stop per calcolare la quantità massima';
 
-    const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
-      ? currentPayload.position
-      : null;
-    const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
-    const hasStopChange = Boolean(activePos?.account && activePos?.conid)
-      && positive(plan.stopPrice)
-      && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    const hasStopChange = Boolean(positionWithChangedStop(plan));
     const hasAnyValue = plan.entryPrice !== null || plan.entryQty !== null || plan.stopPrice !== null
       || plan.tps.some(tp => tp.price !== null || tp.qty !== null);
     const hasPlanChange = hasAnyValue && (!savedPlan || !plansEqual(plan, savedPlan));
@@ -529,13 +534,7 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
 
   saveStopBtn.addEventListener('click', async () => {
     const plan = readPlan();
-    const activePos = currentPayload?.position && currentPayload.position.currency === currentItem?.currency
-      ? currentPayload.position
-      : null;
-    const savedStop = positive(Number(activePos?.stop)) ? Number(activePos.stop) : null;
-    const shouldSaveStop = Boolean(activePos?.account && activePos?.conid)
-      && positive(plan.stopPrice)
-      && (savedStop === null || Math.abs(plan.stopPrice - savedStop) > 1e-9);
+    const activePos = positionWithChangedStop(plan);
     if (savingStop || !currentItem?.exchange) return;
     savingStop = true;
     feedback = null;
@@ -547,7 +546,7 @@ export function setupCalculator(chart, { onStopSaved, onSavePlan } = {}) {
       }
       savedPlan = deserializeCalculatorPlan(serialized);
       dirty = false;
-      if (shouldSaveStop) {
+      if (activePos) {
         const response = await fetch('/api/position-stop', {
           method: 'PUT',
           headers: { 'Content-Type': 'application/json', Accept: 'application/json' },

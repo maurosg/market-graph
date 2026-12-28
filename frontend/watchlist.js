@@ -64,6 +64,18 @@ function formatChangeEntry(value, title) {
   };
 }
 
+async function fetchPriceBatch(listings, signal) {
+  const response = await fetch('/api/ticker-prices', {
+    method: 'POST', signal,
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ listings }),
+  });
+  if (!response.ok) throw new Error('HTTP ' + response.status);
+  const payload = await response.json();
+  if (signal?.aborted) return null;
+  return new Map(payload.rows.map(row => [listingKey(row), row]));
+}
+
 function applyCellEntry(cell, entry) {
   if (!cell) return;
   if (!entry) {
@@ -289,6 +301,22 @@ export class WatchlistPrices {
     this.load();
   }
 
+  cachePrice(key, prices, clearMissing) {
+    const row = prices.get(key);
+    const mainTitle = row?.change_mode === 'close'
+      ? 'Variazione di chiusura dell’ultima seduta regolare'
+      : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
+    const extLabel = EXT_SESSION_LABELS[row?.ext_session] || 'Fuori mercato';
+    const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
+    const main = formatChangeEntry(row?.change_pct, mainTitle);
+    const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
+    const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
+    const entry = { main, ext, price };
+    if (main || ext || price !== null) this.cachedValues.set(key, entry);
+    else if (clearMissing) this.cachedValues.delete(key);
+    return entry;
+  }
+
   async ensurePrices(items, signal) {
     const missing = items.filter(item => {
       if (!item.exchange) return false;
@@ -298,27 +326,10 @@ export class WatchlistPrices {
     for (let offset = 0; offset < missing.length; offset += TICKER_BATCH_SIZE) {
       const listings = missing.slice(offset, offset + TICKER_BATCH_SIZE)
         .map(({ ticker, exchange }) => ({ ticker, exchange }));
-      const response = await fetch('/api/ticker-prices', {
-        method: 'POST', signal,
-        headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ listings }),
-      });
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const payload = await response.json();
-      if (signal?.aborted) return new Map();
-      const prices = new Map(payload.rows.map(row => [listingKey(row), row]));
+      const prices = await fetchPriceBatch(listings, signal);
+      if (!prices || signal?.aborted) return new Map();
       for (const item of listings) {
-        const key = listingKey(item);
-        const row = prices.get(key);
-        const mainTitle = row?.change_mode === 'close'
-          ? 'Variazione di chiusura dell’ultima seduta regolare'
-          : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
-        const extLabel = EXT_SESSION_LABELS[row?.ext_session] || 'Fuori mercato';
-        const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
-        const main = formatChangeEntry(row?.change_pct, mainTitle);
-        const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
-        const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
-        if (main || ext || price !== null) this.cachedValues.set(key, { main, ext, price });
+        this.cachePrice(listingKey(item), prices, false);
       }
     }
     return new Map(items.map(item => [listingKey(item), this.cachedValues.get(listingKey(item))?.price ?? null]));
@@ -335,29 +346,12 @@ export class WatchlistPrices {
         const batchItems = this.items.slice(offset, offset + TICKER_BATCH_SIZE);
         const listings = batchItems.filter(item => item.exchange).map(({ ticker, exchange }) => ({ ticker, exchange }));
         if (!listings.length) continue;
-        const response = await fetch('/api/ticker-prices', {
-          method: 'POST', signal: controller.signal,
-          headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-          body: JSON.stringify({ listings }),
-        });
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const payload = await response.json();
+        const prices = await fetchPriceBatch(listings, controller.signal);
         if (controller.signal.aborted) return;
-        const prices = new Map(payload.rows.map(row => [listingKey(row), row]));
         for (const item of listings) {
           const key = listingKey(item);
           const pair = this.cells.get(key);
-          const row = prices.get(key);
-          const mainTitle = row?.change_mode === 'close'
-            ? 'Variazione di chiusura dell’ultima seduta regolare'
-            : 'Prezzo live rispetto alla chiusura della precedente seduta di borsa';
-          const extLabel = EXT_SESSION_LABELS[row?.ext_session] || 'Fuori mercato';
-          const extTitle = `${extLabel} rispetto alla chiusura dell’ultima seduta regolare`;
-          const main = formatChangeEntry(row?.change_pct, mainTitle);
-          const ext = formatChangeEntry(row?.ext_change_pct, extTitle);
-          const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
-          if (main || ext || price !== null) this.cachedValues.set(key, { main, ext, price });
-          else this.cachedValues.delete(key);
+          const { main, ext, price } = this.cachePrice(key, prices, true);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
           const tickerItem = this.itemsByKey.get(key);
