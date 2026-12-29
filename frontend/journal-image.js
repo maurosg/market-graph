@@ -88,7 +88,7 @@ export function setupJournalImage(origin, onClose) {
   const subtitle = document.getElementById('journal-image-subtitle');
   const body = document.getElementById('journal-image-body');
   const image = document.getElementById('journal-image');
-  const video = document.getElementById('journal-video');
+  let video = document.getElementById('journal-video');
   const videoExternal = document.getElementById('journal-video-external');
   const status = document.getElementById('journal-image-status');
   const zoomOutButton = document.getElementById('journal-image-zoom-out');
@@ -351,7 +351,14 @@ export function setupJournalImage(origin, onClose) {
   }
 
   function openVideo(message) {
-    if (!video) return;
+    if (!video) {
+      video = document.createElement('iframe');
+      video.id = 'journal-video';
+      video.className = 'journal-video-frame';
+      video.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+      video.allowFullscreen = true;
+      body.append(video);
+    }
     const embedUrl = typeof message.embedUrl === 'string' && isYouTubeEmbedUrl(message.embedUrl)
       ? message.embedUrl
       : parseYouTubeUrl(message.url)?.embedUrl;

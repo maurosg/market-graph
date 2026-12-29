@@ -2,26 +2,41 @@ import { parseYouTubeUrl } from './youtube.js';
 
 const SHOW_NOTE_KEY = 'market-graph.show-latest-note';
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function alertClass(active, hit) {
   if (!active || hit === null || hit === undefined) return '';
   return hit ? 'watchlist-note-alert-green' : 'watchlist-note-alert-red';
 }
 
-function addDetail(dl, label, valueNodeOrText, valueClass = '', fullWidth = false) {
-  const box = document.createElement('div');
-  if (fullWidth) box.className = 'watchlist-note-full';
-  const dt = document.createElement('dt');
-  dt.textContent = label;
-  const dd = document.createElement('dd');
-  if (valueClass) dd.className = valueClass;
-  if (typeof valueNodeOrText === 'string') dd.textContent = valueNodeOrText;
-  else dd.append(valueNodeOrText);
-  box.append(dt, dd);
-  dl.append(box);
+function createIconButton(svgPaths, title, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'watchlist-note-icon-btn';
+  button.title = title;
+  button.setAttribute('aria-label', title);
+
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  for (const spec of svgPaths) {
+    const el = document.createElementNS(SVG_NS, spec.tag);
+    for (const [k, v] of Object.entries(spec.attrs)) el.setAttribute(k, v);
+    svg.append(el);
+  }
+  button.append(svg);
+  button.addEventListener('click', onClick);
+  return button;
 }
 
-/** Display the latest Journal note in read-only mode below the watchlist when enabled. */
+function createAlertChip(text, hitClass = '') {
+  const chip = document.createElement('span');
+  chip.className = hitClass ? `watchlist-note-chip ${hitClass}` : 'watchlist-note-chip';
+  chip.textContent = text;
+  return chip;
+}
+
+/** Display the latest Journal note in compact read-only mode below the watchlist when enabled. */
 export function setupWatchlistNote(openImage, openNewNote, openVideo) {
   const toggleButton = document.getElementById('show-latest-note');
   const container = document.getElementById('watchlist-note');
@@ -86,15 +101,8 @@ export function setupWatchlistNote(openImage, openNewNote, openVideo) {
     header.append(time, createAddButton());
     article.append(header);
 
-    if (note.note) {
-      const text = document.createElement('p');
-      text.className = 'watchlist-note-text';
-      text.textContent = String(note.note);
-      article.append(text);
-    }
-
-    const dl = document.createElement('dl');
-    dl.className = 'watchlist-note-details';
+    const metaRow = document.createElement('div');
+    metaRow.className = 'watchlist-note-meta';
 
     const statusBadge = document.createElement('span');
     statusBadge.className = 'watchlist-note-status';
@@ -102,69 +110,80 @@ export function setupWatchlistNote(openImage, openNewNote, openVideo) {
     if (statusColor && HEX_COLOR.test(statusColor)) {
       statusBadge.style.backgroundColor = statusColor;
     }
-    addDetail(dl, 'Status', statusBadge);
+    metaRow.append(statusBadge);
+
+    const mediaActions = document.createElement('div');
+    mediaActions.className = 'watchlist-note-media';
 
     if (note.image && note.id) {
-      const imgBtn = document.createElement('button');
-      imgBtn.type = 'button';
-      imgBtn.className = 'watchlist-note-image-link';
-      imgBtn.title = `Apri immagine ${note.image}`;
-      imgBtn.textContent = String(note.image);
-      imgBtn.addEventListener('click', () => {
-        openImage?.({
-          ticker,
-          image: String(note.image),
-          src: `/api/notes/${encodeURIComponent(String(note.id))}/image`,
-        });
-      });
-      addDetail(dl, 'Image', imgBtn);
-    } else {
-      addDetail(dl, 'Image', '–');
+      mediaActions.append(createIconButton(
+        [
+          { tag: 'rect', attrs: { x: '3', y: '3', width: '18', height: '18', rx: '2' } },
+          { tag: 'circle', attrs: { cx: '8.5', cy: '8.5', r: '1.5' } },
+          { tag: 'path', attrs: { d: 'm21 15-5-5L5 21' } },
+        ],
+        `Apri immagine ${note.image}`,
+        () => {
+          openImage?.({
+            ticker,
+            image: String(note.image),
+            src: `/api/notes/${encodeURIComponent(String(note.id))}/image`,
+          });
+        },
+      ));
     }
-
-    const pocLevel = String(note.alert_poc_level || '');
-    addDetail(dl, 'Alert POC', pocLevel || '-', alertClass(Boolean(pocLevel), note.alert_poc_hit));
-
-    const fullCandle = String(note.alert_full_candle || '');
-    addDetail(dl, 'Candela piena', fullCandle || '-');
-
-    const hasBreakout = note.alert_breakout !== null && note.alert_breakout !== undefined;
-    addDetail(
-      dl,
-      'Breakout',
-      hasBreakout ? String(note.alert_breakout) : '–',
-      alertClass(hasBreakout, note.alert_breakout_hit),
-    );
-
-    const hasPullBack = note.alert_pull_back !== null && note.alert_pull_back !== undefined;
-    addDetail(
-      dl,
-      'Pull back',
-      hasPullBack ? String(note.alert_pull_back) : '–',
-      alertClass(hasPullBack, note.alert_pull_back_hit),
-    );
 
     const parsedVideo = parseYouTubeUrl(note.video_url);
     if (parsedVideo) {
-      const videoBtn = document.createElement('button');
-      videoBtn.type = 'button';
-      videoBtn.className = 'watchlist-note-image-link';
-      videoBtn.title = `Apri ${parsedVideo.label}`;
-      videoBtn.textContent = `▶ ${parsedVideo.label}`;
-      videoBtn.addEventListener('click', () => {
-        openVideo?.({
-          ticker,
-          url: parsedVideo.watchUrl,
-          embedUrl: parsedVideo.embedUrl,
-          label: parsedVideo.label,
-        });
-      });
-      addDetail(dl, 'Video', videoBtn, '', true);
-    } else {
-      addDetail(dl, 'Video', '–', '', true);
+      mediaActions.append(createIconButton(
+        [
+          { tag: 'rect', attrs: { x: '2.5', y: '4.5', width: '19', height: '15', rx: '3' } },
+          { tag: 'polygon', attrs: { points: '10,8.5 16,12 10,15.5', fill: 'currentColor', stroke: 'none' } },
+        ],
+        `Apri ${parsedVideo.label}`,
+        () => {
+          openVideo?.({
+            ticker,
+            url: parsedVideo.watchUrl,
+            embedUrl: parsedVideo.embedUrl,
+            label: parsedVideo.label,
+          });
+        },
+      ));
     }
 
-    article.append(dl);
+    if (mediaActions.childElementCount > 0) metaRow.append(mediaActions);
+    article.append(metaRow);
+
+    if (note.note) {
+      const text = document.createElement('p');
+      text.className = 'watchlist-note-text';
+      text.textContent = String(note.note);
+      article.append(text);
+    }
+
+    const alerts = document.createElement('div');
+    alerts.className = 'watchlist-note-alerts';
+
+    const pocLevel = String(note.alert_poc_level || '').trim().toUpperCase();
+    if (pocLevel) {
+      alerts.append(createAlertChip(`Alert ${pocLevel}`, alertClass(true, note.alert_poc_hit)));
+    }
+
+    const fullCandle = String(note.alert_full_candle || '').trim().toUpperCase();
+    if (fullCandle === 'D' || fullCandle === 'W') {
+      alerts.append(createAlertChip(`Candela ${fullCandle} Piena`));
+    }
+
+    if (note.alert_breakout !== null && note.alert_breakout !== undefined && note.alert_breakout !== '') {
+      alerts.append(createAlertChip(`Breakout ${note.alert_breakout}`, alertClass(true, note.alert_breakout_hit)));
+    }
+
+    if (note.alert_pull_back !== null && note.alert_pull_back !== undefined && note.alert_pull_back !== '') {
+      alerts.append(createAlertChip(`Pull back ${note.alert_pull_back}`, alertClass(true, note.alert_pull_back_hit)));
+    }
+
+    if (alerts.childElementCount > 0) article.append(alerts);
     container.append(article);
   }
 
