@@ -192,11 +192,10 @@ async def fetch_candle_close_positions(
 
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, full_candle_threshold, (position_keys, unique_symbols), notes_summary = await asyncio.gather(
+    first, config, full_candle_threshold, notes_summary = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
         fetch_full_candle_threshold(request),
-        active_market_positions(request),
         latest_notes_summary(request),
     )
     definitions = config["payload"].get("note_statuses", {})
@@ -240,11 +239,7 @@ async def tickers(request: Request):
         normalized_symbol = symbol.strip().upper()
         exchange = (row.get("exchange") or "").strip()
         norm_exchange = normalize_exchange(exchange)
-        in_ibkr = (normalized_symbol, norm_exchange) in position_keys or (
-            not norm_exchange and normalized_symbol in unique_symbols
-        )
         market = row.get("market") or "Altro"
-        pairs = [{"broker": "IBKR", "market": market}] if in_ibkr else []
         full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
         if full_candle not in ("D", "W"):
             full_candle = ""
@@ -268,12 +263,9 @@ async def tickers(request: Request):
             "latest_note_pull_back_hit": bool(note_info.get("alert_pull_back_hit")),
             "daily_close_position_pct": daily_positions.get((normalized_symbol, norm_exchange)),
             "weekly_close_position_pct": weekly_positions.get((normalized_symbol, norm_exchange)),
-            "brokers": ["IBKR"] if in_ibkr else [],
-            "broker_markets": pairs,
         })
     return {
         "statuses": states + sorted(extra_states, key=str.casefold),
-        "portfolio_statuses": [state for state in states if definitions[state].get("in_portfolio") is True],
         "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
         "full_candle_threshold_pct": full_candle_threshold,
         "tickers": items,

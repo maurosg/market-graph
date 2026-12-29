@@ -2,43 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  ALL_BROKERS,
   WatchlistPrices,
-  brokerMarketKey,
-  buildBrokerMarketOptions,
   computeFullCandleTrafficLight,
-  matchesBrokerFilter,
   matchesTrafficLightAlertFilter,
 } from '../frontend/watchlist.js';
-
-test('buildBrokerMarketOptions includes only populated broker+market pairs for portfolio statuses without aggregate broker entries', () => {
-  const items = [
-    { ticker: 'DAN', exchange: 'NYSE', status: 'Acquistato', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] },
-    { ticker: 'ENI.MI', status: 'Da vendere', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'Directa', market: 'EU' }] },
-    { ticker: 'MSFT', status: 'Watchlist', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }] },
-    { ticker: 'SAP.DE', status: 'Watchlist', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'IBKR', market: 'EU' }] },
-  ];
-  const options = buildBrokerMarketOptions(items, new Set(['Acquistato', 'Da vendere']));
-  assert.deepEqual(
-    options.map(option => option.label),
-    ['Directa · EU', 'Directa · USA', 'IBKR · USA'],
-  );
-  assert.equal(options.some(option => option.label.includes('Tutti')), false);
-});
-
-test('matchesBrokerFilter filters strictly by both broker and market region', () => {
-  const aapl = { ticker: 'DAN', exchange: 'NYSE', status: 'Acquistato', market: 'USA', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] };
-  const eni = { ticker: 'ENI.MI', status: 'Acquistato', market: 'EU', broker_markets: [{ broker: 'Directa', market: 'EU' }] };
-  const sap = { ticker: 'SAP.DE', status: 'Acquistato', currency: 'EUR', broker_markets: [{ broker: 'IBKR', market: 'Altro' }] };
-
-  assert.equal(matchesBrokerFilter(aapl, ALL_BROKERS), true);
-  assert.equal(matchesBrokerFilter(aapl, brokerMarketKey('Directa', 'USA')), true);
-  assert.equal(matchesBrokerFilter(aapl, brokerMarketKey('Directa', 'EU')), false);
-  assert.equal(matchesBrokerFilter(eni, brokerMarketKey('Directa', 'EU')), true);
-  assert.equal(matchesBrokerFilter(eni, brokerMarketKey('IBKR', 'EU')), false);
-  assert.equal(matchesBrokerFilter(sap, brokerMarketKey('IBKR', 'EU')), false);
-  assert.equal(matchesBrokerFilter(sap, brokerMarketKey('IBKR', 'Altro')), true);
-});
 
 test('WatchlistPrices keeps previous changes visible while refreshing, omits loading text and restores cached values across filter changes', async () => {
   const status = { textContent: '' };

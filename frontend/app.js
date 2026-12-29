@@ -5,10 +5,7 @@ import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
 import {
-  ALL_BROKERS,
   WatchlistPrices,
-  buildBrokerMarketOptions,
-  matchesBrokerFilter,
   matchesTrafficLightAlertFilter,
 } from './watchlist.js';
 import { setupJournal } from './journal.js';
@@ -20,7 +17,6 @@ import { setupCalculator } from './calculator.js';
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
-const brokerFilter = byId('broker-filter');
 const alertFilter = byId('alert-filter');
 const pocAllButton = byId('toggle-poc-all');
 const pocHighButton = byId('toggle-poc-high');
@@ -59,9 +55,7 @@ let timeframe = ['H', '4H', 'D', 'W', 'M'].includes(saved.timeframe) ? saved.tim
 let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
-let portfolioStatuses = new Set();
-let validBrokerValues = new Set([ALL_BROKERS]);
-let appliedFilters = { status: ALL_STATUSES, broker: ALL_BROKERS, alert: 'all' };
+let appliedFilters = { status: ALL_STATUSES, alert: 'all' };
 let filterRequest;
 let failedFilter;
 let selected;
@@ -727,21 +721,15 @@ async function loadOlder(retry = false) {
   }
 }
 
-function normalizeWatchlistFilters({ status, broker, alert }) {
+function normalizeWatchlistFilters({ status, alert }) {
   return {
     status,
-    broker: portfolioStatuses.has(status) && validBrokerValues.has(broker)
-      ? broker : ALL_BROKERS,
     alert: alertStatuses.has(status) && ['configured', 'active', 'none'].includes(alert) ? alert : 'all',
   };
 }
 
-function displayWatchlistFilters({ status, broker, alert }) {
+function displayWatchlistFilters({ status, alert }) {
   statusFilter.value = status;
-  brokerFilter.value = broker;
-  const brokerAvailable = portfolioStatuses.has(status);
-  brokerFilter.disabled = statusFilter.disabled || !brokerAvailable;
-  byId('broker-filter-field').hidden = !brokerAvailable;
   alertFilter.value = alert;
   alertFilter.disabled = statusFilter.disabled || !alertStatuses.has(status);
   byId('alert-filter-field').hidden = !alertStatuses.has(status);
@@ -753,7 +741,7 @@ function showWatchlistState() {
 }
 
 async function applyWatchlistFilters(preferredListing, requested = {
-  status: statusFilter.value, broker: brokerFilter.value, alert: alertFilter.value,
+  status: statusFilter.value, alert: alertFilter.value,
 }, automatic = false, allowHiddenPreferred = automatic) {
   // Retry a failed periodic read, but preserve a failed user selection for explicit retry.
   const recovering = failedFilter === appliedFilters;
@@ -766,8 +754,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
 
   const initialSelection = selected;
   let visible = tickers.filter(item =>
-    (filters.status === ALL_STATUSES || item.status === filters.status) &&
-    matchesBrokerFilter(item, filters.broker),
+    filters.status === ALL_STATUSES || item.status === filters.status,
   );
   if (filters.alert === 'none' && visible.length) {
     visible = visible.filter(item =>
@@ -875,19 +862,12 @@ function syncTickersPayload(payload) {
   alertStatuses = new Set(payload.alert_statuses ?? []);
   watchlistPrices.setAlertStatuses(alertStatuses);
   watchlistPrices.setFullCandleThreshold(payload.full_candle_threshold_pct);
-  portfolioStatuses = new Set(payload.portfolio_statuses ?? []);
   const populated = new Set(tickers.map(item => item.status));
   if (populated.has('')) statuses.push('');
   statusFilter.replaceChildren(
     new Option('Tutti', ALL_STATUSES),
     ...statuses.map(status => new Option(status || 'Senza stato', status)),
   );
-  const brokerOptions = buildBrokerMarketOptions(tickers, portfolioStatuses);
-  brokerFilter.replaceChildren(
-    new Option('Tutti', ALL_BROKERS),
-    ...brokerOptions.map(option => new Option(option.label, option.value)),
-  );
-  validBrokerValues = new Set([ALL_BROKERS, ...brokerOptions.map(option => option.value)]);
   statusFilter.disabled = !tickers.length;
   lastTickersLoadAt = Date.now();
   tickerSearch.refresh();
@@ -917,10 +897,10 @@ async function loadTickers() {
   try {
     const payload = await getJson('/api/tickers');
     const { populated, statuses } = syncTickersPayload(payload);
-    const status = [saved.status, ...portfolioStatuses, ...statuses]
+    const status = [saved.status, ...statuses]
       .find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
-    appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
+    appliedFilters = normalizeWatchlistFilters({ status, alert: 'all' });
     const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);
     const previous = saved.exchange ? saved : legacyMatches.length === 1 ? legacyMatches[0] : undefined;
     const requested = findRequestedListing(tickers, parseListingFromUrl(window.location.search, window.location.hash));
@@ -960,8 +940,6 @@ async function selectListingFromSearch(item) {
 
   const hasStatusOption = [...statusFilter.options].some(option => option.value === item.status);
   const targetStatus = hasStatusOption ? item.status : ALL_STATUSES;
-  const targetBroker = portfolioStatuses.has(targetStatus) && matchesBrokerFilter(item, appliedFilters.broker)
-    ? appliedFilters.broker : ALL_BROKERS;
   let targetAlert = 'all';
   if (alertStatuses.has(targetStatus) && appliedFilters.alert !== 'all') {
     const cachedPrice = appliedFilters.alert === 'active'
@@ -978,12 +956,10 @@ async function selectListingFromSearch(item) {
   }
   const targetFilters = normalizeWatchlistFilters({
     status: targetStatus,
-    broker: targetBroker,
     alert: targetAlert,
   });
 
   const needsFilterUpdate = appliedFilters.status !== targetFilters.status
-    || appliedFilters.broker !== targetFilters.broker
     || appliedFilters.alert !== targetFilters.alert
     || !visibleTickers.some(row => listingKey(row) === key);
 
@@ -1019,7 +995,7 @@ tickerList.addEventListener('click', event => {
   const item = tickers.find(row => listingKey(row) === button.dataset.listing);
   selectListing(item);
 });
-for (const filter of [statusFilter, brokerFilter, alertFilter]) {
+for (const filter of [statusFilter, alertFilter]) {
   filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
 }
 // One clock for the active chart. Returning to the page starts a fresh minute.

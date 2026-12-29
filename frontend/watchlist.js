@@ -5,45 +5,6 @@ const DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90;
 
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const candlePercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
-const collator = new Intl.Collator('it');
-
-export const ALL_BROKERS = '__all__';
-const BROKER_MARKET_SEPARATOR = '::';
-const MARKET_ORDER = { EU: 0, USA: 1, Altro: 2 };
-
-export function brokerMarketKey(broker, market) {
-  return broker + BROKER_MARKET_SEPARATOR + market;
-}
-
-export function buildBrokerMarketOptions(items, portfolioStatuses = new Set()) {
-  const allowed = new Set([...portfolioStatuses].map(status => String(status || '').trim().toLowerCase()));
-  const seen = new Map();
-  for (const item of items) {
-    if (!allowed.has(String(item.status || '').trim().toLowerCase())) continue;
-    for (const { broker, market } of item.broker_markets || []) {
-      const id = broker.toLowerCase() + BROKER_MARKET_SEPARATOR + market;
-      if (!seen.has(id)) {
-        seen.set(id, { value: brokerMarketKey(broker, market), broker, market, label: `${broker} · ${market}` });
-      }
-    }
-  }
-  return [...seen.values()].sort((a, b) =>
-    collator.compare(a.broker, b.broker) ||
-    (MARKET_ORDER[a.market] ?? 99) - (MARKET_ORDER[b.market] ?? 99) ||
-    collator.compare(a.market, b.market),
-  );
-}
-
-export function matchesBrokerFilter(item, selection) {
-  if (selection === ALL_BROKERS) return true;
-  const sep = selection.indexOf(BROKER_MARKET_SEPARATOR);
-  if (sep < 0) return true;
-  const selectedBroker = selection.slice(0, sep).toLowerCase();
-  const selectedMarket = selection.slice(sep + BROKER_MARKET_SEPARATOR.length);
-  return (item.broker_markets || []).some(({ broker, market }) =>
-    broker.toLowerCase() === selectedBroker && market === selectedMarket,
-  );
-}
 
 const EXT_SESSION_LABELS = {
   pre_market: 'Pre-market',

@@ -270,16 +270,13 @@ class WatchlistTest(GraphTestCase):
                 graph.app.state.client = original
                 client.portal.call(mock.aclose)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()['alert_statuses'], ['Attenzione'])
-        self.assertEqual(response.json()['portfolio_statuses'], ['Da vendere', 'In osservazione'])
-        by_ticker = {row['ticker']: row for row in response.json()['tickers']}
-        self.assertEqual(by_ticker['AAPL']['brokers'], ['IBKR'])
+        payload = response.json()
+        self.assertEqual(payload['alert_statuses'], ['Attenzione'])
+        self.assertNotIn('portfolio_statuses', payload)
+        by_ticker = {row['ticker']: row for row in payload['tickers']}
         self.assertEqual(by_ticker['AAPL']['exchange'], 'NMS')
-        self.assertEqual(by_ticker['AAPL']['broker_markets'], [{'broker': 'IBKR', 'market': 'USA'}])
-        self.assertEqual(by_ticker['ENI']['brokers'], ['IBKR'])
-        self.assertEqual(by_ticker['ENI']['broker_markets'], [{'broker': 'IBKR', 'market': 'EU'}])
-        self.assertEqual(by_ticker['SAP']['broker_markets'], [])
-        self.assertEqual(by_ticker['SAP']['brokers'], [])
+        self.assertNotIn('brokers', by_ticker['AAPL'])
+        self.assertNotIn('broker_markets', by_ticker['AAPL'])
         self.assertEqual(by_ticker['SAP']['market'], 'EU')
 
     def test_ticker_alert_filter_only_returns_requested_journal_matches(self):
