@@ -1,3 +1,5 @@
+import { parseYouTubeUrl } from './youtube.js';
+
 const SHOW_NOTE_KEY = 'market-graph.show-latest-note';
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
 
@@ -6,8 +8,9 @@ function alertClass(active, hit) {
   return hit ? 'watchlist-note-alert-green' : 'watchlist-note-alert-red';
 }
 
-function addDetail(dl, label, valueNodeOrText, valueClass = '') {
+function addDetail(dl, label, valueNodeOrText, valueClass = '', fullWidth = false) {
   const box = document.createElement('div');
+  if (fullWidth) box.className = 'watchlist-note-full';
   const dt = document.createElement('dt');
   dt.textContent = label;
   const dd = document.createElement('dd');
@@ -19,7 +22,7 @@ function addDetail(dl, label, valueNodeOrText, valueClass = '') {
 }
 
 /** Display the latest Journal note in read-only mode below the watchlist when enabled. */
-export function setupWatchlistNote(openImage, openNewNote) {
+export function setupWatchlistNote(openImage, openNewNote, openVideo) {
   const toggleButton = document.getElementById('show-latest-note');
   const container = document.getElementById('watchlist-note');
   if (!toggleButton || !container) return { select() {}, refresh() {} };
@@ -140,6 +143,26 @@ export function setupWatchlistNote(openImage, openNewNote) {
       hasPullBack ? String(note.alert_pull_back) : '–',
       alertClass(hasPullBack, note.alert_pull_back_hit),
     );
+
+    const parsedVideo = parseYouTubeUrl(note.video_url);
+    if (parsedVideo) {
+      const videoBtn = document.createElement('button');
+      videoBtn.type = 'button';
+      videoBtn.className = 'watchlist-note-image-link';
+      videoBtn.title = `Apri ${parsedVideo.label}`;
+      videoBtn.textContent = `▶ ${parsedVideo.label}`;
+      videoBtn.addEventListener('click', () => {
+        openVideo?.({
+          ticker,
+          url: parsedVideo.watchUrl,
+          embedUrl: parsedVideo.embedUrl,
+          label: parsedVideo.label,
+        });
+      });
+      addDetail(dl, 'Video', videoBtn, '', true);
+    } else {
+      addDetail(dl, 'Video', '–', '', true);
+    }
 
     article.append(dl);
     container.append(article);

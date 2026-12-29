@@ -164,6 +164,7 @@ export function setupJournal(onChange) {
     }
     if (message?.ticker !== ticker || (typeof message.exchange === 'string' && message.exchange !== exchange)) return;
     if (message.type === 'market-journal:open-image') openImage(message);
+    if (message.type === 'market-journal:open-video') openImage.openVideo(message);
     if (message.type === 'market-journal:changed') onChange?.();
     if (message.type === 'market-journal:close' && !panel.hidden) {
       clearFrame();
@@ -192,5 +193,5 @@ export function setupJournal(onChange) {
     if (!event.defaultPrevented && event.key === 'Escape' && panel.contains(document.activeElement)) toggle();
   });
 
-  return { select, canLeave, openImage, openNewNote };
+  return { select, canLeave, openImage, openVideo: openImage.openVideo, openNewNote };
 }

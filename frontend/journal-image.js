@@ -1,3 +1,5 @@
+import { isYouTubeEmbedUrl, parseYouTubeUrl } from './youtube.js';
+
 const sizeKey = 'market-graph.journal-image-size';
 const initialSize = { width: 800, height: 600 };
 const MIN_WIDTH = 280;
@@ -86,6 +88,8 @@ export function setupJournalImage(origin, onClose) {
   const subtitle = document.getElementById('journal-image-subtitle');
   const body = document.getElementById('journal-image-body');
   const image = document.getElementById('journal-image');
+  const video = document.getElementById('journal-video');
+  const videoExternal = document.getElementById('journal-video-external');
   const status = document.getElementById('journal-image-status');
   const zoomOutButton = document.getElementById('journal-image-zoom-out');
   const zoomResetButton = document.getElementById('journal-image-zoom-reset');
@@ -168,6 +172,12 @@ export function setupJournalImage(origin, onClose) {
     zoom = 1;
     naturalSize = null;
     image.removeAttribute('src');
+    if (video) {
+      video.hidden = true;
+      video.src = 'about:blank';
+    }
+    if (videoExternal) videoExternal.hidden = true;
+    body.classList.remove('is-video');
     applyZoomStyle();
     onClose();
   }
@@ -313,11 +323,20 @@ export function setupJournalImage(origin, onClose) {
     applyRect({ x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
   });
 
-  return message => {
+  function openImage(message) {
     if (typeof message.image !== 'string' || typeof message.src !== 'string' || !isImageSource(message.src, origin)) return;
     const symbol = typeof message.ticker === 'string' ? message.ticker.trim().toUpperCase() : '';
     title.textContent = symbol || message.image;
     subtitle.textContent = symbol ? message.image : '';
+    if (video) {
+      video.hidden = true;
+      video.src = 'about:blank';
+    }
+    if (videoExternal) videoExternal.hidden = true;
+    body.classList.remove('is-video');
+    zoomOutButton.hidden = false;
+    zoomResetButton.hidden = false;
+    zoomInButton.hidden = false;
     image.alt = symbol ? `Nota ${symbol} ${message.image}` : message.image;
     image.hidden = true;
     status.textContent = 'Caricamento immagine…';
@@ -329,5 +348,45 @@ export function setupJournalImage(origin, onClose) {
     applyRect(centeredRect());
     closeButton.focus();
     image.src = message.src;
-  };
+  }
+
+  function openVideo(message) {
+    if (!video) return;
+    const embedUrl = typeof message.embedUrl === 'string' && isYouTubeEmbedUrl(message.embedUrl)
+      ? message.embedUrl
+      : parseYouTubeUrl(message.url)?.embedUrl;
+    if (!embedUrl) return;
+    const symbol = typeof message.ticker === 'string' ? message.ticker.trim().toUpperCase() : '';
+    const label = typeof message.label === 'string' && message.label.trim() ? message.label.trim() : 'Video YouTube';
+    const watchUrl = parseYouTubeUrl(message.url)?.watchUrl;
+    title.textContent = symbol || label;
+    subtitle.textContent = symbol ? label : '';
+    image.hidden = true;
+    image.removeAttribute('src');
+    status.hidden = true;
+    zoomOutButton.hidden = true;
+    zoomResetButton.hidden = true;
+    zoomInButton.hidden = true;
+    if (videoExternal) {
+      if (watchUrl) {
+        videoExternal.href = watchUrl;
+        videoExternal.hidden = false;
+      } else {
+        videoExternal.hidden = true;
+      }
+    }
+    body.classList.add('is-video');
+    video.title = symbol ? `Video ${symbol} ${label}` : label;
+    video.src = embedUrl;
+    video.hidden = false;
+    zoom = 1;
+    naturalSize = null;
+    open = true;
+    backdrop.hidden = false;
+    applyRect(centeredRect());
+    closeButton.focus();
+  }
+
+  openImage.openVideo = openVideo;
+  return openImage;
 }

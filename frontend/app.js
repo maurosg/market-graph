@@ -146,7 +146,7 @@ const journal = setupJournal(() => {
   watchlistNote?.refresh();
   void refreshTickers(true);
 });
-watchlistNote = setupWatchlistNote(journal.openImage, journal.openNewNote);
+watchlistNote = setupWatchlistNote(journal.openImage, journal.openNewNote, journal.openVideo);
 
 const tickerPanel = setupTickerPanel(refreshImportedHistory);
 const tickerSearch = setupTickerSearch({

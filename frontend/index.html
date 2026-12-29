@@ -268,14 +268,16 @@
           <p id="journal-image-subtitle"></p>
         </div>
         <div class="journal-image-actions">
+          <a id="journal-video-external" class="journal-video-external" target="_blank" rel="noopener noreferrer" title="Apri su YouTube" aria-label="Apri su YouTube" hidden>YouTube ↗</a>
           <button id="journal-image-zoom-out" type="button" aria-label="Riduci zoom" title="Riduci zoom">−</button>
           <button id="journal-image-zoom-reset" class="journal-image-zoom-reset" type="button" aria-label="Ripristina zoom al 100%" title="Adatta alla finestra (100%)">100%</button>
           <button id="journal-image-zoom-in" type="button" aria-label="Aumenta zoom" title="Aumenta zoom">+</button>
-          <button id="journal-image-close" type="button" aria-label="Chiudi immagine" title="Chiudi immagine">✕</button>
+          <button id="journal-image-close" type="button" aria-label="Chiudi anteprima" title="Chiudi anteprima">✕</button>
         </div>
       </header>
       <div id="journal-image-body" class="journal-image-body">
         <img id="journal-image" alt="" draggable="false" hidden>
+        <iframe id="journal-video" class="journal-video-frame" title="Video YouTube" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen hidden></iframe>
         <p id="journal-image-status" role="status" hidden></p>
       </div>
       <div class="journal-image-resize journal-image-resize-n" data-resize="n" role="presentation"></div>
