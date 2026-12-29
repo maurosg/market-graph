@@ -153,7 +153,7 @@ const tickerSearch = setupTickerSearch({
   input: byId('ticker-search'),
   dropdown: byId('ticker-search-results'),
   getTickers: () => tickers,
-  onSelect: item => selectListing(item),
+  onSelect: item => { void selectListingFromSearch(item); },
   onCreate: symbol => {
     lastTickersLoadAt = 0;
     window.open(marketTickerNewUrl(symbol), '_blank', 'noopener');
@@ -949,6 +949,49 @@ function selectListing(item) {
   }
   selected = item;
   selectSeries();
+  return true;
+}
+
+async function selectListingFromSearch(item) {
+  if (!item) return false;
+  const key = listingKey(item);
+  if (listingKey(selected) !== key && !journal.canLeave(item.ticker, item.exchange)) return false;
+
+  const hasStatusOption = [...statusFilter.options].some(option => option.value === item.status);
+  const targetStatus = hasStatusOption ? item.status : ALL_STATUSES;
+  const targetBroker = portfolioStatuses.has(targetStatus) && matchesBrokerFilter(item, appliedFilters.broker)
+    ? appliedFilters.broker : ALL_BROKERS;
+  let targetAlert = 'all';
+  if (alertStatuses.has(targetStatus) && appliedFilters.alert !== 'all') {
+    const cachedPrice = appliedFilters.alert === 'active'
+      ? (watchlistPrices.cachedValues.get(key)?.price ?? null) : null;
+    if (matchesTrafficLightAlertFilter(
+      item,
+      cachedPrice,
+      watchlistPrices.alertStatusKeys,
+      appliedFilters.alert,
+      watchlistPrices.fullCandleThresholdPct,
+    )) {
+      targetAlert = appliedFilters.alert;
+    }
+  }
+  const targetFilters = normalizeWatchlistFilters({
+    status: targetStatus,
+    broker: targetBroker,
+    alert: targetAlert,
+  });
+
+  const needsFilterUpdate = appliedFilters.status !== targetFilters.status
+    || appliedFilters.broker !== targetFilters.broker
+    || appliedFilters.alert !== targetFilters.alert
+    || !visibleTickers.some(row => listingKey(row) === key);
+
+  if (needsFilterUpdate) {
+    await applyWatchlistFilters(key, targetFilters, false, false);
+  } else {
+    selectListing(item);
+  }
+  tickerList.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'center' });
   return true;
 }
 
