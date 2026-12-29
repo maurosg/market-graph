@@ -1,0 +1,1 @@
+ALTER TABLE chart_configs VALIDATE CONSTRAINT ck_chart_configs_listing;
