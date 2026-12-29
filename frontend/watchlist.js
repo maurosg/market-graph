@@ -165,6 +165,9 @@ export function matchesTrafficLightAlertFilter(
   mode,
   thresholdPct = DEFAULT_FULL_CANDLE_THRESHOLD_PCT,
 ) {
+  if (mode === 'none') {
+    return Boolean(item) && !matchesTrafficLightAlertFilter(item, null, alertStatusKeys, 'configured', thresholdPct);
+  }
   if (!item || !alertStatusKeys?.size) return false;
   const noteStatus = String(item.latest_note_status || '').trim().toLowerCase();
   if (!noteStatus || !alertStatusKeys.has(noteStatus)) return false;

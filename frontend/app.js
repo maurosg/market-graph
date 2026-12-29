@@ -732,7 +732,7 @@ function normalizeWatchlistFilters({ status, broker, alert }) {
     status,
     broker: portfolioStatuses.has(status) && validBrokerValues.has(broker)
       ? broker : ALL_BROKERS,
-    alert: alertStatuses.has(status) && ['configured', 'active'].includes(alert) ? alert : 'all',
+    alert: alertStatuses.has(status) && ['configured', 'active', 'none'].includes(alert) ? alert : 'all',
   };
 }
 
@@ -769,7 +769,11 @@ async function applyWatchlistFilters(preferredListing, requested = {
     (filters.status === ALL_STATUSES || item.status === filters.status) &&
     matchesBrokerFilter(item, filters.broker),
   );
-  if (filters.alert !== 'all' && visible.length) {
+  if (filters.alert === 'none' && visible.length) {
+    visible = visible.filter(item =>
+      matchesTrafficLightAlertFilter(item, null, watchlistPrices.alertStatusKeys, 'none'),
+    );
+  } else if (filters.alert !== 'all' && visible.length) {
     visible = visible.filter(item =>
       matchesTrafficLightAlertFilter(item, null, watchlistPrices.alertStatusKeys, 'configured'),
     );
