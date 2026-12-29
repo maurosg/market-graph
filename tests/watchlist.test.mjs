@@ -7,27 +7,18 @@ import {
   brokerMarketKey,
   buildBrokerMarketOptions,
   computeFullCandleTrafficLight,
-  isPurchasedStatus,
   matchesBrokerFilter,
   matchesTrafficLightAlertFilter,
 } from '../frontend/watchlist.js';
 
-test('isPurchasedStatus matches only Acquistato regardless of case or spaces', () => {
-  assert.equal(isPurchasedStatus('Acquistato'), true);
-  assert.equal(isPurchasedStatus('  acquistato '), true);
-  assert.equal(isPurchasedStatus('__all__'), false);
-  assert.equal(isPurchasedStatus('Watchlist'), false);
-  assert.equal(isPurchasedStatus(''), false);
-});
-
-test('buildBrokerMarketOptions includes only populated broker+market pairs for Acquistato without aggregate broker entries', () => {
+test('buildBrokerMarketOptions includes only populated broker+market pairs for portfolio statuses without aggregate broker entries', () => {
   const items = [
     { ticker: 'DAN', exchange: 'NYSE', status: 'Acquistato', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }, { broker: 'Directa', market: 'USA' }] },
-    { ticker: 'ENI.MI', status: 'Acquistato', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'Directa', market: 'EU' }] },
+    { ticker: 'ENI.MI', status: 'Da vendere', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'Directa', market: 'EU' }] },
     { ticker: 'MSFT', status: 'Watchlist', market: 'USA', currency: 'USD', broker_markets: [{ broker: 'IBKR', market: 'USA' }] },
     { ticker: 'SAP.DE', status: 'Watchlist', market: 'EU', currency: 'EUR', broker_markets: [{ broker: 'IBKR', market: 'EU' }] },
   ];
-  const options = buildBrokerMarketOptions(items);
+  const options = buildBrokerMarketOptions(items, new Set(['Acquistato', 'Da vendere']));
   assert.deepEqual(
     options.map(option => option.label),
     ['Directa · EU', 'Directa · USA', 'IBKR · USA'],

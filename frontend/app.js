@@ -882,7 +882,7 @@ function syncTickersPayload(payload) {
     new Option('Tutti', ALL_STATUSES),
     ...statuses.map(status => new Option(status || 'Senza stato', status)),
   );
-  const brokerOptions = buildBrokerMarketOptions(tickers);
+  const brokerOptions = buildBrokerMarketOptions(tickers, portfolioStatuses);
   brokerFilter.replaceChildren(
     new Option('Tutti', ALL_BROKERS),
     ...brokerOptions.map(option => new Option(option.label, option.value)),
@@ -891,7 +891,7 @@ function syncTickersPayload(payload) {
   statusFilter.disabled = !tickers.length;
   lastTickersLoadAt = Date.now();
   tickerSearch.refresh();
-  return populated;
+  return { populated, statuses };
 }
 
 async function refreshTickers(force = false) {
@@ -900,7 +900,7 @@ async function refreshTickers(force = false) {
   tickersRefreshInFlight = true;
   try {
     const payload = await getJson('/api/tickers');
-    const populated = syncTickersPayload(payload);
+    const { populated } = syncTickersPayload(payload);
     const nextStatus = appliedFilters.status === ALL_STATUSES || populated.has(appliedFilters.status)
       ? appliedFilters.status : ALL_STATUSES;
     await applyWatchlistFilters(listingKey(selected), { ...appliedFilters, status: nextStatus }, true);
@@ -916,8 +916,9 @@ async function loadTickers() {
   showMessage('chart', 'Caricamento ticker…');
   try {
     const payload = await getJson('/api/tickers');
-    const populated = syncTickersPayload(payload);
-    const status = [saved.status, 'Acquistato'].find(value => value === ALL_STATUSES || populated.has(value))
+    const { populated, statuses } = syncTickersPayload(payload);
+    const status = [saved.status, ...portfolioStatuses, ...statuses]
+      .find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
     appliedFilters = normalizeWatchlistFilters({ status, broker: saved.broker, alert: 'all' });
     const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);

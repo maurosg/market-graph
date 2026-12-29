@@ -8,20 +8,18 @@ const candlePercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 
 const collator = new Intl.Collator('it');
 
 export const ALL_BROKERS = '__all__';
-const PURCHASED_STATUS = 'acquistato';
 const BROKER_MARKET_SEPARATOR = '::';
 const MARKET_ORDER = { EU: 0, USA: 1, Altro: 2 };
-
-export const isPurchasedStatus = status => String(status || '').trim().toLowerCase() === PURCHASED_STATUS;
 
 export function brokerMarketKey(broker, market) {
   return broker + BROKER_MARKET_SEPARATOR + market;
 }
 
-export function buildBrokerMarketOptions(items) {
+export function buildBrokerMarketOptions(items, portfolioStatuses = new Set()) {
+  const allowed = new Set([...portfolioStatuses].map(status => String(status || '').trim().toLowerCase()));
   const seen = new Map();
   for (const item of items) {
-    if (!isPurchasedStatus(item.status)) continue;
+    if (!allowed.has(String(item.status || '').trim().toLowerCase())) continue;
     for (const { broker, market } of item.broker_markets || []) {
       const id = broker.toLowerCase() + BROKER_MARKET_SEPARATOR + market;
       if (!seen.has(id)) {
