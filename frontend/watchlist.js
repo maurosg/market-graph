@@ -215,12 +215,6 @@ export class WatchlistPrices {
     this.status = document.getElementById('watchlist-price-status');
     this.retry = document.getElementById('retry-ticker-prices');
     this.retry.addEventListener('click', () => this.load());
-    setInterval(() => {
-      if (!document.hidden && !this.pending) this.load();
-    }, 60_000);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !this.pending) this.load();
-    });
   }
 
   syncExtColumn() {
@@ -263,7 +257,7 @@ export class WatchlistPrices {
     }
   }
 
-  select(items) {
+  select(items, { pricesReady = false } = {}) {
     this.items = items;
     this.itemsByKey = new Map(items.map(item => [listingKey(item), item]));
     this.cells = new Map();
@@ -298,10 +292,10 @@ export class WatchlistPrices {
       this.cells.set(key, { main, ext, light, thresholdLight, candleLight });
     }
     this.syncExtColumn();
-    this.load();
+    if (!pricesReady) void this.load();
   }
 
-  cachePrice(key, prices, clearMissing) {
+  cachePrice(key, prices) {
     const row = prices.get(key);
     const mainTitle = row?.change_mode === 'close'
       ? 'Variazione di chiusura dell’ultima seduta regolare'
@@ -313,45 +307,29 @@ export class WatchlistPrices {
     const price = typeof row?.price === 'number' && Number.isFinite(row.price) ? row.price : null;
     const entry = { main, ext, price };
     if (main || ext || price !== null) this.cachedValues.set(key, entry);
-    else if (clearMissing) this.cachedValues.delete(key);
+    else this.cachedValues.delete(key);
     return entry;
   }
 
-  async ensurePrices(items, signal) {
-    const missing = items.filter(item => {
-      if (!item.exchange) return false;
-      const cached = this.cachedValues.get(listingKey(item));
-      return !(cached && typeof cached.price === 'number' && Number.isFinite(cached.price));
-    });
-    for (let offset = 0; offset < missing.length; offset += TICKER_BATCH_SIZE) {
-      const listings = missing.slice(offset, offset + TICKER_BATCH_SIZE)
-        .map(({ ticker, exchange }) => ({ ticker, exchange }));
-      const prices = await fetchPriceBatch(listings, signal);
-      if (!prices || signal?.aborted) return new Map();
-      for (const item of listings) {
-        this.cachePrice(listingKey(item), prices, false);
-      }
-    }
-    return new Map(items.map(item => [listingKey(item), this.cachedValues.get(listingKey(item))?.price ?? null]));
-  }
-
-  async load() {
+  /** Share one price pass between the list and the active alert filter. */
+  async load(items = this.items, filterController) {
     this.controller?.abort();
-    const controller = this.controller = new AbortController();
+    const controller = this.controller = filterController ?? new AbortController();
+    const { signal } = controller;
     this.pending = true;
     this.retry.hidden = true;
     this.status.textContent = '';
     try {
-      for (let offset = 0; offset < this.items.length; offset += TICKER_BATCH_SIZE) {
-        const batchItems = this.items.slice(offset, offset + TICKER_BATCH_SIZE);
+      for (let offset = 0; offset < items.length; offset += TICKER_BATCH_SIZE) {
+        const batchItems = items.slice(offset, offset + TICKER_BATCH_SIZE);
         const listings = batchItems.filter(item => item.exchange).map(({ ticker, exchange }) => ({ ticker, exchange }));
         if (!listings.length) continue;
-        const prices = await fetchPriceBatch(listings, controller.signal);
-        if (controller.signal.aborted) return;
+        const prices = await fetchPriceBatch(listings, signal);
+        if (signal.aborted) return;
         for (const item of listings) {
           const key = listingKey(item);
           const pair = this.cells.get(key);
-          const { main, ext, price } = this.cachePrice(key, prices, true);
+          const { main, ext, price } = this.cachePrice(key, prices);
           applyCellEntry(pair?.main, main);
           applyCellEntry(pair?.ext, ext);
           const tickerItem = this.itemsByKey.get(key);
@@ -366,11 +344,12 @@ export class WatchlistPrices {
       }
       this.status.textContent = '';
     } catch {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
+      if (filterController) throw error;
       this.status.textContent = 'Variazioni live non disponibili o parziali.';
       this.retry.hidden = false;
     } finally {
-      if (!controller.signal.aborted) this.pending = false;
+      if (this.controller === controller) this.pending = false;
     }
   }
 }

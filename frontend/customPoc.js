@@ -177,12 +177,6 @@ export class CustomPocs {
       this.syncEditorEnd();
       this.refreshLatest();
     });
-    setInterval(() => {
-      if (!document.hidden) this.refreshLatest();
-    }, 60_000);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) this.refreshLatest();
-    });
     document.addEventListener('keydown', event => {
       if (event.key === 'Delete') {
         this.deleteSelectedDrawing(event);

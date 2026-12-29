@@ -166,12 +166,6 @@ export class PositionLevels {
     });
     byId('fit-levels').addEventListener('click', () => chart.fitLevels());
     byId('refresh-levels').addEventListener('click', () => this.load());
-    setInterval(() => {
-      if (!document.hidden && !this.pending) this.load();
-    }, 60_000);
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && !this.pending) this.load();
-    });
   }
 
   select(item) {

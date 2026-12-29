@@ -755,7 +755,9 @@ function showWatchlistState() {
 async function applyWatchlistFilters(preferredListing, requested = {
   status: statusFilter.value, broker: brokerFilter.value, alert: alertFilter.value,
 }, automatic = false, allowHiddenPreferred = automatic) {
-  if (automatic && (filterRequest || failedFilter)) return;
+  // Retry a failed periodic read, but preserve a failed user selection for explicit retry.
+  const recovering = failedFilter === appliedFilters;
+  if (automatic && (filterRequest || (failedFilter && !recovering))) return;
   filterRequest?.abort();
   filterRequest = null;
   failedFilter = null;
@@ -768,26 +770,20 @@ async function applyWatchlistFilters(preferredListing, requested = {
     matchesBrokerFilter(item, filters.broker),
   );
   if (filters.alert !== 'all' && visible.length) {
-    if (filters.alert === 'configured') {
-      visible = visible.filter(item =>
-        matchesTrafficLightAlertFilter(
-          item,
-          null,
-          watchlistPrices.alertStatusKeys,
-          'configured',
-          watchlistPrices.fullCandleThresholdPct,
-        ),
-      );
-    } else {
+    visible = visible.filter(item =>
+      matchesTrafficLightAlertFilter(item, null, watchlistPrices.alertStatusKeys, 'configured'),
+    );
+    if (filters.alert === 'active') {
       const controller = filterRequest = new AbortController();
       if (!automatic) showMessage('ticker', 'Caricamento allarmi…');
       try {
-        const pricesByKey = await watchlistPrices.ensurePrices(visible, controller.signal);
+        // Include configured listings that were below their threshold on the previous tick.
+        await watchlistPrices.load(visible, controller);
         if (controller.signal.aborted) return;
         visible = visible.filter(item =>
           matchesTrafficLightAlertFilter(
             item,
-            pricesByKey.get(listingKey(item)) ?? null,
+            watchlistPrices.cachedValues.get(listingKey(item))?.price ?? null,
             watchlistPrices.alertStatusKeys,
             'active',
             watchlistPrices.fullCandleThresholdPct,
@@ -796,7 +792,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
       } catch {
         if (controller.signal.aborted) return;
         displayWatchlistFilters(appliedFilters);
-        failedFilter = filters;
+        failedFilter = automatic ? appliedFilters : filters;
         showMessage('ticker', 'Allarmi non disponibili. Elenco ticker non aggiornato.', true);
         if (!selected) showMessage('chart', 'Seleziona un ticker o riprova il filtro Allarmi.');
         return;
@@ -825,6 +821,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
     watchlistPrices.itemsByKey = new Map(visible.map(item => [listingKey(item), item]));
     watchlistPrices.refreshTrafficLights();
     if (next) selected = next;
+    if (recovering) showWatchlistState();
     return;
   }
   visibleTickers = visible;
@@ -850,7 +847,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
     fragment.append(row);
   }
   tickerList.replaceChildren(fragment);
-  watchlistPrices.select(visible);
+  watchlistPrices.select(visible, { pricesReady: filters.alert === 'active' });
   tickerList.scrollTop = scrollTop;
   byId('ticker-count').textContent = String(visible.length);
   showWatchlistState();
@@ -907,12 +904,6 @@ async function refreshTickers(force = false) {
     // Keep the existing watchlist visible when a background refresh fails.
   } finally {
     tickersRefreshInFlight = false;
-  }
-}
-
-function refreshWatchlistAlerts() {
-  if (!document.hidden && appliedFilters.alert !== 'all') {
-    void applyWatchlistFilters(listingKey(selected), appliedFilters, true);
   }
 }
 
@@ -983,13 +974,30 @@ tickerList.addEventListener('click', event => {
 for (const filter of [statusFilter, brokerFilter, alertFilter]) {
   filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
 }
-setInterval(refreshWatchlistAlerts, 60_000);
+// One clock for the active chart. Returning to the page starts a fresh minute.
+let refreshTimer;
+function refreshVisibleChart(returning = false) {
+  if (document.hidden) return;
+  if (returning) void refreshTickers(false);
+  if (appliedFilters.alert === 'active') {
+    // A ticker refresh already reapplies the filter with current prices.
+    if (!tickersRefreshInFlight) void applyWatchlistFilters(listingKey(selected), appliedFilters, true);
+  } else if (!watchlistPrices.pending && !filterRequest) {
+    void watchlistPrices.load();
+  }
+  if (!positionLevels.pending) void positionLevels.load();
+  void customPocs.refreshLatest();
+  refreshHourlyCandles();
+}
+function resetRefreshTimer() {
+  clearInterval(refreshTimer);
+  if (!document.hidden) refreshTimer = setInterval(refreshVisibleChart, 60_000);
+}
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) void refreshTickers(false);
-  refreshWatchlistAlerts();
+  resetRefreshTimer();
+  if (!document.hidden) refreshVisibleChart(true);
 });
-setInterval(refreshHourlyCandles, 60_000);
-document.addEventListener('visibilitychange', refreshHourlyCandles);
+resetRefreshTimer();
 pocAllButton.addEventListener('click', () => togglePoc('poc_all'));
 pocHighButton.addEventListener('click', () => togglePoc('poc_high'));
 pocCustomButton.addEventListener('click', () => void togglePocCustom());
