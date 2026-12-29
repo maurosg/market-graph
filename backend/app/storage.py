@@ -1,6 +1,7 @@
 """PostgreSQL persistence for per-ticker chart options and future drawings."""
 import asyncio
 import json
+from pathlib import Path
 from threading import Lock
 from typing import Any
 
@@ -11,7 +12,7 @@ STORED_OBJECT_TYPES = ("custom_poc", *DRAWING_TYPES)
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS chart_configs (
     ticker TEXT NOT NULL,
-    exchange TEXT NOT NULL DEFAULT '',
+    exchange TEXT NOT NULL,
     schema_version INTEGER NOT NULL DEFAULT 1,
     options JSONB NOT NULL DEFAULT '{"poc_all": false, "poc_high": false}'::jsonb,
     drawings JSONB NOT NULL DEFAULT '[]'::jsonb,
@@ -107,6 +108,8 @@ class ChartConfigStore:
         drawing_id: str | None, drawing: dict[str, Any] | None, target_type: str | None,
         exchange: str = "",
     ) -> dict[str, Any]:
+        self._mem_key(ticker, exchange)
+
         def apply(record):
             merged_options = {**normalize_options(record["options"]), **options}
             if "calculator" in merged_options and merged_options["calculator"] is None:
@@ -180,6 +183,7 @@ class ChartConfigStore:
                     cur.execute(SCHEMA_SQL)
                 else:
                     cur.execute(MIGRATE_EXCHANGE_SQL)
+                cur.execute((Path(__file__).parents[1] / "migrations/004_require_listing.sql").read_text())
                 cur.execute("SELECT to_regclass('public.app_settings')")
                 if cur.fetchone()[0] is None:
                     cur.execute(SETTINGS_SCHEMA_SQL)
@@ -187,27 +191,23 @@ class ChartConfigStore:
         self._schema_ready = True
 
     def _mem_key(self, ticker: str, exchange: str = "") -> str:
-        return f"{ticker}@{exchange}" if exchange else ticker
+        if not ticker.strip() or not exchange.strip():
+            raise ValueError("Ticker and exchange required")
+        return f"{ticker}@{exchange}"
 
     def _get_sync(self, ticker: str, exchange: str = "") -> dict[str, Any]:
+        key = self._mem_key(ticker, exchange)
         if not self.dsn:
-            stored = self._memory.get(self._mem_key(ticker, exchange))
+            stored = self._memory.get(key)
             return dict(stored) if stored else default_chart_config(ticker)
         self._ensure_schema_sync()
         with self._connect() as conn:
             with conn.cursor() as cur:
-                if exchange:
-                    cur.execute(
-                        "SELECT schema_version, options, drawings, updated_at "
-                        "FROM chart_configs WHERE ticker = %s AND exchange = %s LIMIT 1",
-                        (ticker, exchange),
-                    )
-                else:
-                    cur.execute(
-                        "SELECT schema_version, options, drawings, updated_at "
-                        "FROM chart_configs WHERE ticker = %s ORDER BY (exchange = '') DESC LIMIT 1",
-                        (ticker,),
-                    )
+                cur.execute(
+                    "SELECT schema_version, options, drawings, updated_at "
+                    "FROM chart_configs WHERE ticker = %s AND exchange = %s LIMIT 1",
+                    (ticker, exchange),
+                )
                 row = cur.fetchone()
         if not row:
             return default_chart_config(ticker)
@@ -228,6 +228,7 @@ class ChartConfigStore:
         drawings: list[dict[str, Any]],
         exchange: str = "",
     ) -> dict[str, Any]:
+        key = self._mem_key(ticker, exchange)
         clean_options = normalize_options(options)
         if not self.dsn:
             from datetime import datetime, timezone
@@ -239,7 +240,7 @@ class ChartConfigStore:
                 "drawings": drawings,
                 "updated_at": datetime.now(timezone.utc).isoformat(),
             }
-            self._memory[self._mem_key(ticker, exchange)] = record
+            self._memory[key] = record
             return dict(record)
         self._ensure_schema_sync()
         with self._connect() as conn:

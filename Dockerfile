@@ -9,6 +9,7 @@ COPY --chown=app:app backend/requirements.txt .
 RUN --mount=type=cache,id=zsolver-pip-py315,target=/root/.cache/pip \
     pip install -r requirements.txt
 COPY --chown=app:app backend/app ./backend/app
+COPY --chown=app:app backend/migrations ./backend/migrations
 COPY --chown=app:app frontend ./frontend
 USER app
 EXPOSE 8000
