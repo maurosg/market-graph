@@ -123,7 +123,7 @@ indica assenza di livelli attivi. Con stato `unavailable`, posizione e prezzi
 restano disponibili secondo lo stato dei rispettivi servizi.
 
 Per le posizioni IBKR e i prezzi, il backend legge le API private
-`GET /internal/positions/symbols`, `GET /internal/positions/detail` e
+`GET /internal/positions/detail` e
 `POST /live-prices/resolved-summary`. Configurare `MARKET_POSITION_SERVICE_URL`
 (default `http://market-position:8025`), `MARKET_POSITION_READ_TOKEN` e
 `LIVE_PRICING_SERVICE_URL` (default `http://live-pricing-service:8008`). Fuori Docker impostare URL raggiungibili dei servizi privati (non esposti

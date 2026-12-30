@@ -87,30 +87,6 @@ def market_position_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {MARKET_POSITION_READ_TOKEN}"} if MARKET_POSITION_READ_TOKEN else {}
 
 
-async def active_market_positions(request: Request) -> tuple[set[tuple[str, str]], set[str]]:
-    """Read active IBKR holdings from Market Position keyed by symbol and exchange."""
-    try:
-        response = await request.app.state.client.get(
-            f"{MARKET_POSITION_URL}/internal/positions/symbols",
-            headers=market_position_headers(),
-        )
-        response.raise_for_status()
-        payload = response.json()
-        keys: set[tuple[str, str]] = set()
-        symbol_counts: dict[str, int] = {}
-        for row in payload.get("rows", []):
-            sym = str(row.get("symbol") or "").strip().upper()
-            exch = normalize_exchange(row.get("normalized_exchange") or row.get("exchange"))
-            if not sym:
-                continue
-            keys.add((sym, exch))
-            symbol_counts[sym] = symbol_counts.get(sym, 0) + 1
-        unique_symbols = {sym for sym, count in symbol_counts.items() if count == 1}
-        return keys, unique_symbols
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
-        return set(), set()
-
-
 DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90.0
 
 

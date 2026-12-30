@@ -235,7 +235,7 @@ class WatchlistTest(GraphTestCase):
                 self.assertEqual(response.content[:8], b'\x89PNG\r\n\x1a\n')
                 self.assertEqual(struct.unpack('>II', response.content[16:24]), (size, size))
 
-    def test_tickers_include_active_market_position_ibkr_holdings(self):
+    def test_tickers_do_not_request_broker_holdings(self):
         def handler(request):
             if request.url.path == '/tickers':
                 return httpx.Response(200, json={
@@ -253,11 +253,7 @@ class WatchlistTest(GraphTestCase):
                     'Da vendere': {'order': 3, 'in_portfolio': True},
                     'In osservazione': {'order': 4, 'in_portfolio': True},
                 }}})
-            if request.url.path == '/internal/positions/symbols':
-                return httpx.Response(200, json={'rows': [
-                    {'symbol': 'AAPL', 'exchange': 'NASDAQ', 'normalized_exchange': 'NASDAQ', 'currency': 'USD'},
-                    {'symbol': 'ENI', 'exchange': 'BVME', 'normalized_exchange': 'MIL', 'currency': 'EUR'},
-                ]})
+            self.assertNotEqual(request.url.path, '/internal/positions/symbols')
             return httpx.Response(404)
 
         with TestClient(graph.app) as client:
