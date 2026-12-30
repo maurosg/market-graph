@@ -13,6 +13,19 @@ spec.loader.exec_module(graph)
 
 
 class GraphTestCase(unittest.TestCase):
+    def test_static_compression_and_revalidation(self):
+        with TestClient(graph.app) as client:
+            plain = client.get("/chart.js", headers={"Accept-Encoding": "identity"})
+            zipped = client.get("/chart.js", headers={"Accept-Encoding": "gzip"})
+            self.assertEqual(zipped.status_code, 200)
+            self.assertEqual(plain.content, zipped.content)
+            self.assertNotIn("content-encoding", plain.headers)
+            self.assertEqual(zipped.headers["content-encoding"], "gzip")
+            self.assertIn("Accept-Encoding", zipped.headers["vary"])
+            cached = client.get("/chart.js", headers={"If-None-Match": zipped.headers["etag"]})
+            self.assertEqual(cached.status_code, 304)
+            self.assertNotIn("content-encoding", client.get("/health").headers)
+
     def request(self, handler, ticker="A", batch=None):
         with TestClient(graph.app) as client:
             original = graph.app.state.client

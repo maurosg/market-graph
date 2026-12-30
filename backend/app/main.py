@@ -13,6 +13,7 @@ import httpx
 from market_instruments import listing_pair, normalize_exchange
 from market_periods import monthly_business_date, weekly_business_date
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -1688,4 +1689,5 @@ async def put_global_config(request: Request, payload: GlobalConfigPayload):
         raise HTTPException(503, "Impossibile salvare la configurazione globale.") from exc
 
 
-app.mount("/", StaticFiles(directory=FRONTEND, html=True), name="frontend")
+frontend = StaticFiles(directory=FRONTEND, html=True)
+app.mount("/", GZipMiddleware(frontend, minimum_size=1024, compresslevel=4), name="frontend")
