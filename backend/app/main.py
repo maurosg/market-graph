@@ -166,6 +166,70 @@ async def fetch_candle_close_positions(
     return results
 
 
+def format_utc_hhmm(value: object) -> str:
+    """Format an ISO/UTC timestamp as 'HH:MM' in UTC, or '' when unavailable."""
+    dt = parse_utc_datetime(value)
+    return dt.strftime("%H:%M") if dt is not None else ""
+
+
+async def fetch_exchange_open_utc(request: Request, exchanges: set[str]) -> dict[str, str]:
+    """Resolve the ordinary UTC opening time ('HH:MM') per exchange from Market Data calendars."""
+    codes = sorted({code.strip().upper() for code in exchanges if code and code.strip()})
+    if not codes:
+        return {}
+    result: dict[str, str] = {}
+    fallback_codes: list[str] = []
+    client = request.app.state.client
+    for offset in range(0, len(codes), 100):
+        batch = codes[offset:offset + 100]
+        try:
+            response = await client.post(
+                f"{MARKET_DATA_URL}/market-data/calendars/status",
+                json={"exchanges": batch},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except (httpx.HTTPError, ValueError, TypeError):
+            continue
+        for row in payload.get("rows") or []:
+            code = str(row.get("exchange") or "").strip().upper()
+            if not code:
+                continue
+            hhmm = (
+                format_utc_hhmm(row.get("session_opens_at"))
+                or format_utc_hhmm(row.get("next_day_session_opens_at"))
+                or format_utc_hhmm(row.get("opens_at"))
+            )
+            if hhmm:
+                result[code] = hhmm
+            elif row.get("reason") != "calendar_unavailable":
+                fallback_codes.append(code)
+
+    if fallback_codes:
+        today = datetime.now(timezone.utc).date()
+        start = (today - timedelta(days=10)).isoformat()
+        end = (today + timedelta(days=10)).isoformat()
+
+        async def read_fallback(code: str) -> tuple[str, str]:
+            try:
+                resp = await client.get(
+                    f"{MARKET_DATA_URL}/market-data/calendars",
+                    params={"exchange": code, "start": start, "end": end, "limit": 1},
+                )
+                resp.raise_for_status()
+                rows = resp.json().get("rows") or []
+                if rows:
+                    return code, format_utc_hhmm(rows[0].get("opens_at"))
+            except (httpx.HTTPError, ValueError, TypeError):
+                pass
+            return code, ""
+
+        for code, hhmm in await asyncio.gather(*(read_fallback(code) for code in fallback_codes)):
+            if hhmm:
+                result[code] = hhmm
+    return result
+
+
 @app.get("/api/tickers")
 async def tickers(request: Request):
     first, config, full_candle_threshold, notes_summary = await asyncio.gather(
@@ -185,10 +249,13 @@ async def tickers(request: Request):
 
     daily_listings: list[tuple[str, str]] = []
     weekly_listings: list[tuple[str, str]] = []
+    distinct_exchanges: set[str] = set()
     resolved_notes: list[dict[str, Any]] = []
     for row in rows:
         normalized_symbol = row["ticker"].strip().upper()
         norm_exchange = normalize_exchange((row.get("exchange") or "").strip())
+        if norm_exchange:
+            distinct_exchanges.add(norm_exchange)
         note_key = f"{normalized_symbol}@{norm_exchange}" if norm_exchange else normalized_symbol
         note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
         resolved_notes.append(note_info)
@@ -198,9 +265,10 @@ async def tickers(request: Request):
         elif full_candle == "W":
             weekly_listings.append((normalized_symbol, norm_exchange))
 
-    daily_positions, weekly_positions = await asyncio.gather(
+    daily_positions, weekly_positions, open_utc_by_exchange = await asyncio.gather(
         fetch_candle_close_positions(request, daily_listings, "D"),
         fetch_candle_close_positions(request, weekly_listings, "W"),
+        fetch_exchange_open_utc(request, distinct_exchanges),
     )
 
     items = []
@@ -226,6 +294,7 @@ async def tickers(request: Request):
             "status": canonical.get(key, status),
             "currency": row.get("currency") or "",
             "market": market,
+            "open_utc": open_utc_by_exchange.get(norm_exchange, ""),
             "tick_size": row.get("tick_size"),
             "custom_poc_date": str(row.get("custom_poc_date") or "").strip(),
             "poc": finite_number(row.get("POC")),

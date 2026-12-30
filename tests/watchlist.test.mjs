@@ -2,8 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ALL_OPEN_UTC,
+  NO_OPEN_UTC,
   WatchlistPrices,
+  buildOpenUtcOptions,
   computeFullCandleTrafficLight,
+  matchesOpenUtcFilter,
   matchesTrafficLightAlertFilter,
 } from '../frontend/watchlist.js';
 
@@ -135,4 +139,23 @@ test('computeFullCandleTrafficLight and alert filter handle empty, green and red
   const greenWeekly = { ...redWeekly, weekly_close_position_pct: 92 };
   assert.equal(computeFullCandleTrafficLight(greenWeekly, alertStatuses, 90).state, 'green');
   assert.equal(matchesTrafficLightAlertFilter(greenWeekly, 100, alertStatuses, 'active', 90), true);
+});
+
+test('buildOpenUtcOptions and matchesOpenUtcFilter sort unique UTC opening times and handle missing calendars', () => {
+  const items = [
+    { ticker: 'AAPL', exchange: 'NASDAQ', open_utc: '14:30' },
+    { ticker: 'ENI', exchange: 'MIL', open_utc: '08:00' },
+    { ticker: 'MSFT', exchange: 'NASDAQ', open_utc: '14:30' },
+    { ticker: 'EURUSD=X', exchange: 'CCY', open_utc: '' },
+  ];
+  assert.deepEqual(buildOpenUtcOptions(items), [
+    { value: '08:00', label: '08:00' },
+    { value: '14:30', label: '14:30' },
+    { value: NO_OPEN_UTC, label: 'Senza orario' },
+  ]);
+  assert.equal(matchesOpenUtcFilter(items[0], ALL_OPEN_UTC), true);
+  assert.equal(matchesOpenUtcFilter(items[0], '14:30'), true);
+  assert.equal(matchesOpenUtcFilter(items[0], '08:00'), false);
+  assert.equal(matchesOpenUtcFilter(items[3], NO_OPEN_UTC), true);
+  assert.equal(matchesOpenUtcFilter(items[0], NO_OPEN_UTC), false);
 });

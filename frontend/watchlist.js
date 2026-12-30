@@ -3,6 +3,29 @@ import { listingKey } from './listing.js';
 const TICKER_BATCH_SIZE = 250;
 const DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90;
 
+export const ALL_OPEN_UTC = '__all__';
+export const NO_OPEN_UTC = '__none__';
+
+export function buildOpenUtcOptions(items) {
+  const times = new Set();
+  let hasEmpty = false;
+  for (const item of items || []) {
+    const openUtc = String(item?.open_utc || '').trim();
+    if (openUtc) times.add(openUtc);
+    else hasEmpty = true;
+  }
+  const options = [...times].sort().map(value => ({ value, label: value }));
+  if (hasEmpty) options.push({ value: NO_OPEN_UTC, label: 'Senza orario' });
+  return options;
+}
+
+export function matchesOpenUtcFilter(item, selection) {
+  if (!selection || selection === ALL_OPEN_UTC) return true;
+  const openUtc = String(item?.open_utc || '').trim();
+  if (selection === NO_OPEN_UTC) return !openUtc;
+  return openUtc === selection;
+}
+
 const percent = new Intl.NumberFormat('it-IT', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const candlePercent = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 1 });
 

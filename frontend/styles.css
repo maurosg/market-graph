@@ -193,7 +193,7 @@ h2 { font-size: 14px; }
 #ticker-count { margin-left: 5px; color: var(--muted); font-size: 12px; font-weight: 500; }
 .watchlist label { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px; }
 .watchlist-filters { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.watchlist-filters > div { display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 6px; }
+.watchlist-filters > div { display: grid; grid-template-columns: 50px minmax(0, 1fr); align-items: center; gap: 6px; }
 .watchlist-filters label { margin-bottom: 0; white-space: nowrap; }
 .watchlist select {
   width: 100%;

@@ -5,7 +5,10 @@ import { PositionLevels } from './levels.js';
 import { setupLineConfigDialog } from './lineConfig.js';
 import { setupPreferences } from './preferences.js';
 import {
+  ALL_OPEN_UTC,
   WatchlistPrices,
+  buildOpenUtcOptions,
+  matchesOpenUtcFilter,
   matchesTrafficLightAlertFilter,
 } from './watchlist.js';
 import { setupJournal } from './journal.js';
@@ -17,6 +20,7 @@ import { setupCalculator } from './calculator.js';
 const byId = id => document.getElementById(id);
 const tickerList = byId('ticker-list');
 const statusFilter = byId('status-filter');
+const openUtcFilter = byId('open-utc-filter');
 const alertFilter = byId('alert-filter');
 const pocAllButton = byId('toggle-poc-all');
 const pocHighButton = byId('toggle-poc-high');
@@ -55,7 +59,7 @@ let timeframe = ['H', '4H', 'D', 'W', 'M'].includes(saved.timeframe) ? saved.tim
 let tickers = [];
 let visibleTickers = [];
 let alertStatuses = new Set();
-let appliedFilters = { status: ALL_STATUSES, alert: 'all' };
+let appliedFilters = { status: ALL_STATUSES, openUtc: ALL_OPEN_UTC, alert: 'all' };
 let filterRequest;
 let failedFilter;
 let selected;
@@ -721,15 +725,28 @@ async function loadOlder(retry = false) {
   }
 }
 
-function normalizeWatchlistFilters({ status, alert }) {
+function statusScopedTickers(status) {
+  return tickers.filter(item => status === ALL_STATUSES || item.status === status);
+}
+
+function normalizeWatchlistFilters({ status, openUtc = ALL_OPEN_UTC, alert }) {
+  const validOpenUtc = new Set([ALL_OPEN_UTC, ...buildOpenUtcOptions(statusScopedTickers(status)).map(opt => opt.value)]);
   return {
     status,
+    openUtc: validOpenUtc.has(openUtc) ? openUtc : ALL_OPEN_UTC,
     alert: alertStatuses.has(status) && ['configured', 'active', 'none'].includes(alert) ? alert : 'all',
   };
 }
 
-function displayWatchlistFilters({ status, alert }) {
+function displayWatchlistFilters({ status, openUtc, alert }) {
   statusFilter.value = status;
+  const openOptions = buildOpenUtcOptions(statusScopedTickers(status));
+  openUtcFilter.replaceChildren(
+    new Option('Tutti', ALL_OPEN_UTC),
+    ...openOptions.map(option => new Option(option.label, option.value)),
+  );
+  openUtcFilter.value = openUtc;
+  openUtcFilter.disabled = statusFilter.disabled || !openOptions.length;
   alertFilter.value = alert;
   alertFilter.disabled = statusFilter.disabled || !alertStatuses.has(status);
   byId('alert-filter-field').hidden = !alertStatuses.has(status);
@@ -741,7 +758,7 @@ function showWatchlistState() {
 }
 
 async function applyWatchlistFilters(preferredListing, requested = {
-  status: statusFilter.value, alert: alertFilter.value,
+  status: statusFilter.value, openUtc: openUtcFilter.value, alert: alertFilter.value,
 }, automatic = false, allowHiddenPreferred = automatic) {
   // Retry a failed periodic read, but preserve a failed user selection for explicit retry.
   const recovering = failedFilter === appliedFilters;
@@ -753,8 +770,8 @@ async function applyWatchlistFilters(preferredListing, requested = {
   displayWatchlistFilters(filters);
 
   const initialSelection = selected;
-  let visible = tickers.filter(item =>
-    filters.status === ALL_STATUSES || item.status === filters.status,
+  let visible = statusScopedTickers(filters.status).filter(item =>
+    matchesOpenUtcFilter(item, filters.openUtc),
   );
   if (filters.alert === 'none' && visible.length) {
     visible = visible.filter(item =>
@@ -900,13 +917,13 @@ async function loadTickers() {
     const status = [saved.status, ...statuses]
       .find(value => value === ALL_STATUSES || populated.has(value))
       ?? ALL_STATUSES;
-    appliedFilters = normalizeWatchlistFilters({ status, alert: 'all' });
+    appliedFilters = normalizeWatchlistFilters({ status, openUtc: ALL_OPEN_UTC, alert: 'all' });
     const legacyMatches = tickers.filter(item => item.ticker === saved.ticker);
     const previous = saved.exchange ? saved : legacyMatches.length === 1 ? legacyMatches[0] : undefined;
     const requested = findRequestedListing(tickers, parseListingFromUrl(window.location.search, window.location.hash));
     await applyWatchlistFilters(
       listingKey(requested ?? selected ?? previous),
-      { ...appliedFilters, alert: saved.alert },
+      { ...appliedFilters, openUtc: saved.openUtc, alert: saved.alert },
       false,
       Boolean(requested),
     );
@@ -954,12 +971,16 @@ async function selectListingFromSearch(item) {
       targetAlert = appliedFilters.alert;
     }
   }
+  const targetOpenUtc = appliedFilters.status === targetStatus && matchesOpenUtcFilter(item, appliedFilters.openUtc)
+    ? appliedFilters.openUtc : ALL_OPEN_UTC;
   const targetFilters = normalizeWatchlistFilters({
     status: targetStatus,
+    openUtc: targetOpenUtc,
     alert: targetAlert,
   });
 
   const needsFilterUpdate = appliedFilters.status !== targetFilters.status
+    || appliedFilters.openUtc !== targetFilters.openUtc
     || appliedFilters.alert !== targetFilters.alert
     || !visibleTickers.some(row => listingKey(row) === key);
 
@@ -995,7 +1016,10 @@ tickerList.addEventListener('click', event => {
   const item = tickers.find(row => listingKey(row) === button.dataset.listing);
   selectListing(item);
 });
-for (const filter of [statusFilter, alertFilter]) {
+statusFilter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected), {
+  status: statusFilter.value, openUtc: ALL_OPEN_UTC, alert: alertFilter.value,
+}));
+for (const filter of [openUtcFilter, alertFilter]) {
   filter.addEventListener('change', () => void applyWatchlistFilters(listingKey(selected)));
 }
 // One clock for the active chart. Returning to the page starts a fresh minute.
