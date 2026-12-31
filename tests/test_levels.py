@@ -400,3 +400,34 @@ class WatchlistTest(GraphTestCase):
             self.assertEqual(reloaded.json()['line_styles']['stop']['color'], '#ff0000')
             self.assertEqual(reloaded.json()['line_styles']['alert_pull_back']['dash'], 'dashed')
             self.assertEqual(reloaded.json()['line_styles']['alert_breakout']['dash'], 'dashdot')
+
+
+def test_unconfirmed_config_cannot_generate_a_candle_signal(monkeypatch):
+    from types import SimpleNamespace
+    import asyncio
+
+    async def run():
+        for settings, expected in ((None, False), ({"full_candle_threshold_pct": 80,
+                                                   "full_candle_atr_multiplier": 0}, True)):
+            def handler(request):
+                if request.url.path == "/tickers":
+                    return httpx.Response(200, json={"total": 1, "rows": [{"ticker": "ABC", "exchange": "MIL"}]})
+                if request.url.path == "/config/note":
+                    return httpx.Response(200, json={"payload": {}})
+                if request.url.path == "/config/market":
+                    return httpx.Response(503) if settings is None else httpx.Response(200, json={"payload": settings})
+                if request.url.path == "/notes/summary/by-ticker":
+                    return httpx.Response(200, json={"items": {"ABC@MIL": {"alert_full_candle": "D"}}})
+                if request.url.path.endswith("/prices/summary"):
+                    assert expected
+                    return httpx.Response(200, json={"rows": [{"ticker": "ABC", "bullish_body_pct": 94}]})
+                return httpx.Response(404)
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+                request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(client=client)))
+                result = await graph.tickers(request)
+            assert result["full_candle_config_available"] is expected
+            assert result["tickers"][0]["daily_full_candle_available"] is expected
+            assert result["tickers"][0]["daily_close_position_pct"] == (94 if expected else None)
+
+    asyncio.run(run())

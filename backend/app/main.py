@@ -104,23 +104,20 @@ async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
         return {}
 
 
-async def fetch_full_candle_config(request: Request) -> tuple[float, float]:
-    """Read (full_candle_threshold_pct, full_candle_atr_multiplier) from Config Service."""
-    threshold = DEFAULT_FULL_CANDLE_THRESHOLD_PCT
-    atr_multiplier = DEFAULT_FULL_CANDLE_ATR_MULTIPLIER
+async def fetch_full_candle_config(request: Request) -> tuple[float, float] | None:
+    """Only evaluate alerts when both thresholds are available."""
     try:
-        response = await request.app.state.client.get(f"{CONFIG_URL}/config/market")
+        response = await request.app.state.client.get(f"{CONFIG_URL}/config/market", timeout=3)
         response.raise_for_status()
         payload = response.json().get("payload") or {}
-        raw_threshold = finite_number(payload.get("full_candle_threshold_pct"))
-        if raw_threshold is not None and 1.0 <= raw_threshold <= 100.0:
-            threshold = raw_threshold
-        raw_multiplier = finite_number(payload.get("full_candle_atr_multiplier"))
-        if raw_multiplier is not None and 0.0 <= raw_multiplier <= 10.0:
-            atr_multiplier = raw_multiplier
+        threshold = payload.get("full_candle_threshold_pct")
+        multiplier = payload.get("full_candle_atr_multiplier")
+        if (type(threshold) in (int, float) and 1 <= threshold <= 100
+                and type(multiplier) in (int, float) and 0 <= multiplier <= 10):
+            return threshold, multiplier
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         pass
-    return threshold, atr_multiplier
+    return None
 
 
 def evaluate_full_candle(
@@ -186,7 +183,12 @@ async def fetch_candle_full_metrics(
             payload = response.json()
         except (httpx.HTTPError, ValueError, TypeError):
             continue
-        for row in payload.get("rows") or []:
+        rows = payload.get("rows") if isinstance(payload, dict) else None
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
             sym = str(row.get("ticker") or "").strip().upper()
             if sym not in batch:
                 continue
@@ -266,7 +268,9 @@ async def tickers(request: Request):
         fetch_full_candle_config(request),
         latest_notes_summary(request),
     )
-    full_candle_threshold, full_candle_atr_multiplier = full_candle_cfg
+    full_candle_threshold, full_candle_atr_multiplier = full_candle_cfg or (
+        DEFAULT_FULL_CANDLE_THRESHOLD_PCT, DEFAULT_FULL_CANDLE_ATR_MULTIPLIER,
+    )
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
     canonical = {name.casefold(): name for name in states}
@@ -289,6 +293,8 @@ async def tickers(request: Request):
         note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
         resolved_notes.append(note_info)
         full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
+        if not full_candle_cfg or not norm_exchange:
+            continue
         if full_candle == "D":
             daily_listings.append((normalized_symbol, norm_exchange))
         elif full_candle == "W":
@@ -357,6 +363,7 @@ async def tickers(request: Request):
     return {
         "statuses": states + sorted(extra_states, key=str.casefold),
         "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
+        "full_candle_config_available": full_candle_cfg is not None,
         "full_candle_threshold_pct": full_candle_threshold,
         "full_candle_atr_multiplier": full_candle_atr_multiplier,
         "tickers": items,
