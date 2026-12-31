@@ -88,7 +88,8 @@ def market_position_headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {MARKET_POSITION_READ_TOKEN}"} if MARKET_POSITION_READ_TOKEN else {}
 
 
-DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 90.0
+DEFAULT_FULL_CANDLE_THRESHOLD_PCT = 80.0
+DEFAULT_FULL_CANDLE_ATR_MULTIPLIER = 1.0
 
 
 async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
@@ -103,36 +104,62 @@ async def latest_notes_summary(request: Request) -> dict[str, dict[str, Any]]:
         return {}
 
 
-async def fetch_full_candle_threshold(request: Request) -> float:
-    """Read market.full_candle_threshold_pct from Config Service with a safe default."""
+async def fetch_full_candle_config(request: Request) -> tuple[float, float]:
+    """Read (full_candle_threshold_pct, full_candle_atr_multiplier) from Config Service."""
+    threshold = DEFAULT_FULL_CANDLE_THRESHOLD_PCT
+    atr_multiplier = DEFAULT_FULL_CANDLE_ATR_MULTIPLIER
     try:
         response = await request.app.state.client.get(f"{CONFIG_URL}/config/market")
         response.raise_for_status()
         payload = response.json().get("payload") or {}
-        value = finite_number(payload.get("full_candle_threshold_pct"))
-        if value is not None and 1.0 <= value <= 100.0:
-            return value
+        raw_threshold = finite_number(payload.get("full_candle_threshold_pct"))
+        if raw_threshold is not None and 1.0 <= raw_threshold <= 100.0:
+            threshold = raw_threshold
+        raw_multiplier = finite_number(payload.get("full_candle_atr_multiplier"))
+        if raw_multiplier is not None and 0.0 <= raw_multiplier <= 10.0:
+            atr_multiplier = raw_multiplier
     except (httpx.HTTPError, ValueError, TypeError, AttributeError):
         pass
-    return DEFAULT_FULL_CANDLE_THRESHOLD_PCT
+    return threshold, atr_multiplier
 
 
-def candle_close_position_pct(row: dict[str, Any]) -> float | None:
-    """Compute close position within [low, high] as a percentage [0, 100], matching Dashboard."""
-    close = finite_number(row.get("latest_close"))
-    low = finite_number(row.get("latest_low"))
-    high = finite_number(row.get("latest_high"))
-    if close is None or low is None or high is None or high == low:
-        return None
-    return min(1.0, max(0.0, (close - low) / (high - low))) * 100.0
+def evaluate_full_candle(
+    row: dict[str, Any] | None,
+    threshold_pct: float,
+    atr_multiplier: float,
+) -> dict[str, Any]:
+    """Evaluate centralized Market Data metrics against configured full-candle thresholds.
+
+    Returns ``value`` in [threshold_pct, 100.0] only when both bullish body % and
+    ATR(14) expansion pass; ``None`` otherwise. ``available`` distinguishes missing
+    candle/ATR history from an evaluated candle that did not qualify.
+    """
+    if not row:
+        return {"value": None, "available": False, "bullish_body_pct": None, "body_atr_ratio": None}
+    body_pct = finite_number(row.get("bullish_body_pct"))
+    body_atr_ratio = finite_number(row.get("body_atr_ratio"))
+    if body_pct is None or (atr_multiplier > 0 and body_atr_ratio is None):
+        return {
+            "value": None,
+            "available": False,
+            "bullish_body_pct": body_pct,
+            "body_atr_ratio": body_atr_ratio,
+        }
+    qualifies = body_pct >= threshold_pct and (atr_multiplier <= 0 or body_atr_ratio >= atr_multiplier)
+    return {
+        "value": body_pct if qualifies else None,
+        "available": True,
+        "bullish_body_pct": body_pct,
+        "body_atr_ratio": body_atr_ratio,
+    }
 
 
-async def fetch_candle_close_positions(
+async def fetch_candle_full_metrics(
     request: Request,
     listings: list[tuple[str, str]],
     timeframe: Literal["D", "W"],
-) -> dict[tuple[str, str], float | None]:
-    """Read D or W close position percentages in bounded batches from Market Data Service."""
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """Read D or W centralized full-candle metrics in bounded batches from Market Data Service."""
     if not listings:
         return {}
     batches: list[dict[str, str]] = []
@@ -144,7 +171,7 @@ async def fetch_candle_close_positions(
         else:
             batches.append({symbol: exch})
 
-    results: dict[tuple[str, str], float | None] = {}
+    results: dict[tuple[str, str], dict[str, Any]] = {}
     for batch in batches:
         body: dict[str, Any] = {"tickers": list(batch), "timeframe": timeframe}
         exchanges = {sym: exch for sym, exch in batch.items() if exch}
@@ -163,7 +190,7 @@ async def fetch_candle_close_positions(
             sym = str(row.get("ticker") or "").strip().upper()
             if sym not in batch:
                 continue
-            results[(sym, batch[sym])] = candle_close_position_pct(row)
+            results[(sym, batch[sym])] = row
     return results
 
 
@@ -233,12 +260,13 @@ async def fetch_exchange_open_utc(request: Request, exchanges: set[str]) -> dict
 
 @app.get("/api/tickers")
 async def tickers(request: Request):
-    first, config, full_candle_threshold, notes_summary = await asyncio.gather(
+    first, config, full_candle_cfg, notes_summary = await asyncio.gather(
         upstream(request, f"{TICKER_URL}/tickers", page=1, page_size=PAGE_SIZE),
         upstream(request, f"{CONFIG_URL}/config/note"),
-        fetch_full_candle_threshold(request),
+        fetch_full_candle_config(request),
         latest_notes_summary(request),
     )
+    full_candle_threshold, full_candle_atr_multiplier = full_candle_cfg
     definitions = config["payload"].get("note_statuses", {})
     states = sorted(definitions, key=lambda name: (definitions[name].get("order", 0), name.casefold()))
     canonical = {name.casefold(): name for name in states}
@@ -266,9 +294,9 @@ async def tickers(request: Request):
         elif full_candle == "W":
             weekly_listings.append((normalized_symbol, norm_exchange))
 
-    daily_positions, weekly_positions, open_utc_by_exchange = await asyncio.gather(
-        fetch_candle_close_positions(request, daily_listings, "D"),
-        fetch_candle_close_positions(request, weekly_listings, "W"),
+    daily_metrics, weekly_metrics, open_utc_by_exchange = await asyncio.gather(
+        fetch_candle_full_metrics(request, daily_listings, "D"),
+        fetch_candle_full_metrics(request, weekly_listings, "W"),
         fetch_exchange_open_utc(request, distinct_exchanges),
     )
 
@@ -288,6 +316,16 @@ async def tickers(request: Request):
         full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
         if full_candle not in ("D", "W"):
             full_candle = ""
+        daily_eval = evaluate_full_candle(
+            daily_metrics.get((normalized_symbol, norm_exchange)),
+            full_candle_threshold,
+            full_candle_atr_multiplier,
+        )
+        weekly_eval = evaluate_full_candle(
+            weekly_metrics.get((normalized_symbol, norm_exchange)),
+            full_candle_threshold,
+            full_candle_atr_multiplier,
+        )
         items.append({
             "ticker": symbol,
             "exchange": exchange,
@@ -307,13 +345,20 @@ async def tickers(request: Request):
             "latest_note_breakout": finite_number(note_info.get("alert_breakout")),
             "latest_note_pull_back": finite_number(note_info.get("alert_pull_back")),
             "latest_note_pull_back_hit": bool(note_info.get("alert_pull_back_hit")),
-            "daily_close_position_pct": daily_positions.get((normalized_symbol, norm_exchange)),
-            "weekly_close_position_pct": weekly_positions.get((normalized_symbol, norm_exchange)),
+            "daily_close_position_pct": daily_eval["value"],
+            "daily_full_candle_available": daily_eval["available"],
+            "daily_bullish_body_pct": daily_eval["bullish_body_pct"],
+            "daily_body_atr_ratio": daily_eval["body_atr_ratio"],
+            "weekly_close_position_pct": weekly_eval["value"],
+            "weekly_full_candle_available": weekly_eval["available"],
+            "weekly_bullish_body_pct": weekly_eval["bullish_body_pct"],
+            "weekly_body_atr_ratio": weekly_eval["body_atr_ratio"],
         })
     return {
         "statuses": states + sorted(extra_states, key=str.casefold),
         "alert_statuses": [state for state in states if definitions[state].get("alerts_enabled") is True],
         "full_candle_threshold_pct": full_candle_threshold,
+        "full_candle_atr_multiplier": full_candle_atr_multiplier,
         "tickers": items,
     }
 

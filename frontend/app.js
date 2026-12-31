@@ -795,6 +795,7 @@ async function applyWatchlistFilters(preferredListing, requested = {
             watchlistPrices.alertStatusKeys,
             'active',
             watchlistPrices.fullCandleThresholdPct,
+            watchlistPrices.fullCandleAtrMultiplier,
           ),
         );
       } catch {
@@ -879,6 +880,7 @@ function syncTickersPayload(payload) {
   alertStatuses = new Set(payload.alert_statuses ?? []);
   watchlistPrices.setAlertStatuses(alertStatuses);
   watchlistPrices.setFullCandleThreshold(payload.full_candle_threshold_pct);
+  watchlistPrices.setFullCandleAtrMultiplier(payload.full_candle_atr_multiplier);
   const populated = new Set(tickers.map(item => item.status));
   if (populated.has('')) statuses.push('');
   statusFilter.replaceChildren(
@@ -967,6 +969,7 @@ async function selectListingFromSearch(item) {
       watchlistPrices.alertStatusKeys,
       appliedFilters.alert,
       watchlistPrices.fullCandleThresholdPct,
+      watchlistPrices.fullCandleAtrMultiplier,
     )) {
       targetAlert = appliedFilters.alert;
     }
