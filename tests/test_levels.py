@@ -431,3 +431,35 @@ def test_unconfirmed_config_cannot_generate_a_candle_signal(monkeypatch):
             assert result["tickers"][0]["daily_close_position_pct"] == (94 if expected else None)
 
     asyncio.run(run())
+
+
+def test_explicit_missing_change_is_not_recomputed():
+    row = dict(current_price=105, previous_close=100, market_state="open", price_source="live")
+    assert graph.watchlist_price_row("ABC", dict(row, regular_change_pct=None))["change_pct"] is None
+    assert graph.watchlist_price_row("ABC", dict(row, live_session="after_hours"))["change_pct"] is None
+    assert graph.watchlist_price_row("ABC", dict(row, current_price=-1, last_close=100))["price"] == 100
+
+
+def test_ambiguous_notes_and_wrong_venue_metrics():
+    import asyncio
+    from types import SimpleNamespace
+
+    def handler(request):
+        if request.url.path == "/tickers":
+            return httpx.Response(200, json={"total": 2, "rows": [
+                {"ticker": "ABC", "exchange": venue} for venue in ("MIL", "LSE")]})
+        if request.url.path == "/notes/summary/by-ticker":
+            return httpx.Response(200, json={"items": {"ABC": {"alert_breakout": 50},
+                                                       "ABC@MIL": {"alert_breakout": 10}}})
+        if request.url.path.endswith("/prices/summary"):
+            return httpx.Response(200, json={"rows": [{"ticker": "ABC", "exchange": "LSE"}]})
+        return httpx.Response(200, json={"payload": {}})
+
+    async def run():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(client=client)))
+            result = await graph.tickers(request)
+            assert {r["exchange"]: r["latest_note_breakout"] for r in result["tickers"]} == {"MIL": 10, "LSE": None}
+            assert await graph.fetch_candle_full_metrics(request, [("ABC", "MIL")], "D") == {}
+
+    asyncio.run(run())

@@ -1,6 +1,7 @@
 import asyncio
 import importlib.util
 import os
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from contextlib import asynccontextmanager
@@ -190,7 +191,8 @@ async def fetch_candle_full_metrics(
             if not isinstance(row, dict):
                 continue
             sym = str(row.get("ticker") or "").strip().upper()
-            if sym not in batch:
+            venue = normalize_exchange(row.get("exchange"))
+            if sym not in batch or (venue and batch[sym] and venue != batch[sym]):
                 continue
             results[(sym, batch[sym])] = row
     return results
@@ -283,6 +285,7 @@ async def tickers(request: Request):
     daily_listings: list[tuple[str, str]] = []
     weekly_listings: list[tuple[str, str]] = []
     distinct_exchanges: set[str] = set()
+    symbol_counts = Counter(row["ticker"].strip().upper() for row in rows)
     resolved_notes: list[dict[str, Any]] = []
     for row in rows:
         normalized_symbol = row["ticker"].strip().upper()
@@ -290,7 +293,10 @@ async def tickers(request: Request):
         if norm_exchange:
             distinct_exchanges.add(norm_exchange)
         note_key = f"{normalized_symbol}@{norm_exchange}" if norm_exchange else normalized_symbol
-        note_info = notes_summary.get(note_key) or notes_summary.get(normalized_symbol) or {}
+        note_info = notes_summary.get(note_key) if norm_exchange else None
+        if note_info is None and symbol_counts[normalized_symbol] == 1:
+            note_info = notes_summary.get(normalized_symbol)
+        note_info = note_info or {}
         resolved_notes.append(note_info)
         full_candle = str(note_info.get("alert_full_candle") or "").strip().upper()
         if not full_candle_cfg or not norm_exchange:
@@ -1128,7 +1134,7 @@ def watchlist_price_row(symbol: str, row: dict) -> dict:
     regular = finite_number(row.get("regular_change_pct"))
     extended = finite_number(row.get("extended_change_pct"))
     live_session = row.get("live_session")
-    if regular is None and extended is None:
+    if not live_session and "regular_change_pct" not in row and "extended_change_pct" not in row:
         # Backward-compatible fallback if live-pricing-service has not been upgraded yet.
         regular = open_session_change(row)
     is_regular_live = (
@@ -1137,9 +1143,9 @@ def watchlist_price_row(symbol: str, row: dict) -> dict:
         and row.get("price_source") == "live"
     )
     change_mode = "live" if (regular is not None and is_regular_live) else ("close" if regular is not None else None)
-    best_price = finite_number(row.get("current_price"))
+    best_price = positive_float(row.get("current_price"))
     if best_price is None:
-        best_price = finite_number(row.get("last_close"))
+        best_price = positive_float(row.get("last_close"))
     return {
         "ticker": symbol,
         "price": best_price,
